@@ -40,6 +40,8 @@ import {
   generateMetricsGuide,
   generateAnnotationGuides,
 } from '../exportDocs';
+import { MT_GROWTH_COLUMNS } from '../mtGrowthRate';
+import { MT_MAX_VIDEO_UM_PER_PX, MT_ROW_SCALE_COLUMN } from '../mtScale';
 import type { ExportOptions, ProjectWithImages } from '../../exportService';
 
 function makeProject(
@@ -117,6 +119,146 @@ describe('generateReadme', () => {
     const result = generateReadme(project, {} as ExportOptions);
     expect(result).toContain('Total Images**: 2');
   });
+
+  // A microtubule export converts each VIDEO with its own pixel size
+  // (`videoPixelScale`), so the README must not state one scale for all of
+  // them, nor "All measurements in pixels" when the µm columns are filled.
+  describe('microtubule scale line', () => {
+    const mtReadme = (
+      options: Partial<ExportOptions>,
+      pixelSizeUm: number | null = null
+    ): string =>
+      generateReadme(
+        { ...makeProject(), type: 'microtubules', pixelSizeUm } as never,
+        options as ExportOptions
+      );
+
+    it('says per video, with the prefilled value only filling in', () => {
+      const r = mtReadme({
+        pixelToMicrometerScale: 0.0731,
+        pixelScalePrefilled: true,
+      });
+      expect(r).toContain('**Scale**: per video');
+      expect(r).toContain('0.0731 um/pixel fills in for a video without');
+      expect(r).toContain(`above ${MT_MAX_VIDEO_UM_PER_PX} um/pixel`);
+      expect(r).toContain('`pixelSizeUm` column');
+      expect(r).not.toContain('Scale Conversion');
+      expect(r).not.toContain('All measurements in pixels');
+    });
+
+    it('does not offer a prefilled print resolution as the fill-in', () => {
+      const dpi72 = 25_400 / 72;
+      const r = mtReadme({
+        pixelToMicrometerScale: dpi72,
+        pixelScalePrefilled: true,
+      });
+      expect(r).not.toContain('fills in');
+      expect(r).toContain('a video without one has blank um columns');
+      const guide = generateMetricsGuide('microtubules', {
+        pixelToMicrometerScale: dpi72,
+        pixelScalePrefilled: true,
+      } as ExportOptions);
+      expect(guide).toContain('is passed over as well');
+      expect(guide).not.toContain(`uses ${dpi72} µm/px`);
+    });
+
+    it("falls back to the project's pixel size, as the export does", () => {
+      const r = mtReadme({}, 0.065);
+      expect(r).toContain('0.065 um/pixel fills in');
+      expect(r).not.toContain('All measurements in pixels');
+      expect(mtReadme({})).toContain('a video without one has blank um columns');
+    });
+
+    it('says a typed scale converts the metrics sheets but not the kymographs', () => {
+      for (const pixelScalePrefilled of [false, undefined]) {
+        const r = mtReadme({ pixelToMicrometerScale: 0.1, pixelScalePrefilled });
+        expect(r).toContain(
+          '0.1 um/pixel entered for this export converts every video in the microtubule metrics sheets'
+        );
+        expect(r).toContain("the kymograph sheets always use the video's own");
+        expect(r).not.toContain('fills in');
+      }
+    });
+  });
+
+  const mt = (o: object) =>
+    generateReadme({ ...makeProject(), type: 'microtubules' } as never, {
+      mtKymographs: {
+        enabled: true,
+        mode: 'kymograph',
+        includeVelocityMetrics: true,
+        includeSegmentedImages: true,
+        ...o,
+      },
+    } as ExportOptions);
+
+  it('lists kymographs/ for a microtubule export with kymographs', () => {
+    const r = mt({});
+    expect(r).toContain('* kymographs/');
+    expect(r).not.toContain('* profiles/');
+  });
+
+  // The kymographs/ line of the README, or undefined when there is none.
+  const kymoLine = (r: string) =>
+    r.split('\n').find(l => l.startsWith('* kymographs/'));
+  const PNG_PATTERN = '<video>__<microtubule>__<trackId>__<channel>.png';
+
+  it('names both the PNGs and the workbook when both outputs are ticked', () => {
+    const line = kymoLine(mt({}));
+    expect(line).toContain(PNG_PATTERN);
+    expect(line).toContain('velocity_metrics.xlsx');
+    // The exporter writes the workbook only when a trajectory was found.
+    expect(line).toContain('when any trajectory was found');
+  });
+
+  it('names only the workbook when the segmented images are unticked', () => {
+    // exportMtKymographs writes a PNG only under includeSegmentedImages.
+    const line = kymoLine(mt({ includeSegmentedImages: false }));
+    expect(line).toBeDefined();
+    expect(line).toContain('velocity_metrics.xlsx');
+    expect(line).toContain('when any trajectory was found');
+    expect(line).not.toContain('.png');
+  });
+
+  it('names only the PNGs when the velocity metrics are unticked', () => {
+    // exportMtKymographs writes the workbook only under includeVelocityMetrics.
+    const line = kymoLine(mt({ includeVelocityMetrics: false }));
+    expect(line).toBeDefined();
+    expect(line).toContain(PNG_PATTERN);
+    expect(line).toContain('<video>__<polyline>__<channel>.png');
+    expect(line).not.toContain('velocity_metrics');
+    expect(line).not.toContain('.xlsx');
+  });
+
+  it('lists profiles/ in profiles mode', () => {
+    const r = mt({ mode: 'profiles' });
+    expect(r).toContain('* profiles/');
+    expect(r).not.toContain('* kymographs/');
+  });
+
+  it('lists neither when the kymograph stage is off or the project is not microtubules', () => {
+    // A spheroid project with the whole stage asked for, in both modes: only
+    // the project type can keep the line out.
+    const spheroid = (mode: string) =>
+      generateReadme({ ...makeProject(), type: 'spheroid' } as never, {
+        mtKymographs: {
+          enabled: true,
+          mode,
+          includeVelocityMetrics: true,
+          includeSegmentedImages: true,
+        },
+      } as ExportOptions);
+    for (const r of [
+      mt({ enabled: false }),
+      spheroid('kymograph'),
+      spheroid('profiles'),
+      // Kymograph mode with both outputs unticked writes no folder at all.
+      mt({ includeVelocityMetrics: false, includeSegmentedImages: false }),
+    ]) {
+      expect(r).not.toContain('* kymographs/');
+      expect(r).not.toContain('* profiles/');
+    }
+  });
 });
 
 // ─── B. generateMetricsGuide — microtubules ───────────────────────────────────
@@ -134,6 +276,37 @@ describe('generateMetricsGuide — microtubules', () => {
   it('includes pixel units note when no scale', () => {
     const guide = generateMetricsGuide('microtubules', {} as ExportOptions);
     expect(guide).toContain('pixel');
+  });
+
+  it('describes the per-video scale, and a typed scale as an override', () => {
+    // Videos of one project can differ (0.0722 vs 0.0731 µm/px): the guide
+    // must not state one scale for all of them unless the user typed it.
+    const prefilled = generateMetricsGuide('microtubules', {
+      pixelToMicrometerScale: 0.0731,
+      pixelScalePrefilled: true,
+    } as ExportOptions);
+    expect(prefilled).toContain('own** pixel size');
+    expect(prefilled).toContain(
+      'without a usable pixel size of its own uses 0.0731'
+    );
+    expect(prefilled).not.toContain('overrides it');
+    // A print resolution is passed over, and the row says its scale.
+    expect(prefilled).toContain(`above ${MT_MAX_VIDEO_UM_PER_PX} µm/px`);
+    expect(prefilled).toContain('`pixelSizeUm`, is the scale that row');
+
+    // Typed in the dialog, or sent by an API caller (no flag): explicit.
+    for (const pixelScalePrefilled of [false, undefined]) {
+      const typed = generateMetricsGuide('microtubules', {
+        pixelToMicrometerScale: 0.0731,
+        pixelScalePrefilled,
+      } as ExportOptions);
+      expect(typed).toContain('This export overrides it:** 0.0731');
+      // …in the metrics sheets only: the kymograph sheets keep their own.
+      expect(typed).toContain('every** video in the Microtubule Metrics sheets');
+      expect(typed).toContain(
+        "kymograph sheets do not take it: they keep each video's own"
+      );
+    }
   });
 
   it('answers "which channel is the intensity from" and documents the wide view', () => {
@@ -160,6 +333,24 @@ describe('generateMetricsGuide — microtubules', () => {
     // A missing pair is written blank, and the guide must not let that read
     // as "distributed identically".
     expect(guide).toContain('blank cell is not a zero');
+  });
+
+  it('documents every growth column the metrics files carry', () => {
+    // `MT_GROWTH_COLUMNS` is appended to both the long and the wide header, so
+    // a guide that does not name each one describes a sheet the user lacks.
+    const guide = generateMetricsGuide('microtubules', {} as ExportOptions);
+    for (const column of MT_GROWTH_COLUMNS) {
+      expect(guide).toContain(column);
+    }
+    // …and the row's scale, the last column of both.
+    expect(guide).toContain(`**${MT_ROW_SCALE_COLUMN}**`);
+    expect(guide).toContain('### Growth rate between frames');
+    // Sign, unit, when blank, and why one frame is not enough.
+    expect(guide).toContain('Positive = growth, negative = shrinkage');
+    expect(guide).toContain('µm/min');
+    expect(guide).toContain('Blank, not 0');
+    expect(guide).toContain('copied, not detected');
+    expect(guide).toContain('Per-frame values are noisy');
   });
 
   it('keeps every markdown heading on a single line', () => {

@@ -14,7 +14,11 @@
  * (channel encoding + fallback to `/display`).
  */
 
-import type { QueryClient, QueryKey } from '@tanstack/react-query';
+import {
+  replaceEqualDeep,
+  type QueryClient,
+  type QueryKey,
+} from '@tanstack/react-query';
 import apiClient, { SegmentationPolygon } from '@/lib/api';
 import { resolveFrameId } from '@/lib/staticFrameChannels';
 
@@ -22,6 +26,60 @@ export interface CachedSegmentationData {
   polygons: SegmentationPolygon[] | null;
   imageWidth?: number;
   imageHeight?: number;
+  /** The server `updatedAt` these polygons were read at — the editor's save
+   *  precondition when it hydrates from this entry. `null` = the server said
+   *  there is no segmentation; `undefined` = unknown (an entry written by a
+   *  path that did not know it). */
+  updatedAt?: string | null;
+}
+
+/** Both are server versions (`updatedAt`, ISO with a timezone) naming the
+ *  same instant. `null` / `undefined` are not versions and never match. */
+export function isSameSegmentationVersion(
+  a: string | null | undefined,
+  b: string | null | undefined
+): boolean {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const ta = Date.parse(a);
+  return Number.isFinite(ta) && ta === Date.parse(b);
+}
+
+/** `incoming` is a strictly OLDER server version than `held`. Only two
+ *  versions can be ordered: `null` ("no segmentation") and `undefined`
+ *  (unknown) are never older, so an entry carrying one still replaces. */
+export function isOlderSegmentationVersion(
+  incoming: string | null | undefined,
+  held: string | null | undefined
+): boolean {
+  if (typeof incoming !== 'string' || typeof held !== 'string') return false;
+  const ti = Date.parse(incoming);
+  const th = Date.parse(held);
+  return Number.isFinite(ti) && Number.isFinite(th) && ti < th;
+}
+
+/** For a FETCH into the cache. Only `useFrameWindowPrefetch` fetches, and only
+ *  for a frame that has no entry, so an entry found when its answer arrives was
+ *  written while it was under way: a save response, a reload, the frame's own
+ *  load. A read that is older than that entry, or that still saw no
+ *  segmentation at all (404 → `null`), resolved late; letting it replace the
+ *  entry would hand the next visit a stale baseline whose save is refused for
+ *  nothing. Otherwise the default structural sharing applies, so unchanged
+ *  parts keep their identity. */
+export function keepNewerSegmentationData(
+  previous: unknown,
+  incoming: unknown
+): unknown {
+  const held = previous as CachedSegmentationData | undefined;
+  const next = incoming as CachedSegmentationData | undefined;
+  if (
+    held &&
+    next &&
+    (isOlderSegmentationVersion(next.updatedAt, held.updatedAt) ||
+      (next.updatedAt === null && typeof held.updatedAt === 'string'))
+  ) {
+    return previous;
+  }
+  return replaceEqualDeep(previous, incoming);
 }
 
 /** Canonical React Query key. Keep co-located with the queryFn so a
@@ -41,13 +99,18 @@ export async function fetchSegmentationPolygonsForCache(
   signal?: AbortSignal
 ): Promise<CachedSegmentationData> {
   const data = await apiClient.getSegmentationResults(imageId, { signal });
-  if (!data || !data.polygons) {
-    return { polygons: null };
+  if (!data) {
+    // 404: the server has no segmentation for this frame — a known absence.
+    return { polygons: null, updatedAt: null };
+  }
+  if (!data.polygons) {
+    return { polygons: null, updatedAt: data.updatedAt };
   }
   return {
     polygons: data.polygons,
     imageWidth: data.imageWidth,
     imageHeight: data.imageHeight,
+    updatedAt: data.updatedAt,
   };
 }
 
@@ -58,6 +121,9 @@ export async function fetchSegmentationPolygonsForCache(
  *  backend is the longer-lived correctness story; this is just the
  *  client-side default. */
 export const SEGMENTATION_POLYGON_QUERY_OPTIONS = {
+  // A fetch that resolves after a newer entry was written must not replace
+  // it (see `keepNewerSegmentationData`).
+  structuralSharing: keepNewerSegmentationData,
   staleTime: 60_000,
   gcTime: 5 * 60_000,
   // Only one retry — the network-error case is usually transient
@@ -88,6 +154,28 @@ export function setCachedSegmentationPolygons(
   imageId: string,
   data: CachedSegmentationData
 ): void {
+  // An older version than the entry holds. Usually a late answer (a save whose
+  // response arrives after a prefetch cached a later write), but a row deleted
+  // and created again can also start EARLIER than its predecessor when the
+  // clock stepped back or a backup was restored: the version trigger sees
+  // updates only. Which one it is cannot be told here, and keeping the wrong
+  // one hands every visit a baseline the server refuses. Keep neither: the
+  // next visit asks the server.
+  const held = getCachedSegmentationPolygons(queryClient, imageId);
+  if (held && isOlderSegmentationVersion(data.updatedAt, held.updatedAt)) {
+    queryClient.removeQueries({
+      queryKey: segmentationPolygonsQueryKey(imageId),
+    });
+    return;
+  }
+  // Here `null` is an answer ("the server has no segmentation"), not a late
+  // read. A fresh entry, because an entry a prefetch created carries that
+  // prefetch's `keepNewerSegmentationData`, which `setQueryData` runs too.
+  if (held && data.updatedAt === null) {
+    queryClient.removeQueries({
+      queryKey: segmentationPolygonsQueryKey(imageId),
+    });
+  }
   queryClient.setQueryData(segmentationPolygonsQueryKey(imageId), data);
 }
 

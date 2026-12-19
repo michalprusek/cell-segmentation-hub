@@ -234,11 +234,75 @@ with the field names as headers:
 `frameIndex`, `imageName`, `label`, `mtType`, `instanceId`, `trackId`, `channel`,
 `lengthPx`, `lengthUm`, `areaPx`, `areaUm2`, `pixelCount`, `sumIntensity`,
 `meanIntensity`, `medianIntensity`, `stdIntensity`, `medianBackground`,
-`meanBackground`, `signalMinusBackground`.
+`meanBackground`, `signalMinusBackground`, `channelFrameSource`,
+`lengthChangePx`, `framesSincePrevious`, `growthRatePxPerFrame`,
+`growthRateUmPerMin`, `flatFieldProfile`, `secondsSincePrevious`, `frameTimeS`,
+`timeBasis`, `pixelSizeUm`.
 
 `label` is the per-frame badge (`MT1`, `MT2`, …); `mtType` is the class name from
 your project palette; `trackId` is the cross-frame identity. Intensity columns
-are empty on geometry-only rows.
+are empty on geometry-only rows. `channelFrameSource` is the frame the row's
+pixels were read from (it differs from `frameIndex` only on a channel the
+microscope did not refresh every frame).
+
+`flatFieldProfile` names the illumination profile `signalMinusBackground` was
+divided by, when the video was uploaded with a fluorescent-solution reference
+(see [Flat-field correction](videos-and-channels.md#flat-field-correction-uneven-illumination));
+it is blank on every uncorrected row. Only `signalMinusBackground` is
+corrected: the raw statistics and the backgrounds never are. It comes after
+the four growth-rate columns, so a script that reads the sheet by column
+number keeps working.
+
+**The wide sheet is different.** In `metrics_wide.csv` (the
+`Microtubule Metrics (wide)` sheet of `metrics.xlsx`) the profile is one of
+each channel's own columns, `<channel>_flatFieldProfile`, the last of the
+channel's nine, because a reference covers some channels and not others. Every
+channel's block is therefore one column wider than in exports made before
+flat-field correction (2026-12-18), and every column after the first channel's
+block, the pair and growth columns included, sits further right. A script that
+reads the wide sheet by column number needs updating; one that reads it by
+header name does not.
+
+**Growth between frames (videos).** The four columns before
+`flatFieldProfile` and the three after it compare a microtubule with the previous observation of the same `trackId` in the same
+video: `lengthChangePx` (positive = growth, negative = shrinkage),
+`framesSincePrevious` (more than 1 across a gap), `growthRatePxPerFrame`,
+`growthRateUmPerMin` = `lengthChangePx` × µm/px ÷ (`secondsSincePrevious` / 60),
+and `secondsSincePrevious`, the real time between the two frames. They are
+**blank, not 0**, on a track's first observation, without a `trackId`, and
+where the geometry was copied rather than detected (a still-image or sparse
+segmentation channel, a microtubule propagated in the editor). `frameTimeS`
+(seconds from the video's first frame) and `timeBasis` are filled on every row.
+
+- **Time.** `timeBasis` = `recorded`: the time the microscope stored for each
+  frame (ND2 frame metadata, OME-TIFF `DeltaT`). Acquisition is not even: on two
+  real ND2 films one step was 25 s against a 5 s median and another 45 s
+  against 4 s, and on this clock such a pause counts at its real length.
+  `nominal`: frame steps × the video's frame interval, for a file without
+  per-frame times (a TIFF without OME `DeltaT`, a video uploaded before
+  per-frame times were stored and not backfilled, an MP4). A multi-position
+  ND2 uploaded now gets the recorded clock for each position; one split before
+  per-frame times were stored stays nominal, because its source ND2 is not
+  kept and the per-position TIFF has no `DeltaT`, so it cannot be backfilled
+  (re-upload the ND2 for the recorded clock). For an MP4 the
+  interval is the playback rate, so a time-lapse saved at 30 fps inflates
+  µm/min by its speed-up; use `growthRatePxPerFrame` with your own acquisition
+  interval there. One video is never on both clocks.
+- **Scale.** Each video is converted with its own pixel size from its file; the
+  export dialog's prefilled value (or the project's) fills in for a video
+  without one. A value above 10 µm/px in the file is a print resolution (a TIFF
+  saved at 72 dpi reads as 352.78 µm/px), not a microscope's, and counts as
+  none; so does a prefilled value above it. A value you type in the dialog, or send with an API export, replaces
+  every video's in these sheets, but not in the kymograph sheets, which always
+  use the video's own (their `pixel_size_um` column). `lengthUm` and `areaUm2`
+  follow the same rule, and the last column, `pixelSizeUm`, is the scale each
+  row was converted with (blank when there was none). It is also the last
+  column of the wide sheet.
+
+Per-frame values are noisy because the detector re-traces the filament every
+frame; average over several frames. Full definitions are in the archive's
+`metrics_guide.md` (written when the export
+includes documentation).
 
 Every channel of the container is measured, not only the segmentation source —
 a two-channel container gives `frames × microtubules × 2` rows.
@@ -383,22 +447,110 @@ always computed, for every channel**.
 A checkbox (off by default) and a radio choice between two mutually exclusive
 outputs:
 
-| Mode                               | Produces                                                                                                               |
-| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| **Kymograph (space × time)**       | `kymographs/<video>__<polyline>__<channel>.png` with detected tracks drawn on, plus `kymographs/velocity_metrics.xlsx` |
-| **Intensity profiles (per image)** | `profiles/<stem>.csv` (the raw intensity matrix) plus one plot per frame, `profiles/<stem>__fNNNN.png`                 |
+| Mode                               | Produces                                                                                                                                                                                                                                                                                                                      |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Kymograph (space × time)**       | With **Segmented kymograph images**: `kymographs/<video>__<microtubule>__<trackId>__<channel>.png` (tracked videos) or `kymographs/<video>__<polyline>__<channel>.png` (untracked videos) with the trajectories drawn on. With **Velocity metrics**, and only when a trajectory was found: `kymographs/velocity_metrics.xlsx` |
+| **Intensity profiles (per image)** | `profiles/<stem>.csv` (the raw intensity matrix) plus one plot per frame, `profiles/<stem>__fNNNN.png`                                                                                                                                                                                                                        |
+
+In kymograph mode two checkboxes pick the files. **Segmented kymograph images
+(PNG)** writes the PNGs. **Velocity metrics (CSV)** writes
+`velocity_metrics.xlsx` (an Excel workbook despite the label), and only when at
+least one trajectory was found. With both unticked the stage writes nothing. The
+README in `documentation/` names only the files the ticked boxes write.
 
 A kymograph needs time, so the option is only offered when the project actually
 has a multi-frame container. Otherwise the mode is forced to **profiles**.
 
-`velocity_metrics.xlsx` has **one worksheet per source channel**, with columns
-`video`, `microtubule`, `track`, `net_velocity_um_s`, `net_velocity_px_frame`,
-`snr`, `total_run_length_um`, `total_run_time_s`, `intensity_signal`,
-`intensity_background`, `intensity_minus_background`, `bright`, `edge_touch`,
-`pixel_size_um`, `frame_interval_ms`.
-
-Caps, always logged when hit: **60 microtubules per container** and **300
+**Which microtubules.** A tracked video exports every microtubule of its
+tracking, each over every frame of the video: the kymograph the
+[kymograph editor](project-types/microtubules.md#the-kymograph-editor) shows.
+`<microtubule>` in the file name is its label (`T<n>`, or its name). An
+untracked video exports the polylines of its first (selected) frame that has
+any, each sampled as a static line. Caps, always logged when hit:
+**300 microtubules per tracked video**, **60 per untracked video** and **300
 profile frames per microtubule × channel**.
+
+**Which channels.** Every fluorescent channel (the segmentation source when
+there is none). A channel outside those, for example IRM, is exported too when
+a set was saved on it.
+A channel exported only because a set was saved on it lists only the MTs that have a set there.
+
+**Detected or saved.** A microtubule without a saved set is detected by
+**KymoButler** (see below) and filtered by the 0.01 µm/s velocity cut-off and
+the **Min. trajectory intensity** floor. A saved set, also one that needs
+review, is exported as saved: neither filter applies to it. In the PNG an
+edited trajectory is drawn with long dashes and a manual one with short
+dashes; detected trajectories stay solid. Orphaned sets are never exported,
+nor is a set whose microtubule is **not in the current segmentation** (a video
+that is being segmented or tracked again); the server log names the video and
+the number of such sets. If a video is **re-tracked while the export runs**,
+the microtubules that changed identity are missing from it, saved sets
+included (the server log names them): export again.
+
+**One measurement.** The export measures every trajectory, saved or detected, at intensity width 5 with the dialog's line width and reduction; the editor's table uses the editor's settings.
+
+**Frame selection.** In kymograph mode, for a tracked video the selection only
+decides whether the video is exported; its kymographs always use every frame,
+and the dialog shows a notice when a tracked video is only partly selected.
+Untracked videos keep the selected frames. Intensity profiles keep the
+selection for every video, tracked or not.
+
+`velocity_metrics.xlsx` has **one worksheet per exported channel**, one row per
+trajectory, with the columns `video`, `microtubule`, `trackId`, `track`,
+`source`, `set_status`, `net_velocity_um_s`, `net_velocity_px_frame`, `snr`,
+`total_run_length_um`, `total_run_time_s`, `intensity_signal`,
+`intensity_background`, `intensity_minus_background`, `bright`, `edge_touch`,
+`pixel_size_um`, `frame_interval_ms`, `time_edge`, `flat_field_profile`, `time_basis`. Each
+channel also has a `<channel> segments` sheet with one row per run or pause: `video`,
+`microtubule`, `trackId`, `track`, `source`, `set_status`, `segment`, `kind`,
+`direction`, `start_frame`, `end_frame`, `run_time_s`, `run_length_um`,
+`velocity_um_s`, `velocity_px_frame`, `intensity_signal`,
+`intensity_background`, `intensity_minus_background`, `pixel_size_um`,
+`frame_interval_ms`, `flat_field_profile`, `time_basis`.
+
+`time_basis` names the clock of every second and µm/s of the row: `recorded`
+(the per-frame times of the file; a span of rows lasts the difference of its
+first and last frame's times, so an acquisition pause counts at its real
+length), `nominal` (rows × `frame_interval_ms`) or empty (neither known; the
+seconds and µm/s are empty too). `*_px_frame` stays per kymograph row, and the
+runs and pauses are still found in rows.
+
+- `microtubule` is the label of a tracked microtubule, or the polyline id in
+  an untracked video, where `trackId` is empty.
+- `track` is the trajectory's 1-based position in its (microtubule, channel)
+  result: the saved order for a saved set, by |net velocity| for detection.
+- `source` is `auto` (detected), `edited` (a detected trajectory changed in
+  the kymograph editor) or `manual` (drawn by hand).
+- `set_status` is `auto` (no saved set), `saved` (a saved set) or
+  `needs_review` (saved, but the microtubule's geometry changed since).
+- `edge_touch` (`left` / `right` / `both` / `none`) says whether a trajectory
+  reaches an end of the kymograph's position axis, `time_edge` (`first` /
+  `last` / `both` / `none`) whether it reaches the first or last frame of the
+  kymograph, within 5 frames: such a run started before the recording or went
+  on after it, so its length is a lower bound. A tracked microtubule's
+  kymograph has a row for every frame of the video, so these are the video's
+  first and last frames. `time_edge`, then `flat_field_profile`, then
+  `time_basis` were appended in December 2026 so the earlier columns kept
+  their positions.
+- `start_frame` and `end_frame` are 0-based frame indices, while the kymograph
+  editor counts frames from 1 as the video editor's frame counter does.
+  Deleting a frame shifts the editor's numbers of the later frames but not
+  these indices.
+- `snr` is read along each trajectory at its own sub-pixel column, for
+  detected and saved trajectories alike, so it is not comparable with exports
+  made before the kymograph editor.
+- `flat_field_profile` names the illumination profile
+  `intensity_minus_background` was divided by (a video uploaded with a
+  fluorescent-solution reference), blank when uncorrected. `intensity_signal`
+  and `intensity_background` stay raw. The kymograph editor's trajectory CSV
+  carries the same column.
+
+Thumbnails on the project page and the export send a video's microtubules to the ML in chunks of 60, so each frame is decoded at least ceil(N/60) times per (video, channel) (N = tracked microtubules; 148 → 3) when the ML has none of those kymograph rows cached. Rows the ML still holds from an earlier request (its row cache, 64 MB by default) are not decoded again. Measured for one thumbnail job (channel 488 nm): 32.9 s, in production on 2026-12-03, on a 300-frame video with 148 tracked microtubules.
+ceil(N/60) is a lower bound: a chunk whose kymographs are too large together
+is split further. On that 148-microtubule test video, the 488 nm thumbnails
+took 5 ML requests (in production and also on a CPU-only test server, where
+the same job took 38 s). The export that followed about 16 minutes later found
+every 488 nm row in the ML's cache and decoded no 488 nm frame.
 
 ### Where microtubule intensity comes from
 
@@ -411,10 +563,23 @@ This matters for reproducibility:
   Those PNGs are written losslessly for 8- and 16-bit sources, so for ordinary
   microscopy data both paths see the same values; only unusual float or 32-bit
   integer sources get a per-frame rescale on the PNG path.
+- **Flat-field correction**, when the upload had a solution reference, divides
+  `signalMinusBackground` and `intensity_minus_background` by the illumination
+  profile at each pixel's camera position, on both paths. The stored frames
+  carry the registration and drift shifts, so the profile is read at the
+  unshifted position; the profile is the same either way. A profile fitted
+  for another frame size than the video's is not applied: those rows stay
+  uncorrected (blank profile column) and the server log says why, rather than
+  the export failing.
 
-Kymograph sampling is arc-length-uniform with **nearest-neighbour** interpolation
-(no blending), reading 0 outside the frame, and blob detection runs on the raw
-un-normalised matrix.
+Kymograph sampling is arc-length-uniform with **bilinear** interpolation (since
+2026-09-01; before that it read the nearest pixel), and reads 0 outside the
+frame. Detection is **KymoButler**: it runs on a row-normalised,
+polarity-corrected copy of the kymograph (where the kymograph is bright on
+dark, samples outside the frame are replaced by the median of the others), and
+each point it finds is moved to the sub-pixel intensity peak within one
+column. SNR and the intensities are read from the raw, un-normalised
+kymograph.
 
 ---
 

@@ -11,7 +11,7 @@
  *  - Confirming AlertDialog calls onDelete
  *  - Cancelling AlertDialog does not call onDelete
  *  - MT kymograph item only for isPolyline=true + projectType='microtubules'
- *  - Kymograph click dispatches 'segmentation:open-kymograph' custom event
+ *  - Kymograph item only with onShowKymograph; a click calls it
  *  - Sperm part-class items only for isPolyline=true + projectType='sperm'
  *  - onChangePartClass called with correct value per item
  *  - Instance assignment items only when isSperm + instanceIds provided
@@ -242,6 +242,41 @@ describe('PolygonContextMenu', () => {
         />
       );
       expect(getMenuItemByText(/microtubule.type.set/i)).toBeTruthy();
+    });
+
+    // What to label is decided by whoever gets it, when they get it: handed
+    // over once the label existed, that could be another frame's selection.
+    it('hands a new label over while it is still being created', async () => {
+      const created: {
+        land: (label: { id: string; name: string; color: string }) => void;
+      } = { land: () => {} };
+      const onChangeMtType = vi.fn();
+      render(
+        <PolygonContextMenu
+          {...DEFAULT_PROPS}
+          isPolyline={true}
+          projectType="microtubules"
+          onChangeMtType={onChangeMtType}
+          onCreateMtLabel={() =>
+            new Promise(resolve => {
+              created.land = resolve;
+            })
+          }
+        />
+      );
+      const item = getMenuItems().find(
+        el => el.textContent === 'microtubule.type.newLabel'
+      );
+      fireEvent.click(item!);
+      fireEvent.change(screen.getByLabelText('microtubule.type.labelName'), {
+        target: { value: 'Brain' },
+      });
+      fireEvent.click(screen.getByText('common.create'));
+      expect(onChangeMtType).toHaveBeenCalledTimes(1);
+      created.land({ id: 'mt_type_new', name: 'Brain', color: '#fff' });
+      await expect(onChangeMtType.mock.calls[0][0]).resolves.toBe(
+        'mt_type_new'
+      );
     });
 
     it('offers no Set type when the caller gives no handler', () => {
@@ -624,6 +659,49 @@ describe('PolygonContextMenu', () => {
     });
   });
 
+  describe('propagate to other images', () => {
+    const MT = {
+      ...DEFAULT_PROPS,
+      isPolyline: true,
+      projectType: 'microtubules' as const,
+    };
+    const item = () => getMenuItemByText(/propagate(Selected)?ToImages/);
+
+    it('is offered for a microtubule and hands the choice on', async () => {
+      const onPropagateToImages = vi.fn();
+      render(
+        <PolygonContextMenu {...MT} onPropagateToImages={onPropagateToImages} />
+      );
+      expect(item()!.textContent).toBe('contextMenu.propagateToImages');
+      await userEvent.setup().click(item()!);
+      expect(onPropagateToImages).toHaveBeenCalledTimes(1);
+    });
+
+    it('speaks of the selection when there is one', () => {
+      render(
+        <PolygonContextMenu
+          {...MT}
+          multiSelectCount={2}
+          onPropagateToImages={vi.fn()}
+        />
+      );
+      expect(item()!.textContent).toMatch(
+        /contextMenu.propagateSelectedToImages/
+      );
+    });
+
+    it.each([
+      ['nowhere to propagate to', { onPropagateToImages: undefined }],
+      ['another project type', { projectType: 'sperm' as const }],
+      ['a closed polygon', { isPolyline: false }],
+    ])('is not offered with %s', (_name, over) => {
+      render(
+        <PolygonContextMenu {...MT} onPropagateToImages={vi.fn()} {...over} />
+      );
+      expect(item()).toBeUndefined();
+    });
+  });
+
   // ── microtubule kymograph item ────────────────────────────────────────────
 
   // Reported by a user (Institut Curie, 2026-09-03): "Currently when selecting
@@ -766,6 +844,7 @@ describe('PolygonContextMenu', () => {
           {...DEFAULT_PROPS}
           isPolyline={true}
           projectType="microtubules"
+          onShowKymograph={vi.fn()}
         />
       );
       const kymo = getMenuItemByText(/kymograph/i);
@@ -796,28 +875,44 @@ describe('PolygonContextMenu', () => {
       expect(kymo).toBeUndefined();
     });
 
-    it('clicking kymograph item dispatches segmentation:open-kymograph custom event', async () => {
-      const user = userEvent.setup();
-      const handler = vi.fn();
-      document.addEventListener('segmentation:open-kymograph', handler);
-
+    // Without a handler nothing could open the kymograph: a still image, or a
+    // project page without a video. The item is then not offered at all.
+    it('no kymograph item on an MT polyline without onShowKymograph', () => {
       render(
         <PolygonContextMenu
           {...DEFAULT_PROPS}
           isPolyline={true}
           projectType="microtubules"
-          polygonId="mt-42"
         />
       );
+      expect(getMenuItemByText(/kymograph/i)).toBeUndefined();
+    });
 
-      const kymo = getMenuItemByText(/kymograph/i);
-      await user.click(kymo!);
+    it('clicking the kymograph item calls onShowKymograph once, and sends no document event', async () => {
+      const user = userEvent.setup();
+      const onShowKymograph = vi.fn();
+      // The event the removed kymograph modal listened for: nothing may still
+      // send it.
+      const handler = vi.fn();
+      document.addEventListener('segmentation:open-kymograph', handler);
+      try {
+        render(
+          <PolygonContextMenu
+            {...DEFAULT_PROPS}
+            isPolyline={true}
+            projectType="microtubules"
 
-      expect(handler).toHaveBeenCalledTimes(1);
-      const event = handler.mock.calls[0][0] as CustomEvent;
-      expect(event.detail).toEqual({ polylineId: 'mt-42' });
+            onShowKymograph={onShowKymograph}
+          />
+        );
 
-      document.removeEventListener('segmentation:open-kymograph', handler);
+        await user.click(getMenuItemByText(/kymograph/i)!);
+
+        expect(onShowKymograph).toHaveBeenCalledTimes(1);
+        expect(handler).not.toHaveBeenCalled();
+      } finally {
+        document.removeEventListener('segmentation:open-kymograph', handler);
+      }
     });
   });
 

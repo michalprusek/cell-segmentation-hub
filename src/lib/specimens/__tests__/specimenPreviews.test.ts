@@ -30,29 +30,53 @@ import {
   type SpecimenOutline,
 } from '@/lib/specimens/specimenStroke';
 import { POLYGON_PART_CLASSES, SPERM_PART_CLASSES } from '@/lib/segmentation';
-import { PROJECT_TYPES } from '@/types';
+import {
+  PROJECT_TYPES,
+  RESTRICTED_PROJECT_TYPE_MODULE,
+  type ProjectType,
+} from '@/types';
 
 const PUBLIC_DIR = join(process.cwd(), 'public');
+
+/**
+ * Restricted project types (`filopodia`, the MEDUSA module) have no generated
+ * tiles, and the hover card then renders its trigger alone. They and the
+ * models that run only on them are exempt from "has a set of tiles" — and
+ * pinned at ZERO, so generating tiles for them turns this red until the
+ * exemption is dropped rather than leaving it to hide a later regression.
+ */
+const isRestrictedType = (type: string): boolean =>
+  RESTRICTED_PROJECT_TYPE_MODULE[type as ProjectType] !== undefined;
 
 describe('specimen preview index', () => {
   it('gives every model a project can select a set of tiles', () => {
     const selectable = ALL_MODEL_IDS.filter(
       id => MODEL_REGISTRY[id].compatibleProjectTypes.length > 0
     );
+    const restrictedOnly = (id: (typeof selectable)[number]) =>
+      (
+        MODEL_REGISTRY[id].compatibleProjectTypes as readonly string[]
+      ).every(isRestrictedType);
+    expect(selectable.filter(restrictedOnly)).toEqual(['medusa']);
     for (const model of selectable) {
       expect(
         previewsForModel(model).length,
-        `${model} has no preview tiles`
-      ).toBe(PREVIEWS_PER_CARD);
+        restrictedOnly(model)
+          ? `${model} is restricted and now has tiles: drop the exemption`
+          : `${model} has no preview tiles`
+      ).toBe(restrictedOnly(model) ? 0 : PREVIEWS_PER_CARD);
     }
   });
 
   it('gives every project type a set of tiles', () => {
+    expect(PROJECT_TYPES.filter(isRestrictedType)).toEqual(['filopodia']);
     for (const projectType of PROJECT_TYPES) {
       expect(
         previewsForProjectType(projectType).length,
-        `${projectType} has no preview tiles`
-      ).toBe(PREVIEWS_PER_CARD);
+        isRestrictedType(projectType)
+          ? `${projectType} is restricted and now has tiles: drop the exemption`
+          : `${projectType} has no preview tiles`
+      ).toBe(isRestrictedType(projectType) ? 0 : PREVIEWS_PER_CARD);
     }
   });
 

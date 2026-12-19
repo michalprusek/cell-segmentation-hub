@@ -40,19 +40,22 @@ ONNX_FILES = {
 # ONNX path below and the no-``.pt`` rule of README.md still holds. Only BiNet
 # has variants: the decision module and UniNet are always upstream's.
 #
-# ``alica_ft`` (2026-11-18): BiNet fine-tuned on 50 hand-annotated kymographs
+# ``finetuned`` (2026-11-18): BiNet fine-tuned on 50 hand-annotated kymographs
 # of kinesin motors on microtubules in vitro (TIRF, 5 movies, one annotator),
 # built the way /kymograph builds them. Provenance, the leave-one-movie-out
 # numbers against ``stock`` and the regression control are in README.md. It is
 # derived from unpublished lab data and is NOT downloadable: it is staged by
 # hand next to the upstream files, and the SHA256 below makes a wrong or
-# truncated file fail at load instead of segmenting silently.
+# truncated file fail at load instead of segmenting silently. The id names
+# what the variant is, not whose data trained it (renamed 2026-11-30, when it
+# stayed the only fine-tuned variant); production stages the file under exactly
+# this name and selects it with ``KYMOBUTLER_DEFAULT_WEIGHTS=finetuned``.
 BINET_WEIGHTS = {
     "stock": "bidirectional_seg.onnx",
-    "alica_ft": "bidirectional_seg_alica_ft.onnx",
+    "finetuned": "bidirectional_seg_finetuned.onnx",
 }
 BINET_WEIGHTS_SHA256 = {
-    "alica_ft": "33bfa65fe6c8082e0b8d1b8103db2988766139b907fd5f8c5b35c1bbf3878793",
+    "finetuned": "33bfa65fe6c8082e0b8d1b8103db2988766139b907fd5f8c5b35c1bbf3878793",
 }
 
 # The variant /kymograph uses when a request does not name one. ``stock`` in
@@ -110,7 +113,7 @@ DEFAULT_MIN_FRAMES = 10
 
 # Bidirectional minimum component size / frame span, per BiNet variant. ``stock``
 # keeps upstream's 10/10, against which the thresholds above were calibrated.
-# ``alica_ft`` uses 3/3 (Michal, 2026-11-19: "klidně zkrať filtr"): its training
+# ``finetuned`` uses 3/3 (Michal, 2026-11-19: "klidně zkrať filtr"): its training
 # traces are short (median ~8 rows, 77 % under 10), and on the annotator's
 # movies, leave-one-movie-out, 3/3 raised trace recall from 0.52-0.59 to
 # 0.70-0.85 with the share of track points on signal unchanged (0.53-0.62 at
@@ -120,7 +123,7 @@ DEFAULT_MIN_FRAMES = 10
 # unchanged on-signal share, not a measurement.
 BIDIRECTIONAL_MIN_SIZE_FRAMES = {
     "stock": (DEFAULT_MIN_SIZE, DEFAULT_MIN_FRAMES),
-    "alica_ft": (3, 3),
+    "finetuned": (3, 3),
 }
 
 # --- Tracking ----------------------------------------------------------------

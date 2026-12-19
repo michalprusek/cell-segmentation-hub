@@ -12,4 +12,5 @@ export {
 
 import { SEGMENTATION_MODELS } from './modelRegistry';
 
-export const SEGMENTATION_MODEL_ERROR_MESSAGE = `Model musí být jeden z podporovaných: ${SEGMENTATION_MODELS.join(', ')}`;
+// Restricted models (MEDUSA) are never named in a user-facing message.
+export const SEGMENTATION_MODEL_ERROR_MESSAGE = `Model musí být jeden z podporovaných: ${SEGMENTATION_MODELS.filter(m => m !== 'medusa').join(', ')}`;

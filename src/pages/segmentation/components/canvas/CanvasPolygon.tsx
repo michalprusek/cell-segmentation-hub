@@ -9,9 +9,14 @@ import {
 import { Polygon, type EditablePartClass } from '@/lib/segmentation';
 import PolygonVertices from './PolygonVertices';
 import PolygonContextMenu from '../context-menu/PolygonContextMenu';
-import { VertexDragState, EditMode } from '@/pages/segmentation/types';
+import {
+  VertexDragState,
+  EditMode,
+  isStrokeToolMode,
+} from '@/pages/segmentation/types';
 import { isMicrotubuleProject, type ProjectType } from '@/types';
 import type { MTTypeLabel } from '@/lib/api';
+import type { MtTypeChoice } from '../../utils/mtTypeTargets';
 import {
   colorFromInstanceId,
   darkenHex,
@@ -70,6 +75,8 @@ interface CanvasPolygonProps {
   multiSelectCount?: number;
   /** Propagate all multi-selected microtubules to the following frames. */
   onPropagateSelected?: () => void;
+  /** Propagate this microtubule, or the multi-selection, to other images. */
+  onPropagateToImages?: (polygonId: string) => void;
   /** Bulk delete of the multi-selection (whole track / current frame) and
    *  whether any of it is tracked. Forwarded straight to the context menu. */
   onDeleteSelected?: () => void;
@@ -87,6 +94,8 @@ interface CanvasPolygonProps {
   availableInstanceIds?: string[];
   /** Propagate this microtubule into all following frames (MT only). */
   onPropagateTrack?: (polygonId: string) => void;
+  /** Open the kymograph editor for this polyline (MT videos only). */
+  onShowKymograph?: (polygonId: string) => void;
   /** Total frames in the video — shown in the "delete whole track" dialog. */
   videoFrameCount?: number;
   onDeleteVertex?: (polygonId: string, vertexIndex: number) => void;
@@ -106,7 +115,7 @@ interface CanvasPolygonProps {
   /** This polyline's current type-label id (check-marks the active label). */
   currentMtType?: string;
   /** Assign (or clear, with null) the microtubule type for this polyline. */
-  onChangeMtType?: (polygonId: string, mtType: string | null) => void;
+  onChangeMtType?: (polygonId: string, mtType: MtTypeChoice) => void;
   /** Create a new type label (name + colour) and return it for immediate assign. */
   onCreateMtLabel?: (
     name: string,
@@ -152,6 +161,7 @@ const CanvasPolygon = React.memo(
     isMultiSelected = false,
     multiSelectCount = 0,
     onPropagateSelected,
+    onPropagateToImages,
     onDeleteSelected,
     onDeleteSelectedFromFrame,
     selectedHasTrack,
@@ -163,6 +173,7 @@ const CanvasPolygon = React.memo(
     onChangeInstanceId,
     availableInstanceIds,
     onPropagateTrack,
+    onShowKymograph,
     videoFrameCount,
     onDeleteVertex,
     onDuplicateVertex,
@@ -375,12 +386,25 @@ const CanvasPolygon = React.memo(
           selected: isEffectivelySelected,
         });
       }
+      // MEDUSA: a closed filopodium the cross-frame tracker linked keeps its
+      // track's colour on every frame, like a microtubule in instance mode.
+      // Stroke only; the fill still comes from the external/internal class.
+      if (
+        projectType === 'filopodia' &&
+        !isInternal &&
+        polygon.trackId
+      ) {
+        return colorFromInstanceId(polygon.trackId, {
+          selected: isEffectivelySelected,
+        });
+      }
       if (isInternal) {
         return isEffectivelySelected ? '#0b84da' : '#0ea5e9';
       } else {
         return isEffectivelySelected ? '#e11d48' : '#ef4444';
       }
     }, [
+      projectType,
       isMembrane,
       isPolyline,
       polygon.id,
@@ -407,7 +431,7 @@ const CanvasPolygon = React.memo(
     // Hover comes from the 24 px hit band, the delete scribble's hit test is
     // 6 px: in delete mode a glow would promise a hit the click does not
     // make. There the press itself is the feedback — it fades what it takes.
-    const showHover = isHovered && editMode !== EditMode.DeletePolygon;
+    const showHover = isHovered && !isStrokeToolMode(editMode);
 
     // Compute hover-dependent stroke width multiplier
     const hoverStrokeMultiplier = isPolyline
@@ -529,8 +553,9 @@ const CanvasPolygon = React.memo(
         // it would delete again, and for a tracked microtubule reopen the
         // scope dialog for this shape alone, replacing the one question the
         // scribble asked about all of them. A Shift+click must not start a
-        // multi-selection the tool has no use for either.
-        if (editMode === EditMode.DeletePolygon) return;
+        // multi-selection the tool has no use for either. The eraser is the
+        // same kind of tool: its press already erased.
+        if (isStrokeToolMode(editMode)) return;
         // Only pass the `additive` arg on a Shift+click so a plain click stays a
         // single-argument call (keeps the single-selection call sites + their
         // tests unchanged).
@@ -560,7 +585,7 @@ const CanvasPolygon = React.memo(
       [onEditPolygon, id]
     );
     const handleChangeMtType = useCallback(
-      (mtType: string | null) => onChangeMtType?.(id, mtType),
+      (mtType: MtTypeChoice) => onChangeMtType?.(id, mtType),
       [onChangeMtType, id]
     );
     const handleChangePartClass = useCallback(
@@ -574,6 +599,14 @@ const CanvasPolygon = React.memo(
     const handlePropagate = useCallback(
       () => onPropagateTrack?.(id),
       [onPropagateTrack, id]
+    );
+    const handleShowKymograph = useCallback(
+      () => onShowKymograph?.(id),
+      [onShowKymograph, id]
+    );
+    const handlePropagateToImages = useCallback(
+      () => onPropagateToImages?.(id),
+      [onPropagateToImages, id]
     );
     const handleMouseEnter = useCallback(() => onHover?.(id), [onHover, id]);
     const handleMouseLeave = useCallback(() => onHover?.(null), [onHover]);
@@ -597,7 +630,8 @@ const CanvasPolygon = React.memo(
         e.stopPropagation();
         // Two quick presses in delete mode are two strokes — typically a
         // second try after a click that missed — not "edit this shape".
-        if (editMode === EditMode.DeletePolygon) return;
+        // The same for the eraser.
+        if (isStrokeToolMode(editMode)) return;
         if (onEditPolygon) {
           onEditPolygon(id);
         }
@@ -648,7 +682,15 @@ const CanvasPolygon = React.memo(
         onPropagate={
           isPolyline && onPropagateTrack ? handlePropagate : undefined
         }
+        onShowKymograph={
+          isPolyline && onShowKymograph ? handleShowKymograph : undefined
+        }
         onPropagateSelected={isPolyline ? onPropagateSelected : undefined}
+        onPropagateToImages={
+          isPolyline && onPropagateToImages
+            ? handlePropagateToImages
+            : undefined
+        }
         onDeleteSelected={isPolyline ? onDeleteSelected : undefined}
         onDeleteSelectedFromFrame={
           isPolyline ? onDeleteSelectedFromFrame : undefined
@@ -732,9 +774,10 @@ const CanvasPolygon = React.memo(
               // i.e. nowhere a user looks.
               editMode === EditMode.MoveShape
                 ? 'cursor-move'
-                : // The delete tool draws a stroke over shapes; a pointer
-                  // over each one would read as "click to act".
-                  editMode === EditMode.DeletePolygon
+                : // The delete tool and the eraser draw a stroke over
+                  // shapes; a pointer over each one would read as "click to
+                  // act".
+                  isStrokeToolMode(editMode)
                   ? 'cursor-crosshair'
                   : 'cursor-pointer',
               isPolyline
@@ -967,10 +1010,12 @@ const CanvasPolygon = React.memo(
       prevProps.onChangeInstanceId === nextProps.onChangeInstanceId &&
       prevProps.availableInstanceIds === nextProps.availableInstanceIds &&
       prevProps.onPropagateTrack === nextProps.onPropagateTrack &&
+      prevProps.onShowKymograph === nextProps.onShowKymograph &&
       prevProps.videoFrameCount === nextProps.videoFrameCount &&
       prevProps.isMultiSelected === nextProps.isMultiSelected &&
       prevProps.multiSelectCount === nextProps.multiSelectCount &&
       prevProps.onPropagateSelected === nextProps.onPropagateSelected &&
+      prevProps.onPropagateToImages === nextProps.onPropagateToImages &&
       prevProps.onDeleteSelected === nextProps.onDeleteSelected &&
       prevProps.onDeleteSelectedFromFrame ===
         nextProps.onDeleteSelectedFromFrame &&

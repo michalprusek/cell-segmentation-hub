@@ -53,6 +53,12 @@ This is where the real risk was, and none of it showed up as a failure:
   assertions older than the code they checked) and hung after its summary:
   `test_inference_timeout` left an executor worker blocked, and
   `concurrent.futures` joins every worker at interpreter exit.
+  **2026-12-18:** red again on the #717 branch, rc 4 at collection: the ML
+  image copies `flat_field.py` from `pythonHelpers/` and the target's `/app`
+  mount hid it, as it hid `large_images.py` in #505. CI now catches the class:
+  `backend/segmentation_cpu_tests/test_ml_suite_mounts.py` fails when a file
+  the ML Dockerfile copies from outside `backend/segmentation` has no mount in
+  `make test-ml`.
 - **GitHub CI cannot run the ML suite at all**: the runner has no GPU, so
   `import api.main` dies in `mamba_ssm` -> Triton -> "0 active drivers". See the
   comment above the "Python files parse" step in `ci.yml`.
@@ -83,8 +89,15 @@ Canvas ABI: host Node 22 vs container 20.
 ```bash
 docker run --rm --user root --entrypoint /bin/sh \
   -v $PWD/backend:/app -v /app/node_modules -w /app \
+  -v $PWD:/repo:ro -e REPO_ROOT=/repo \
   cell-segmentation-hub-backend -c "npx vitest run <path>"
 ```
+
+`-v $PWD:/repo:ro -e REPO_ROOT=/repo` is for the one test that reads files
+outside `backend/`: `config/__tests__/uploadStagingNotServed.test.ts` checks
+`docker-compose.production.yml` and `docker/nginx/nginx.production.conf`.
+Without it that test fails and says so; CI needs nothing, it runs from a full
+checkout.
 
 `--user root` is needed to read `.env`; `-v /app/node_modules` keeps the image's
 modules instead of the host's. Bind-mounting the whole `backend` dir is what

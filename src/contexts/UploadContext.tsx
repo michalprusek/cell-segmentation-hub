@@ -16,10 +16,12 @@ import {
   ChunkProgress,
   DEFAULT_CHUNKING_CONFIG,
   shouldRouteAsVideo,
+  UploadNotice,
   UploadOperation,
   UploadOperationText,
 } from '@/lib/uploadUtils';
 import { VIDEO_UPLOAD_TRANSFER_SHARE } from '@/lib/constants';
+import { flatFieldNotices } from '@/lib/flatField';
 
 export interface UploadSession {
   id: string;
@@ -34,6 +36,9 @@ export interface UploadSession {
   currentOperation: UploadOperationText;
   startedAt: number;
   error?: string;
+  /** Lines about the RESULT that outlive the progress text: which channels a
+   *  flat-field correction applies to, and which not and why. */
+  notices?: UploadNotice[];
 }
 
 interface UploadContextType {
@@ -47,7 +52,11 @@ interface UploadContextType {
     onComplete?: () => void,
     /** Opt-in multimodal channel registration at extraction (MT projects only;
      *  the backend re-gates by project type). */
-    registerChannels?: boolean
+    registerChannels?: boolean,
+    /** Fluorescent-solution references for flat-field correction, sent with
+     *  every VIDEO of the batch (MT projects only; the backend re-gates).
+     *  Still images are uploaded uncorrected. */
+    flatFieldReferences?: File[]
   ) => string;
   cancelUpload: (sessionId?: string) => void;
   clearSession: (sessionId: string) => void;
@@ -364,7 +373,8 @@ export const UploadProvider: React.FC<{ children: React.ReactNode }> = ({
       files: File[],
       projectName?: string,
       onComplete?: () => void,
-      registerChannels?: boolean
+      registerChannels?: boolean,
+      flatFieldReferences?: File[]
     ): string => {
       const sessionId = `upload_${Date.now()}`;
 
@@ -477,7 +487,7 @@ export const UploadProvider: React.FC<{ children: React.ReactNode }> = ({
             // continues this file's slice once the transfer is done.
             videoSliceRef.current = { index: i, segment };
             try {
-              await apiClient.uploadVideo(
+              const uploaded = await apiClient.uploadVideo(
                 projectId,
                 vfile,
                 percent => {
@@ -516,9 +526,30 @@ export const UploadProvider: React.FC<{ children: React.ReactNode }> = ({
                   });
                 },
                 registerChannels,
-                signal
+                signal,
+                flatFieldReferences
               );
               videoSuccess++;
+              // What the server did with the references, kept on the card past
+              // the progress text (`storedAs: 'image'` never carries any; a
+              // stubbed client in tests may resolve nothing at all).
+              const notes =
+                uploaded && uploaded.storedAs !== 'image'
+                  ? flatFieldNotices(vfile.name, uploaded.flatField)
+                  : [];
+              if (notes.length > 0) {
+                setSessions(prev => {
+                  const s = prev[sessionId];
+                  if (!s) return prev;
+                  return {
+                    ...prev,
+                    [sessionId]: {
+                      ...s,
+                      notices: [...(s.notices ?? []), ...notes],
+                    },
+                  };
+                });
+              }
             } catch (err) {
               // axios cancellation isn't a real failure — abort
               // shouldn't inflate videoFailed. But it IS a meaningful

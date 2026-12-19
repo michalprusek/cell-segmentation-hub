@@ -23,11 +23,12 @@ during per-frame segmentation:
   distance/overlap threshold outright, which fragmented tracks 3.14x on
   real data — see ``_filament_cost`` for the measurement.
 
-- ``/kymograph`` samples raw image intensity along a polyline through
-  every frame (using the tracked sibling polyline if available, the
-  selected frame's geometry as a static fallback otherwise), resamples
-  to a uniform width, and renders a viridis heatmap PNG plus the
-  underlying CSV.
+- ``/kymograph`` samples raw image intensity along each frame's own
+  polyline, as the caller sends it (Node decides which polyline a frame
+  uses), into one column per pixel of the seed polyline's arc (no fixed
+  width since 2026-09-01), and renders a heatmap PNG plus the underlying
+  CSV. On request it then either detects trajectories or measures the
+  ones supplied in ``tracks``.
 
 - ``/kymograph/batch`` renders N of those in one call, decoding each
   distinct frame ONCE and sampling every polyline from it. Same bodies,
@@ -43,29 +44,33 @@ import csv
 import hashlib
 import io
 import logging
+import math
 import os
+import sys
 import threading
 import uuid
 from collections import OrderedDict
+from importlib import metadata as importlib_metadata
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Dict, List, Literal, NamedTuple, Optional, Tuple
+from typing import Annotated, Any, Dict, List, Literal, NamedTuple, Optional, Tuple
 
 import numpy as np
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from api.kymograph_velocity import (
-    EMPTY_INTENSITY,
+    densify_track_points,
     detect_tracks,
-    edge_touch,
+    enrich_tracks,
     filter_dim_tracks,
     flag_bright_outliers,
     kymograph_polarity,
+    measure_tracks,
     net_velocity_threshold,
+    net_velocity_um_s,
     render_overlay,
     resolve_binet_weights,
-    tracks_intensity,
 )
 from api.mt_geometry_cost import (
     CURVE_SCALE_PX,
@@ -75,9 +80,116 @@ from api.mt_geometry_cost import (
     resample,
 )
 
+# The shared illumination-profile module (numpy only). It lives with the
+# backend's Python helpers, which build the profile at upload time; the ml
+# image copies it to ``/app/flat_field.py`` (see ml.optimized.Dockerfile), and
+# in a checkout this puts the helpers directory on the path. Same bootstrap as
+# ``mt_metrics``, which reads the same profiles.
+_HELPERS_DIR = (
+    Path(__file__).resolve().parents[2] / "src" / "services" / "video" / "pythonHelpers"
+)
+if _HELPERS_DIR.is_dir() and str(_HELPERS_DIR) not in sys.path:
+    sys.path.append(str(_HELPERS_DIR))
+import flat_field  # noqa: E402
+from api.mt_frame_shifts import border_margins, validate_frame_shifts  # noqa: E402
+
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+# Raise whenever a CODE change makes ``/kymograph`` answer the SAME request
+# differently: the colour rendering of ``png_base64``, the raw encoding
+# (``_encode_raw_png``), sampling, trajectory detection or measurement (this
+# file, ``models/kymobutler``, ``models/mt_measure.py``), the edge tolerances
+# (``TIME_EDGE_TOL_ROWS``), the fields of a track. Node keeps answers on disk
+# under a version that contains ``kymograph_answer_version()``
+# (``backend/src/services/kymographs/kymographRenderStore.ts``) and never
+# expires them, so an answer that changes without the version changing is
+# served stale for ever. The function adds what changes without an edit here:
+# the default KymoButler weights (from the environment) and the installed
+# versions of ``KYMOGRAPH_LIBRARIES``. A requirement outside that list that
+# changes the answer still needs a raise here.
+KYMOGRAPH_ANSWER_REVISION = "2026-12-18.2"
+
+# The installed distributions a kymograph answer depends on: sampling (numpy,
+# scipy), KymoButler's network and post-processing (torch, scikit-image,
+# opencv) and the PNGs (Pillow). Their versions are part of the answer
+# version, so a bump of any of them in requirements.txt retires every kept
+# answer.
+KYMOGRAPH_LIBRARIES = (
+    "numpy",
+    "scipy",
+    "scikit-image",
+    "opencv-python-headless",
+    "Pillow",
+    "torch",
+)
+
+
+def _library_versions(lookup=importlib_metadata.version) -> str:
+    """``name=version`` of each of ``KYMOGRAPH_LIBRARIES``, comma-separated;
+    ``absent`` for one that is not installed, which is as much a version as
+    any other."""
+    parts = []
+    for dist in KYMOGRAPH_LIBRARIES:
+        try:
+            parts.append(f"{dist}={lookup(dist)}")
+        except importlib_metadata.PackageNotFoundError:
+            parts.append(f"{dist}=absent")
+    return ",".join(parts)
+
+
+_answer_version: Optional[str] = None
+
+
+def kymograph_answer_version() -> Optional[str]:
+    """What this ML answers a kymograph request with: the revision above, the
+    BiNet weights a request without ``kymobutler_weights`` runs (the name and,
+    for a staged variant, its pinned SHA256) and the versions of
+    ``KYMOGRAPH_LIBRARIES``.
+
+    Kept for the process once known: ``KYMOBUTLER_DEFAULT_WEIGHTS`` is read
+    once at import and a weights switch is an ml recreate. None, and asked
+    again next time, when the default does not resolve (a mistyped name, or an
+    environment without KymoButler's dependencies): Node then keeps nothing,
+    because a name that would be the same for every set of weights cannot tell
+    two of them apart. Never raises.
+    """
+    global _answer_version
+    if _answer_version is None:
+        try:
+            name = resolve_binet_weights(None)
+            import kymobutler  # noqa: E402  (path set by api.kymograph_velocity)
+
+            sha = kymobutler.BINET_WEIGHTS_SHA256.get(name, "upstream")
+        except Exception as exc:  # noqa: BLE001 - answered as "no version"
+            logger.warning(
+                "Kymograph answer version unknown: default weights do not "
+                "resolve (%s: %s)",
+                type(exc).__name__,
+                exc,
+            )
+            return None
+        _answer_version = (
+            f"{KYMOGRAPH_ANSWER_REVISION}+{name}:{sha}+{_library_versions()}"
+        )
+    return _answer_version
+
+
+class KymographVersionResponse(BaseModel):
+    # None: this ML cannot name its default weights (see above).
+    answer_version: Optional[str]
+
+
+@router.get("/kymograph/version", response_model=KymographVersionResponse)
+def kymograph_version() -> KymographVersionResponse:
+    """The version Node puts into the name of every kymograph it keeps.
+
+    A plain ``def``: FastAPI runs it on its thread pool, never on
+    ``_KYMOGRAPH_EXECUTOR``, so it answers while a render runs; once known it
+    is a kept string.
+    """
+    return KymographVersionResponse(answer_version=kymograph_answer_version())
 
 # Storage root that the ML container may access. Matches the volume mount in
 # docker-compose (./backend/uploads → /app/uploads) and the UPLOAD_DIR env
@@ -529,8 +641,7 @@ def _build_link_cost(
     counts here (mean 61.2/frame, p95 134, max 311) that is up to ~193 000
     calls whose FIXED per-call dispatch overhead dominates, not the O(K)
     distance math each one does. Measured end to end on two real adjacent
-    frames of a 15-frame production video (project
-    d567956b-145a-4fd2-8fa9-ee00c603bb23, 283/311/303 polylines):
+    frames of a 15-frame production video (283/311/303 polylines):
     283x311 pairs 2.10s -> 0.13s (16.5x), 311x303 pairs 3.54s -> 0.15s
     (24.0x) -- see ``tests/test_tracker_cost_equivalence.py``.
 
@@ -1011,6 +1122,39 @@ def _track_sync(req: TrackRequest) -> TrackResponse:
 # the 2077 columns production's longest polyline spans.
 _LINE_WIDTH_MAX = 51
 
+# Copies of the limits and names in src/types/kymograph.ts (KYMO_LIMITS and
+# KYMO_TRAJECTORY_SOURCES), which Python cannot import. A front-end test reads
+# these four lines as text and compares them:
+# src/types/__tests__/kymographMlLimits.parity.test.ts
+_SUPPLIED_TRACKS_MAX = 500  # maxTrajectoriesPerSet
+_SUPPLIED_TRACK_POINTS_MAX = 10000  # maxPointsPerTrajectory
+_SUPPLIED_TRACK_ID_PATTERN = r"^[A-Za-z0-9_-]{1,64}$"  # idPattern
+_SUPPLIED_TRACK_SOURCE = Literal["auto", "edited", "manual"]
+
+
+class KymographSuppliedTrack(BaseModel):
+    """One trajectory a caller wants measured instead of running the detector."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(..., pattern=_SUPPLIED_TRACK_ID_PATTERN)
+    source: _SUPPLIED_TRACK_SOURCE = "auto"
+    # [[row, column], ...]: row = integer index into THIS request's frames sorted by
+    # ``frame`` (Node owns frameIndex <-> row); column in kymograph columns, sub-pixel.
+    points: List[Tuple[int, Annotated[float, Field(allow_inf_nan=False)]]] = Field(
+        ..., min_length=2, max_length=_SUPPLIED_TRACK_POINTS_MAX
+    )
+
+    @field_validator("points")
+    @classmethod
+    def _rows_increase(cls, v):
+        rows = [r for r, _ in v]
+        if rows[0] < 0:
+            raise ValueError("rows must be >= 0")
+        if any(b <= a for a, b in zip(rows, rows[1:])):
+            raise ValueError("rows must be strictly increasing")
+        return v
+
 
 class KymographFrameInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -1019,6 +1163,34 @@ class KymographFrameInput(BaseModel):
     # (M, 2) row, col centerline used to sample intensity in this frame.
     polyline_rc: List[List[float]]
     image_path: str  # absolute path the ML service can read
+    # The registration and drift steps the stored PNG went through, in order
+    # (``api/mt_frame_shifts.py``). Their zero-filled border is never sampled:
+    # see ``_sample_line_profiles``. Omitted for an unshifted frame.
+    frame_shifts: Optional[List[List[int]]] = None
+
+    @field_validator("frame_shifts", mode="before")
+    @classmethod
+    def _valid_frame_shifts(cls, v: Any) -> Optional[List[List[int]]]:
+        return validate_frame_shifts(v)
+
+
+class KymographFlatField(BaseModel):
+    """The channel's illumination profile, for the trajectory intensities.
+
+    ``profile`` is one channel entry of the container's ``flat_field.json``
+    sidecar (``flat_field.FlatFieldProfile.to_json``), built at upload from a
+    fluorescent-solution reference. ``shifts`` is the translation every STORED
+    frame carries relative to the sensor, ``[dy, dx]`` by absolute frame index
+    — the ``registration.json`` convention (registration composed with drift
+    correction, ``stored = shift(raw, dy, dx)``). A frame missing from it is
+    unshifted. The kymograph samples the stored PNGs, so without the shift F
+    would be read at the wrong place on a registered or drift-corrected frame.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    profile: Dict[str, Any]
+    shifts: Dict[int, Tuple[float, float]] = Field(default_factory=dict)
 
 
 class KymographRequest(BaseModel):
@@ -1045,7 +1217,7 @@ class KymographRequest(BaseModel):
     # ``_sample_line_profiles``.
     #
     # NOT ``intensity_width``, which is a band in kymograph COLUMN space around
-    # an already-detected trajectory on the finished image. This one decides
+    # a trajectory on the finished image, detected or supplied. This one decides
     # what the image contains in the first place.
     line_width: int = Field(1, ge=1, le=_LINE_WIDTH_MAX)
     # How the ``line_width`` samples of one column collapse to one value.
@@ -1069,7 +1241,8 @@ class KymographRequest(BaseModel):
     # When True, run trajectory detection (KymoButler) on the sampled intensity
     # matrix and return one KymographTrack per moving particle (velocities in
     # px/frame — the Node backend converts to um/s with the container's
-    # calibration).
+    # calibration), or, with ``tracks``, measure exactly the supplied
+    # trajectories (no KymoButler).
     detect_velocity: bool = False
     # Which KymoButler network to run. ``bidirectional`` is the default and the
     # one to keep unless you know the movie: it is the mode with a decision
@@ -1085,13 +1258,15 @@ class KymographRequest(BaseModel):
     # BiNet weight variant for ``bidirectional`` mode (``kymobutler.BINET_WEIGHTS``).
     # None = the server default, ``KYMOBUTLER_DEFAULT_WEIGHTS`` in the ml
     # environment (``stock`` when unset). See models/kymobutler/README.md.
-    kymobutler_weights: Optional[Literal["stock", "alica_ft"]] = None
-    # When True (with detect_velocity), also composite the detected tracks onto
-    # the kymograph and return it as ``overlay_png_base64`` — used by the export
-    # pipeline to ship "segmented kymograph" images without a browser.
+    kymobutler_weights: Optional[Literal["stock", "finetuned"]] = None
+    # When True (with detect_velocity), also composite the detected or supplied
+    # trajectories onto the kymograph and return it as ``overlay_png_base64`` —
+    # used by the export pipeline to ship "segmented kymograph" images without a
+    # browser. A supplied trajectory's line style says its source: auto solid,
+    # edited and manual dashed (see ``render_overlay`` in kymograph_velocity).
     render_overlay: bool = False
     # Width (in kymograph position columns) of the signal band sampled around
-    # each detected trajectory for the background-subtracted intensity metric.
+    # each trajectory for the background-subtracted intensity metric.
     # NOT the kymograph's line width and not a rendering parameter at all: it is
     # read off the FINISHED kymograph by ``tracks_intensity``, as the thickness
     # of the ImageJ ``Roi.convertLineToArea`` band rasterised PERPENDICULAR to
@@ -1123,13 +1298,24 @@ class KymographRequest(BaseModel):
     # whose |net velocity| is below ``min_net_velocity_um_s`` (non-processive /
     # oscillatory blobs) BEFORE rendering the overlay, so overlay = tracks table =
     # exported velocity CSV (this response's csv_base64 is the intensity matrix).
+    # The cut-off applies to DETECTED tracks only: a trajectory in ``tracks`` is
+    # one a person kept, however slow.
     pixel_size_um: Optional[float] = Field(None, gt=0)
     frame_interval_ms: Optional[float] = Field(None, gt=0)
+    # The RECORDED time of each kymograph row, ms, one per entry of ``frames``
+    # sorted by ``frame``, strictly increasing. Sent only for a video whose
+    # file records a time per frame (Node: video/frameClock.ts). With it the
+    # velocity cut-off reads each track's net velocity over the time that
+    # really passed; without it, over rows x ``frame_interval_ms`` as before.
+    # A microscope does not acquire at its nominal interval: on two real
+    # dynamic-microtubule films one step was 25.4 s against a 5.0 s median.
+    row_times_ms: Optional[List[float]] = None
     min_net_velocity_um_s: float = Field(0.01, ge=0.0)
     # Absolute intensity floor: drop trajectories whose
     # ``intensity_minus_bg`` (band mean minus the ring's median background) is
     # below this many RAW SAMPLE UNITS. 0 disables it, which is the default and
-    # reproduces today's response exactly.
+    # reproduces today's response exactly. It applies to detection only: a floor
+    # above 0 together with ``tracks`` is refused (422), not silently ignored.
     #
     # WHY THIS FIELD AND NOT A FRACTION. The kymograph matrix is sampled at the
     # frame's native bit depth (``_sample_frame_rows`` never converts to 8-bit) and
@@ -1176,6 +1362,72 @@ class KymographRequest(BaseModel):
     # download — and ``KymographServiceResult.csvBase64`` must become
     # `string | null` in the same change, or a null reaches the download handler.
     include_csv: bool = True
+    # Also return the sampled matrix itself as ``raw_png_b64``: a 16-bit
+    # single-channel grayscale PNG, rows = this request's frames sorted by
+    # ``frame``, columns = samples along the microtubule, plus ``raw_min`` /
+    # ``raw_max``, the range of the matrix. The 65536 levels span that range:
+    # ``q = rint((kymo - raw_min) / (raw_max - raw_min) * 65535)``, so a value
+    # in the frames' units is ``raw_min + q * (raw_max - raw_min) / 65535``
+    # (``_encode_raw_png``; every q is 0 when the range is empty). A kymograph
+    # spans a few to a few thousand counts, so this keeps ~1/65535 of its span
+    # where rounding to whole counts lost up to half a count (2.5 % of a
+    # 20-count span: 6 levels of the 8-bit picture).
+    #
+    # The kymograph editor draws the kymograph itself from this, with a
+    # window, brightness/contrast, a histogram and the user's colour, as the
+    # segmentation editor draws 16-bit frames. ``png_base64`` is unchanged: the
+    # export and the thumbnails keep reading the colour-mapped PNG.
+    #
+    # Defaults False and Node sends it only when True, so an old request
+    # validates and is answered byte for byte as before. **Deploy ml before the
+    # Node that sets it** (``extra="forbid"``).
+    include_raw: bool = False
+    # Trajectories to measure INSTEAD of running KymoButler. A point's row indexes
+    # THIS request's frames sorted by ``frame`` (Node owns frameIndex <-> row); its
+    # column is sub-pixel, in ``[0, n_samples - 1]``. The models cannot see
+    # ``n_samples``, so a row or column outside the kymograph is a 400 raised during
+    # planning, not a 422. None = detect; ``[]`` measures nothing and detects nothing.
+    tracks: Optional[List[KymographSuppliedTrack]] = Field(
+        None, max_length=_SUPPLIED_TRACKS_MAX
+    )
+    # Flat-field correction of the trajectory intensities (2026-12-18). With
+    # it, every track's and phase's ``intensity_minus_bg`` is the band mean of
+    # ``(pixel - background) / F``, F sampled along THIS row's polyline at the
+    # sensor pixel (see ``_flat_matrix``); ``intensity_signal`` and
+    # ``intensity_background`` stay raw camera counts, and so do the kymograph
+    # image, its CSV, the row cache and what KymoButler sees. F is mean 1 over
+    # the frame, so a corrected value is still in counts, of a microtubule at
+    # the frame's average illumination. ``min_intensity_minus_bg`` therefore
+    # judges the corrected value — the same floor everywhere in the field.
+    #
+    # Read only with ``detect_velocity``; without it nothing is measured, and
+    # the response's ``flat_field_profile`` stays None to say so. Optional and
+    # None by default: an omitted field measures exactly as before, and a Node
+    # container that sends it needs this ml build first (``extra="forbid"``).
+    flat_field: Optional[KymographFlatField] = None
+
+    @model_validator(mode="after")
+    def _row_times_match_rows(self):
+        times = self.row_times_ms
+        if times is None:
+            return self
+        if len(times) != len(self.frames):
+            raise ValueError("row_times_ms must hold one time per frame")
+        if any(not math.isfinite(t) for t in times) or any(
+            b <= a for a, b in zip(times, times[1:])
+        ):
+            raise ValueError("row_times_ms must be finite and strictly increasing")
+        return self
+
+    @model_validator(mode="after")
+    def _tracks_need_measurement(self):
+        if self.tracks is not None and not self.detect_velocity:
+            raise ValueError("tracks requires detect_velocity")
+        if self.tracks is not None and self.min_intensity_minus_bg > 0:
+            raise ValueError(
+                "min_intensity_minus_bg applies to detection only; refused with tracks"
+            )
+        return self
 
 
 class KymographPhase(BaseModel):
@@ -1184,8 +1436,9 @@ class KymographPhase(BaseModel):
     The phases of a track tile it end to end -- every frame belongs to exactly
     one -- so a pause is as much a row as a run. ``direction`` is +1/-1 for
     processive motion and 0 for a pause; a reversal ends a phase, because
-    reversing is a change of motion. Frames are indices into the kymograph's
-    time axis, and the Node backend converts them to seconds / µm with the
+    reversing is a change of motion. ``t0``/``t1`` are ROW indices into this
+    request's frames sorted by ``frame``, never ``Image.frameIndex``; Node maps
+    them to frame indices, and converts durations to seconds / µm with the
     container calibration, exactly as it does the track totals.
     """
 
@@ -1203,17 +1456,22 @@ class KymographPhase(BaseModel):
 
 
 class KymographTrack(BaseModel):
-    """One moving particle detected on the kymograph.
+    """One moving particle detected on the kymograph, or one supplied to it.
 
     ``phases`` carries the run segmentation that used to be internal to
     ``detect_tracks`` and surface only as the two processive totals. The totals
     are still the directed subset of that same list, computed by the same rule,
     so the two can never disagree.
+
+    ``id``/``source`` echo a supplied track and are None on a detected one.
     """
 
     model_config = ConfigDict(extra="forbid")
 
-    points: List[List[float]]  # [[frame, x_subpixel], ...], time-ordered
+    id: Optional[str] = None
+    source: Optional[_SUPPLIED_TRACK_SOURCE] = None
+    # [[row, x_subpixel], ...] — row indexes this request's frames sorted by frame
+    points: List[List[float]]
     net_pxframe: float
     snr: float
     # Aggregated over processive runs (pauses excluded): total time in directed
@@ -1225,6 +1483,13 @@ class KymographTrack(BaseModel):
     # Does the trajectory reach a kymograph end (motor continues onto MT outside
     # the imaged segment). Literal both documents and enforces the closed set.
     edge: Literal["left", "right", "both", "none"] = "none"
+    # Does the trajectory reach the first / last ROW of this kymograph (it was
+    # already there when the recording began, or still there when it ended), so
+    # its run is censored by the recording window. Rows are the frames this
+    # request sampled (by row, never by frame number). See ``time_edge_touch``.
+    # Response only (supplied tracks are ``KymographSuppliedTrack``), so an
+    # older backend, which maps the fields it knows by name, ignores it.
+    time_edge: Literal["first", "last", "both", "none"] = "none"
     # Background-subtracted intensity along the trajectory (raw pixel units).
     intensity_signal: Optional[float] = None
     intensity_background: Optional[float] = None
@@ -1286,11 +1551,14 @@ class KymographResponse(BaseModel):
     # Populated only when the request set ``detect_velocity``; otherwise None.
     tracks: Optional[List[KymographTrack]] = None
     # Populated only when ``render_overlay`` was set; base64 PNG of the
-    # kymograph with detected tracks drawn on top.
+    # kymograph with the detected or supplied trajectories drawn on top, each
+    # supplied one in the line style of its source.
     overlay_png_base64: Optional[str] = None
-    # Set to a non-empty string when velocity detection crashed unexpectedly.
-    # An empty/absent field means detection either succeeded or was not requested.
-    # Distinguishes "no motility detected" (tracks=[]) from "detection crashed".
+    # Set to a non-empty string when velocity detection, or the measurement of
+    # supplied trajectories, crashed unexpectedly. An empty/absent field means it
+    # either succeeded or was not requested. Distinguishes "no motility detected"
+    # (tracks=[]) from "detection crashed". Supplied trajectories come back one for
+    # one in request order ONLY while this is empty: after a crash ``tracks`` is [].
     velocity_error: Optional[str] = None
     # The BiNet weight variant that produced ``tracks`` (bidirectional mode), so a
     # result can always be traced to the weights behind it. None when no
@@ -1300,15 +1568,34 @@ class KymographResponse(BaseModel):
     # (intensity vs. position) per frame, in frame order. None otherwise, or if
     # the (optional) profile render failed — the base kymograph is never blocked.
     profiles: Optional[List[ProfilePng]] = None
+    # Populated only when the request set ``include_raw``: the sampled matrix as
+    # a 16-bit grayscale PNG over the range ``raw_min`` .. ``raw_max``
+    # (``_encode_raw_png``). None otherwise.
+    raw_png_b64: Optional[str] = None
+    raw_min: Optional[float] = None
+    raw_max: Optional[float] = None
+    # ``kymograph_answer_version()`` of the ML that computed this answer, so a
+    # caller that keeps answers can tell one computed by another release.
+    answer_version: Optional[str] = None
+    # The label of the illumination profile the trajectory intensities were
+    # divided by (``<reference file>:<channel>:<profile id>``), or None when
+    # they were not corrected. See ``KymographRequest.flat_field``.
+    flat_field_profile: Optional[str] = None
+    # Why the request's profile was NOT applied although one was sent (it was
+    # fitted for another frame size), else None. The intensities are then
+    # uncorrected and ``flat_field_profile`` is None.
+    flat_field_skipped: Optional[str] = None
 
 
 # Upper bound on the items of ONE batch.
 #
-# The export caps a container at 60 microtubules
-# (``MAX_MT_PER_CONTAINER`` in ``mtKymographExporter.ts``) and sends one batch
-# per (container, channel), so 64 covers that with headroom. The decode side
-# does NOT scale with items (that is the point of the endpoint); only the
-# response does.
+# The MT export (``KYMOGRAPH_BATCH_MAX_ITEMS`` in ``mtKymographExporter.ts``)
+# and the kymograph thumbnail job (``KYMO_PREVIEW_BATCH_ITEMS`` in
+# ``kymographPreviewService.ts``) send chunks of at most 60 items, one channel
+# at a time, for up to 300 tracked microtubules per container
+# (``MAX_TRACKED_MT_PER_CONTAINER``), so a tracked channel takes ceil(N/60)
+# batches and 64 still covers one chunk. The decode side does NOT scale with
+# items (that is the point of the endpoint); only the response does.
 _BATCH_MAX_ITEMS = 64
 
 # Upper bound on the OUTPUT of one batch, as summed kymograph pixels
@@ -1510,6 +1797,7 @@ def _sample_line_profiles(
     img: np.ndarray,
     pts_rc: np.ndarray,
     line_width: int,
+    margins: Optional[Tuple[int, int, int, int]] = None,
 ) -> _ReducedRows:
     """One kymograph row: intensity along ``pts_rc``, reduced across a band
     ``line_width`` pixels wide, perpendicular to the line — under both
@@ -1560,6 +1848,19 @@ def _sample_line_profiles(
       cval=0.0`` the single-line path has used since edge-clamping was found to
       falsely brighten polylines crossing the border; extending it across the
       width keeps one rule rather than two.
+    - **The zero-filled border of a shifted frame is not sampled at all**
+      (``margins``, rows/columns lost at the top, bottom, left and right by
+      registration and drift correction, ``api/mt_frame_shifts.border_margins``).
+      Inside the image those zeros are not "outside": they sit where a pixel
+      is expected and would read as a dark microtubule. On a side that lost
+      rows or columns, a sample in the image whose bilinear footprint reaches
+      them is left out of the mean and the max; a column with no sample left
+      (a polyline of another frame or channel lying over this frame's strip)
+      reads the nearest acquired pixels instead, so it is never a 0 that the
+      picture's range, the detector's polarity (``fill_out_of_image``) or the
+      measurement would take for signal. Sides that lost nothing, and samples
+      beyond the image on any side, keep the rule above to the bit, so frame 0
+      of a drift-corrected film (no drift) is sampled exactly as before.
 
     Multi Kymograph's width is deliberately NOT a model: its ``Linewidth`` adds
     the offset to x and to y IDENTICALLY (``MultipleKymograph_.java`` L150-151,
@@ -1607,6 +1908,8 @@ def _sample_line_profiles(
         mode="constant",
         cval=0.0,
     )
+    if margins is not None and any(margins):
+        return _reduce_outside_padding(img, rows, cols, profile, line_width, margins)
     if line_width == 1:
         # No band, so the two reductions are the identical row. One array,
         # shared by both fields — see ``_ReducedRows``.
@@ -1617,6 +1920,58 @@ def _sample_line_profiles(
         band.mean(axis=0).astype(np.float32),
         band.max(axis=0).astype(np.float32),
     )
+
+
+def _reduce_outside_padding(
+    img: np.ndarray,
+    rows: np.ndarray,
+    cols: np.ndarray,
+    profile: np.ndarray,
+    line_width: int,
+    margins: Tuple[int, int, int, int],
+) -> _ReducedRows:
+    """``_sample_line_profiles``'s reductions without the samples that read a
+    shifted frame's zero-filled border. A bilinear sample at ``r`` reads rows
+    ``floor(r)`` and ``ceil(r)``, so on a side with a margin it is clean only
+    up to the last acquired pixel centre (``r >= top`` / ``r <= h-1-bottom``,
+    likewise for columns), the extent ``wrapper.clip_to_box`` cuts
+    centerlines to. Only a side WITH a margin drops anything, and only samples
+    inside the image: the others are exactly the plain reduction's. A column
+    left with no sample is sampled again with its points moved to the nearest
+    acquired pixel centre."""
+    from scipy.ndimage import map_coordinates
+
+    h, w = int(img.shape[0]), int(img.shape[1])
+    top, bottom, left, right = margins
+    r = rows.ravel()
+    c = cols.ravel()
+    in_image = (r > -1) & (r < h) & (c > -1) & (c < w)
+    in_strip = (
+        ((top > 0) & (r < top))
+        | ((bottom > 0) & (r > h - 1 - bottom))
+        | ((left > 0) & (c < left))
+        | ((right > 0) & (c > w - 1 - right))
+    )
+    keep = ~(in_image & in_strip).reshape(line_width, -1)
+    band = profile.reshape(line_width, -1)
+    n = keep.sum(axis=0)
+    empty = n == 0
+    if empty.any():
+        rr = np.clip(rows.reshape(line_width, -1)[:, empty], top, h - 1 - bottom)
+        cc = np.clip(cols.reshape(line_width, -1)[:, empty], left, w - 1 - right)
+        band = band.copy()
+        band[:, empty] = map_coordinates(
+            img, np.stack([rr.ravel(), cc.ravel()]), order=1, mode="constant", cval=0.0
+        ).reshape(line_width, -1)
+        keep = keep.copy()
+        keep[:, empty] = True
+        n = keep.sum(axis=0)
+    mean = np.where(keep, band, 0.0).sum(axis=0) / n
+    if line_width == 1:
+        row = mean.astype(np.float32)
+        return _ReducedRows(row, row)
+    peak = np.where(keep, band, -np.inf).max(axis=0)
+    return _ReducedRows(mean.astype(np.float32), peak.astype(np.float32))
 
 
 # ----------------------------------------------------------------------------
@@ -1924,6 +2279,8 @@ class _RowJob(NamedTuple):
     cache_key: Tuple[Any, ...]
     line_width: int = 1
     line_reduce: str = "mean"
+    #: Zero-fill rows/columns of a shifted frame; see ``_sample_line_profiles``.
+    margins: Optional[Tuple[int, int, int, int]] = None
 
 
 def _sample_frame_rows(path: Path, jobs: List[_RowJob]) -> List[_ReducedRows]:
@@ -1968,7 +2325,7 @@ def _sample_frame_rows(path: Path, jobs: List[_RowJob]) -> List[_ReducedRows]:
         # Step 2: read the image along those points — one bilinear sample per
         # column at line_width 1, a band of them reduced to one value above it.
         # See ``_sample_line_profiles``.
-        sampled = _sample_line_profiles(img, sampled_pts, job.line_width)
+        sampled = _sample_line_profiles(img, sampled_pts, job.line_width, job.margins)
         sampled.mean.setflags(write=False)
         # At width 1 both fields are one array, already frozen by the line
         # above; ``setflags`` on it again would be harmless but says less.
@@ -1988,6 +2345,7 @@ def _plan_rows(
     item: int = 0,
     line_width: int = 1,
     line_reduce: str = "mean",
+    checked: Optional[Dict[str, os.stat_result]] = None,
 ) -> Tuple[List[Optional[np.ndarray]], List[_RowJob], int]:
     """Resolve every row of ONE kymograph to a finished row or a decode job.
 
@@ -1998,6 +2356,14 @@ def _plan_rows(
     request order, so a bad frame produces the same error, naming the same
     frame, as it did when the whole loop was serial. Only cache misses become
     jobs, so a fully warm kymograph never reaches the decode pool.
+
+    ``checked`` is the batch's record of the image paths that already passed
+    the guard, with their stat: the items of a batch share their frames, so 60
+    thumbnails of a 121-frame film name 121 files 7 260 times. The guard
+    resolves every component of the path, which on the CERIT-SC network
+    volume cost 0.5-0.7 s of a 1.3 s batch of 60 (measured 2026-12-18; the 121
+    distinct paths take 10 ms). Only a path that passed is recorded, so a bad
+    one fails every item that names it, with the same error as before.
     """
     rows: List[Optional[np.ndarray]] = [None] * len(frames)
     jobs: List[_RowJob] = []
@@ -2005,14 +2371,18 @@ def _plan_rows(
 
     for i, frame in enumerate(frames):
         path = Path(frame.image_path)
-        _assert_safe_path(path, "image_path")
-        try:
-            st = os.stat(path)
-        except OSError:
-            raise HTTPException(
-                status_code=404,
-                detail=f"Frame image missing: {frame.image_path}",
-            )
+        st = checked.get(frame.image_path) if checked is not None else None
+        if st is None:
+            _assert_safe_path(path, "image_path")
+            try:
+                st = os.stat(path)
+            except OSError:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"Frame image missing: {frame.image_path}",
+                )
+            if checked is not None:
+                checked[frame.image_path] = st
         pts = np.asarray(frame.polyline_rc, dtype=np.float32)
         if pts.ndim != 2 or pts.shape[1] != 2 or pts.shape[0] < 2:
             logger.warning(
@@ -2022,6 +2392,9 @@ def _plan_rows(
             rows[i] = np.zeros(n_samples, dtype=np.float32)
             continue
         file_key = (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size)
+        margins = border_margins(frame.frame_shifts) if frame.frame_shifts else None
+        if margins is not None and not any(margins):
+            margins = None
         # Every input the SAMPLES depend on. ``line_width`` joined it on
         # 2026-09-01: without it, asking for the same microtubule at width 5
         # would be served the width-1 row. ``line_reduce`` was in it too until
@@ -2032,6 +2405,7 @@ def _plan_rows(
             n_samples,
             line_width,
             hashlib.blake2b(pts.tobytes(), digest_size=16).digest(),
+            margins,
         )
         cached = _SAMPLE_CACHE.get(cache_key)
         if cached is not None:
@@ -2049,6 +2423,7 @@ def _plan_rows(
                     cache_key,
                     line_width,
                     line_reduce,
+                    margins,
                 )
             )
 
@@ -2186,6 +2561,43 @@ def _linear_gradient(values: np.ndarray, hex_color: str) -> np.ndarray:
     # Broadcast (F, W) × (3,) → (F, W, 3); each pixel is intensity × color.
     rgb = clipped[..., None] * color
     return (rgb * 255.0).astype(np.uint8)
+
+
+def _encode_raw_png(kymo: np.ndarray, mn: float, mx: float) -> str:
+    """The sampled matrix as a base64 16-bit single-channel grayscale PNG.
+
+    Row r is the kymograph's row r (this request's frames sorted by ``frame``),
+    column c its sample c along the microtubule. The 65536 levels span
+    ``mn`` .. ``mx``, the range ``png_base64`` is normalised with:
+    ``q = rint((kymo - mn) / (mx - mn) * 65535)`` (half to even), clipped to
+    [0, 65535]. ``q / 65535`` is then the normalised value the picture was
+    coloured from, to within 0.5/65535, which is what lets Node draw the same
+    picture in another colour (``kymographRecolour.ts``). An empty range
+    (``mx - mn`` not above the 1e-9 the picture divides by) writes every q as
+    0, as the picture paints it. A NaN sample over a finite range is written
+    as 0. In an answer the range is ``kymo.min()`` .. ``kymo.max()``, so a NaN
+    anywhere (no sampler path produces one today) makes the range itself NaN:
+    every q is 0, the answer's ``raw_min`` / ``raw_max`` are serialised as
+    null, and Node drops the raw samples (``rawOf`` in kymographService.ts),
+    so the editor shows ``png_base64``.
+
+    Little-endian ``uint16`` makes Pillow open it as mode ``I;16``, which its
+    PNG writer stores as bit depth 16, colour type 0 (grayscale), big-endian
+    on disk as the PNG specification requires.
+    """
+    from PIL import Image as PILImage
+
+    span = mx - mn
+    if span > 1e-9:
+        norm = (np.asarray(kymo, dtype=np.float64) - mn) / span
+        values = np.clip(np.rint(np.nan_to_num(norm * 65535.0, nan=0.0)), 0, 65535)
+    else:
+        values = np.zeros(np.shape(kymo))
+    buf = io.BytesIO()
+    PILImage.fromarray(np.ascontiguousarray(values, dtype="<u2")).save(
+        buf, format="PNG"
+    )
+    return base64.b64encode(buf.getvalue()).decode("ascii")
 
 
 def _render_profiles(
@@ -2340,6 +2752,11 @@ class _KymographPlan(NamedTuple):
     rows: List[Optional[np.ndarray]]
     jobs: List[_RowJob]
     hits: int
+    # ``(F matrix, profile label)`` when the trajectory intensities are to be
+    # flat-field corrected, else None. See ``_flat_matrix``.
+    flat: Optional[Tuple[np.ndarray, str]] = None
+    # Why a profile the request sent was not applied, else None.
+    flat_skipped: Optional[str] = None
 
 
 def _seed_columns(polyline_rc: List[List[float]]) -> Optional[Tuple[int, float]]:
@@ -2376,9 +2793,39 @@ def _seed_columns(polyline_rc: List[List[float]]) -> Optional[Tuple[int, float]]
     return max(2, int(round(arc)) + 1), arc
 
 
-def _plan_kymograph(req: KymographRequest, item: int = 0) -> _KymographPlan:
+def _check_supplied_tracks(
+    tracks: Optional[List[KymographSuppliedTrack]], n_rows: int, n_samples: int
+) -> None:
+    """Refuse a supplied trajectory with a point outside the kymograph.
+
+    A row past the last frame has nothing under it, and the SNR of a column beside
+    the kymograph would silently be read at the edge. Called while planning, so a
+    bad trajectory costs no decode.
+    """
+    for t in tracks or ():
+        for r, c in t.points:
+            if r >= n_rows:
+                raise HTTPException(
+                    400,
+                    f"Supplied track {t.id}: row {r} is past the last of the "
+                    f"{n_rows} frame(s)",
+                )
+            if not 0 <= c <= n_samples - 1:
+                raise HTTPException(
+                    400,
+                    f"Supplied track {t.id}: column {c} is outside "
+                    f"[0, {n_samples - 1}]",
+                )
+
+
+def _plan_kymograph(
+    req: KymographRequest,
+    item: int = 0,
+    checked: Optional[Dict[str, os.stat_result]] = None,
+) -> _KymographPlan:
     """Validate one kymograph request and resolve its rows to cache hits or
-    pending decode jobs. Raises HTTPException on anything malformed."""
+    pending decode jobs. Raises HTTPException on anything malformed.
+    ``checked``: see ``_plan_rows``."""
     if not req.frames:
         raise HTTPException(status_code=400, detail="No frames provided")
 
@@ -2397,6 +2844,7 @@ def _plan_kymograph(req: KymographRequest, item: int = 0) -> _KymographPlan:
             ),
         )
     n_samples, seed_arc = seeded
+    _check_supplied_tracks(req.tracks, len(frames), n_samples)
     # Image pixels spanned by one kymograph column: 1.0 to within the rounding
     # of ``round(arc)+1``, by construction, and no longer able to exceed it.
     # Kept because it is still the exact conversion the Node backend applies to
@@ -2404,9 +2852,78 @@ def _plan_kymograph(req: KymographRequest, item: int = 0) -> _KymographPlan:
     px_per_column = seed_arc / (n_samples - 1) if n_samples > 1 else 1.0
 
     rows, jobs, hits = _plan_rows(
-        frames, n_samples, item, req.line_width, req.line_reduce
+        frames, n_samples, item, req.line_width, req.line_reduce, checked
     )
-    return _KymographPlan(frames, n_samples, px_per_column, rows, jobs, hits)
+    # After ``_plan_rows``: it has already put every image path through the
+    # storage-root guard, and the profile check opens the first one.
+    flat = (
+        _flat_matrix(req.flat_field, frames, n_samples)
+        if req.detect_velocity and req.flat_field is not None
+        else None
+    )
+    flat_skipped = None
+    if isinstance(flat, str):
+        flat, flat_skipped = None, flat
+    return _KymographPlan(
+        frames, n_samples, px_per_column, rows, jobs, hits, flat, flat_skipped
+    )
+
+
+def _flat_matrix(
+    req: KymographFlatField,
+    frames: List[KymographFrameInput],
+    n_samples: int,
+) -> "Tuple[np.ndarray, str] | str":
+    """F at every kymograph pixel, shape ``(len(frames), n_samples)``.
+
+    Row ``i`` is F along ``frames[i]``'s polyline, resampled exactly as
+    ``_sample_frame_rows`` resamples it (same float32 cast, same
+    ``_arc_length_resample_polyline``), so column ``j`` of the F row sits on
+    the image point column ``j`` of the intensity row was read from. F is read
+    at the sensor pixel: the stored PNG carries the frame's registration and
+    drift shift, the illumination does not move with it.
+
+    F is evaluated on the centre line. With ``line_width > 1`` the band reaches
+    ``(line_width - 1) / 2`` px to either side, where F differs by far less
+    than a percent: the measured profiles change by tens of percent over
+    hundreds of pixels.
+
+    A row whose polyline cannot be sampled (``_plan_rows`` fills it with
+    zeros) gets F = 1, so it is neither corrected nor turned into a division
+    by a meaningless number.
+
+    Raises 400 on a malformed profile (a broken sidecar). A profile fitted for
+    ANOTHER frame size describes another sensor area: the kymograph is then
+    measured uncorrected, and the reason is returned instead of the matrix
+    (``flat_field_skipped`` in the response), rather than failing it.
+    """
+    try:
+        profile = flat_field.profile_from_json(req.profile)
+    except flat_field.FlatFieldError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=f"flat_field ({exc.reason}): {exc}",
+        )
+    from PIL import Image as PILImage
+
+    with PILImage.open(frames[0].image_path) as im:
+        width, height = im.size
+    try:
+        profile.check_frame(height, width)
+    except flat_field.FlatFieldError as exc:
+        logger.warning("kymograph: flat-field profile not applied: %s", exc)
+        return str(exc)
+    out = np.ones((len(frames), n_samples), dtype=np.float64)
+    for i, frame in enumerate(frames):
+        pts = np.asarray(frame.polyline_rc, dtype=np.float32)
+        if pts.ndim != 2 or pts.shape[1] != 2 or pts.shape[0] < 2:
+            continue
+        sampled = _arc_length_resample_polyline(pts, n_samples)
+        dy, dx = req.shifts.get(frame.frame, (0.0, 0.0))
+        out[i] = profile.evaluate(
+            sampled[:, 1], sampled[:, 0], dy=float(dy), dx=float(dx)
+        )
+    return out, profile.label
 
 
 def _batch_output_pixels(items: List[KymographRequest]) -> int:
@@ -2473,9 +2990,10 @@ def _kymograph_batch_sync(
     """
     plans: List[Optional[_KymographPlan]] = []
     errors: List[Optional[str]] = []
+    checked: Dict[str, os.stat_result] = {}
     for i, item in enumerate(req.items):
         try:
-            plans.append(_plan_kymograph(item, i))
+            plans.append(_plan_kymograph(item, i, checked))
             errors.append(None)
         except HTTPException as exc:
             plans.append(None)
@@ -2534,7 +3052,12 @@ def _kymograph_sync(req: KymographRequest) -> KymographResponse:
 def _finish_kymograph(
     req: KymographRequest, plan: _KymographPlan
 ) -> KymographResponse:
-    """Turn sampled rows into the response: detection, render, CSV.
+    """Turn sampled rows into the response: trajectories, render, CSV.
+
+    The trajectories come from one of two places. Without ``req.tracks`` they are
+    detected, measured and filtered (velocity cut-off, intensity floor). With it,
+    exactly the supplied ones are measured, in request order: no detection and no
+    filter. Both are measured and flagged by the same code.
 
     Split out of ``_kymograph_sync`` so the batch endpoint can run the sampling
     of every item together (one decode per frame) and only then come back here,
@@ -2546,6 +3069,7 @@ def _finish_kymograph(
     frames = plan.frames
     n_samples = plan.n_samples
     px_per_column = plan.px_per_column
+    flat_matrix, flat_label = plan.flat if plan.flat is not None else (None, None)
 
     kymo = np.stack(_assert_rows_complete(frames, plan.rows), axis=0)
     if kymo.size == 0:
@@ -2568,147 +3092,114 @@ def _finish_kymograph(
     unmeasured_track_count = 0
     if req.detect_velocity:
         try:
-            # Already OFF the event loop: `kymograph` hands this whole body
-            # to `_KYMOGRAPH_EXECUTOR`, so uvicorn keeps answering /segment,
-            # /track and /health while detection runs. That matters more since
-            # 2026-08-31 than it used to — detection was 0.03-0.2 s of numpy
-            # and is now KymoButler, 0.03-0.14 s on GPU but 2.6-132 s of torch
-            # on CPU, plus a one-off ~5 s onnx2torch conversion. Held inline on
-            # the loop, the CPU figure alone would trip the compose healthcheck
-            # (30 s interval, 5 retries) after ~150 s.
-            #
-            # Serialisation is already guaranteed: this body runs on
-            # `_KYMOGRAPH_EXECUTOR`, a max_workers=1 pool, so exactly one
-            # detection is in flight at a time. An explicit lock here would be
-            # redundant — and an `async` one is impossible, because this
-            # function is synchronous by construction.
-            if req.kymobutler_mode == "bidirectional":
-                # Resolved once here so the response names exactly the weights
-                # detect_tracks ran with (a bad server default raises -> velocity_error).
-                kymobutler_weights = resolve_binet_weights(req.kymobutler_weights)
-            raw_tracks = detect_tracks(
-                kymo, mode=req.kymobutler_mode, weights=kymobutler_weights
-            )
-            # Which way "signal" points on THIS kymograph. detect_tracks signs
-            # its own SNR the same way; the metrics below are measured beside
-            # those tracks and must agree, or an inverted kymograph reports a
-            # negative intensity_minus_bg and flags its dimmest trajectories as
-            # aggregates.
-            polarity = kymograph_polarity(kymo)
-            # Enrich each track with the edge-touch flag + background-subtracted
-            # intensity along its trajectory, both read off the same kymo.
-            #
-            # The intensity is measured for ALL trajectories in ONE call, never
-            # one at a time: each background ring is that trajectory's band
-            # dilated by ``intensity_width * intensity_bg_margin`` MINUS the
-            # union of every trajectory's band, so a neighbouring streak a few
-            # columns away can never be averaged in as background. That is the
-            # per-microtubule geometry (``mt_measure``), and it is not separable
-            # per track.
-            #
-            # It is therefore also not isolable per track: a failure nulls the
-            # three intensity fields for the whole kymograph rather than for one
-            # trajectory. Those nulls are the fields' documented "not available",
-            # and everything else about the response — the matrix, the
-            # trajectories, their velocities — still comes back.
-            try:
-                intensities = tracks_intensity(
+            if req.tracks is None:
+                # Already OFF the event loop: `kymograph` hands this whole body
+                # to `_KYMOGRAPH_EXECUTOR`, so uvicorn keeps answering /segment,
+                # /track and /health while detection runs. That matters more since
+                # 2026-08-31 than it used to — detection was 0.03-0.2 s of numpy
+                # and is now KymoButler, 0.03-0.14 s on GPU but 2.6-132 s of torch
+                # on CPU, plus a one-off ~5 s onnx2torch conversion. Held inline on
+                # the loop, the CPU figure alone would trip the compose healthcheck
+                # (30 s interval, 5 retries) after ~150 s.
+                #
+                # Serialisation is already guaranteed: this body runs on
+                # `_KYMOGRAPH_EXECUTOR`, a max_workers=1 pool, so exactly one
+                # detection is in flight at a time. An explicit lock here would be
+                # redundant — and an `async` one is impossible, because this
+                # function is synchronous by construction.
+                if req.kymobutler_mode == "bidirectional":
+                    # Resolved once here so the response names exactly the weights
+                    # detect_tracks ran with (a bad server default raises -> velocity_error).
+                    kymobutler_weights = resolve_binet_weights(req.kymobutler_weights)
+                raw_tracks = detect_tracks(
+                    kymo, mode=req.kymobutler_mode, weights=kymobutler_weights
+                )
+                # Which way "signal" points on THIS kymograph. detect_tracks signs
+                # its own SNR the same way; the metrics below are measured beside
+                # those tracks and must agree, or an inverted kymograph reports a
+                # negative intensity_minus_bg and flags its dimmest trajectories as
+                # aggregates.
+                polarity = kymograph_polarity(kymo)
+                unmeasured_track_count = enrich_tracks(
                     kymo,
-                    [tr["points"] for tr in raw_tracks],
-                    req.intensity_width,
+                    raw_tracks,
+                    n_samples=n_samples,
+                    intensity_width=req.intensity_width,
                     margin_multiplier=req.intensity_bg_margin,
                     polarity=polarity,
+                    flat=flat_matrix,
                 )
-            except Exception:
-                logger.exception(
-                    "kymograph intensity measurement failed; nulling fields"
-                )
-                intensities = [dict(EMPTY_INTENSITY) for _ in raw_tracks]
-            for tr, vals in zip(raw_tracks, intensities):
-                tr["edge"] = edge_touch(tr["points"], n_samples)
-                tr.update(vals)
-            # Per-phase intensity, measured by the same estimator. Passing the
-            # phases as if they were tracks is not a shortcut: they tile the
-            # trajectories, so the union of their bands -- which is what the
-            # background ring excludes -- is identical to the union of the full
-            # tracks' bands. Each phase therefore gets the trajectory's own
-            # band restricted to its frames, against the same neighbour-free
-            # ring. Costs one extra pass; a failure nulls the phase fields
-            # without disturbing the track ones.
-            phase_spans: list = []
-            phase_owner: list = []
-            for ti, tr in enumerate(raw_tracks):
-                pts = tr["points"]
-                for ph in tr.get("phases", []):
-                    span = [p for p in pts if ph["t0"] <= p[0] <= ph["t1"]]
-                    if len(span) >= 2:
-                        phase_spans.append(span)
-                        phase_owner.append((ti, ph))
-            if phase_spans:
-                try:
-                    phase_vals = tracks_intensity(
-                        kymo,
-                        phase_spans,
-                        req.intensity_width,
-                        margin_multiplier=req.intensity_bg_margin,
-                        polarity=polarity,
-                    )
-                except Exception:
-                    logger.exception(
-                        "kymograph phase intensity failed; nulling phase fields"
-                    )
-                    phase_vals = [dict(EMPTY_INTENSITY) for _ in phase_spans]
-                for (_ti, ph), vals in zip(phase_owner, phase_vals):
-                    ph.update(vals)
-            # Counted BEFORE the filters, so it describes what the measurement
-            # managed rather than what survived the cut-offs. A degenerate
-            # polyline yields EMPTY_INTENSITY on its own, so this is non-zero
-            # for a per-track failure too, not only for the whole-kymograph
-            # except above.
-            unmeasured_track_count = sum(
-                1 for tr in raw_tracks if tr.get("intensity_minus_bg") is None
-            )
-            # Drop non-processive tracks: |net velocity| below the µm/s cut-off
-            # (oscillatory / static blobs are not directed transport). Needs the
-            # calibration to convert the µm/s threshold to a column/frame cut-off;
-            # without it we keep every track. Filter BEFORE render_overlay so the
-            # rendered overlay matches the returned table / exported velocity CSV.
-            if req.pixel_size_um and req.frame_interval_ms:
-                thr = net_velocity_threshold(
-                    req.min_net_velocity_um_s,
-                    req.frame_interval_ms,
-                    req.pixel_size_um,
-                    px_per_column,
-                )
-                kept = [tr for tr in raw_tracks if abs(tr["net_pxframe"]) >= thr]
-                filtered_track_count = len(raw_tracks) - len(kept)
-                if filtered_track_count:
-                    logger.info(
-                        "kymograph: dropped %d/%d track(s) below %.3g um/s",
-                        filtered_track_count,
-                        len(raw_tracks),
+                # Drop non-processive tracks: |net velocity| below the µm/s cut-off
+                # (oscillatory / static blobs are not directed transport). Needs the
+                # calibration to convert the µm/s threshold to a column/frame cut-off;
+                # without it we keep every track. Filter BEFORE render_overlay so the
+                # rendered overlay matches the returned table / exported velocity CSV.
+                kept = None
+                if req.pixel_size_um and req.row_times_ms:
+                    # Recorded clock: each track's net velocity over the time
+                    # that really passed between its first and last row.
+                    kept = []
+                    for tr in raw_tracks:
+                        v = net_velocity_um_s(
+                            tr["points"],
+                            req.row_times_ms,
+                            req.pixel_size_um,
+                            px_per_column,
+                        )
+                        if v is None or abs(v) >= req.min_net_velocity_um_s:
+                            kept.append(tr)
+                elif req.pixel_size_um and req.frame_interval_ms:
+                    thr = net_velocity_threshold(
                         req.min_net_velocity_um_s,
+                        req.frame_interval_ms,
+                        req.pixel_size_um,
+                        px_per_column,
                     )
-                raw_tracks = kept
-            # Drop trajectories dimmer than the absolute intensity floor.
-            #
-            # AFTER tracks_intensity, and it has to be: the background ring is
-            # defined by the union of EVERY trajectory's band, so measuring a
-            # subset would measure each survivor as if its dropped neighbours
-            # were empty field. Before render_overlay and the bright flag, for
-            # the same reason the velocity cut-off is — overlay, returned table
-            # and exported CSV must show one set of trajectories.
-            if req.min_intensity_minus_bg > 0:
-                raw_tracks, filtered_dim_track_count = filter_dim_tracks(
-                    raw_tracks, req.min_intensity_minus_bg
+                    kept = [tr for tr in raw_tracks if abs(tr["net_pxframe"]) >= thr]
+                if kept is not None:
+                    filtered_track_count = len(raw_tracks) - len(kept)
+                    if filtered_track_count:
+                        logger.info(
+                            "kymograph: dropped %d/%d track(s) below %.3g um/s",
+                            filtered_track_count,
+                            len(raw_tracks),
+                            req.min_net_velocity_um_s,
+                        )
+                    raw_tracks = kept
+                # Drop trajectories dimmer than the absolute intensity floor.
+                #
+                # AFTER tracks_intensity, and it has to be: the background ring is
+                # defined by the union of EVERY trajectory's band, so measuring a
+                # subset would measure each survivor as if its dropped neighbours
+                # were empty field. Before render_overlay and the bright flag, for
+                # the same reason the velocity cut-off is — overlay, returned table
+                # and exported CSV must show one set of trajectories.
+                if req.min_intensity_minus_bg > 0:
+                    raw_tracks, filtered_dim_track_count = filter_dim_tracks(
+                        raw_tracks, req.min_intensity_minus_bg
+                    )
+                    if filtered_dim_track_count:
+                        logger.info(
+                            "kymograph: dropped %d track(s) below %.4g counts "
+                            "above background",
+                            filtered_dim_track_count,
+                            req.min_intensity_minus_bg,
+                        )
+            else:
+                # A supplied set is what a person kept: no KymoButler, no velocity
+                # cut-off, no floor.
+                polarity = kymograph_polarity(kymo)
+                raw_tracks, unmeasured_track_count = measure_tracks(
+                    kymo,
+                    [densify_track_points(t.points) for t in req.tracks],
+                    n_samples=n_samples,
+                    intensity_width=req.intensity_width,
+                    margin_multiplier=req.intensity_bg_margin,
+                    polarity=polarity,
+                    flat=flat_matrix,
                 )
-                if filtered_dim_track_count:
-                    logger.info(
-                        "kymograph: dropped %d track(s) below %.4g counts "
-                        "above background",
-                        filtered_dim_track_count,
-                        req.min_intensity_minus_bg,
-                    )
+                for tr, sup in zip(raw_tracks, req.tracks):
+                    tr["id"], tr["source"] = sup.id, sup.source
             # Flag intensity outliers among the FINAL (post-filter) tracks, so
             # the "bright" flag matches the trajectories that actually appear in
             # the table / overlay / exported sheet.
@@ -2716,10 +3207,12 @@ def _finish_kymograph(
             tracks = [KymographTrack(**tr) for tr in raw_tracks]
         except Exception as _vel_exc:
             logger.exception(
-                "kymograph velocity detection failed; "
-                "returning kymograph without tracks"
+                "kymograph velocity %s failed; returning kymograph without tracks",
+                "detection" if req.tracks is None else "measurement",
             )
-            velocity_error = str(_vel_exc)
+            # Some exceptions carry no message (MemoryError, a bare assert), and
+            # an empty text means "no error" to the caller.
+            velocity_error = str(_vel_exc) or type(_vel_exc).__name__
             raw_tracks = []
             tracks = []
             filtered_track_count = 0
@@ -2739,6 +3232,16 @@ def _finish_kymograph(
     buf = io.BytesIO()
     PILImage.fromarray(rgb).save(buf, format="PNG")
     png_b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+
+    # The matrix itself, for a caller that draws the kymograph on its own
+    # (``KymographRequest.include_raw``), over the range the PNG above was
+    # normalised with.
+    raw_b64: Optional[str] = None
+    raw_min: Optional[float] = None
+    raw_max: Optional[float] = None
+    if req.include_raw:
+        raw_b64 = _encode_raw_png(kymo, mn, mx)
+        raw_min, raw_max = mn, mx
 
     # Render the "segmented kymograph" whenever the caller asked for it — even
     # with zero tracks (then it's just the kymograph, which is still the image
@@ -2791,4 +3294,10 @@ def _finish_kymograph(
         velocity_error=velocity_error,
         kymobutler_weights=kymobutler_weights,
         profiles=profiles,
+        raw_png_b64=raw_b64,
+        raw_min=raw_min,
+        raw_max=raw_max,
+        answer_version=kymograph_answer_version(),
+        flat_field_profile=flat_label,
+        flat_field_skipped=plan.flat_skipped,
     )

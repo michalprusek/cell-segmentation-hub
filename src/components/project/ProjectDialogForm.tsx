@@ -18,7 +18,8 @@ import {
 import SpecimenHoverCard from '@/components/specimens/SpecimenHoverCard';
 import { useProjectForm } from '@/hooks/useProjectForm';
 import { useLanguage } from '@/contexts/useLanguage';
-import { PROJECT_TYPES, type ProjectType } from '@/types';
+import { AuthContext } from '@/contexts/AuthContext.types';
+import { PROJECT_TYPES, canPickProjectType, type ProjectType } from '@/types';
 import { cn } from '@/lib/utils';
 
 interface ProjectDialogFormProps {
@@ -35,6 +36,13 @@ const ProjectDialogForm = ({
   folderId,
 }: ProjectDialogFormProps) => {
   const { t } = useLanguage();
+  // Read the context directly (not `useAuth`, which throws outside a
+  // provider) so the component still renders in isolation.
+  const profile = React.useContext(AuthContext)?.profile ?? null;
+  // Restricted types (MEDUSA) exist only for accounts holding the module.
+  const pickableTypes = PROJECT_TYPES.filter(pt =>
+    canPickProjectType(pt, profile?.modules)
+  );
   const {
     projectName,
     setProjectName,
@@ -119,7 +127,7 @@ const ProjectDialogForm = ({
                 {/* Each option previews real frames of that project type on
                     hover — the type names alone ("spheroid", "microtubules")
                     do not tell a new user which one matches their images. */}
-                {PROJECT_TYPES.map(pt => (
+                {pickableTypes.map(pt => (
                   <SpecimenHoverCard
                     key={pt}
                     kind="projectType"

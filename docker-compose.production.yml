@@ -8,6 +8,9 @@ services:
         - VITE_API_BASE_URL=/api
         - VITE_ML_SERVICE_URL=/api/ml
         - VITE_WS_URL=
+        # Off for cvat2 (ÚTIA's own server): the e-INFRA CZ acknowledgement is
+        # true only for an image built for CERIT-SC (src/lib/einfraAcknowledgement.ts).
+        - VITE_EINFRA_ACKNOWLEDGEMENT=false
     container_name: spheroseg-frontend
     ports:
       # Loopback only — the app is served publicly via nginx (443), which
@@ -49,6 +52,21 @@ services:
       - HOST=0.0.0.0
       - PORT=3001
       - UPLOAD_DIR=/app/uploads
+      # Video uploads stream here, on the uploads volume, so moving one into its
+      # project is a rename. The container's /tmp (the old default) is on the
+      # root disk, so every upload was copied in full across disks (EXDEV).
+      # Same value as the code default (config/videoUploadTmpDir.ts); set here
+      # because ~/.claude/spheroseg-prod-activity.sh reads this variable to
+      # find uploads still streaming in. It is inside the tree nginx serves as
+      # /uploads/, so nginx.production.conf refuses /uploads/videos/_staging/;
+      # change both together (uploadStagingNotServed.test.ts reads both).
+      - VIDEO_UPLOAD_TMP_DIR=/app/uploads/videos/_staging
+      # Export zips: OUTSIDE /app/uploads, which nginx serves at /uploads/ (a zip
+      # is named after its project's title). The value the code default
+      # `./exports` had always resolved to; set here so it cannot come from
+      # .env.production unseen. config.ts refuses to start with it inside
+      # UPLOAD_DIR; uploadStagingNotServed.test.ts reads this line.
+      - EXPORT_DIR=/app/exports
       - ENABLE_TRACING=false
       # V8 old-space ceiling. NOT the same limit as `deploy.resources.limits.
       # memory` below: the cgroup bounds RSS (native buffers, Cairo canvases,
@@ -79,6 +97,12 @@ services:
       - WS_PARALLEL_PROCESSING_ENABLED=true
       # Automated Essays worker (batch MT assay). Reached over the docker network.
       - ESSAYS_SERVICE_URL=${ESSAYS_SERVICE_URL:-http://essays:8000}
+      # Days an essays run's uploaded files are kept after every run, so it can
+      # be re-run without another upload. Never deleted while KEEP_INPUT.json
+      # (a recorded channel left unmeasured) exists; 0 keeps them until the run
+      # is deleted. Same default as the code, pinned by
+      # backend/essays/tests/test_retention_default.py.
+      - ESSAYS_INPUT_RETENTION_DAYS=${ESSAYS_INPUT_RETENTION_DAYS:-30}
       # Storage GC (services/maintenance/storageGc.ts): reconcile the upload
       # tree with the database every 6 h and delete orphans past their grace
       # period. `dry-run` plans and reports to logs/backend/storage-gc/ without
@@ -90,6 +114,13 @@ services:
       - ./backend/data:/app/data
       - ./logs/backend:/app/logs
     restart: always
+    # RAM + swap together (Compose: swap.max = memswap_limit - memory), so this
+    # allows 2 GiB of swap. Unset, Docker gives a container as much swap as RAM:
+    # 12 GiB here and 12 GiB for ml, each more than the host's whole 8 GiB swap.
+    # The backend's anonymous memory is small (~150 MB idle, the ND2 helper
+    # 97-148 MiB since it streams); its swap peak was 0.29 GiB over 2026-12-03..05.
+    # See docs/claude/deploy-gotchas.md ("Swap").
+    memswap_limit: 14G
     deploy:
       resources:
         limits:
@@ -102,10 +133,17 @@ services:
           # service's 12G because a decode's working set scales with the user's
           # file, not with anything we control.
           #
-          # This is HEADROOM, not the fix. The extractor is supposed to stream
-          # frames rather than hold a stack, and a limit is not a substitute for
-          # that — it only decides how large a file has to be before the same
-          # failure returns.
+          # This is HEADROOM, not the fix. Until 2026-12-05 the extractor did
+          # hold the whole file (dask could not import in this image, and the
+          # fallback was f.asarray()). It now reads one timepoint at a time, so
+          # its ANONYMOUS memory is flat: on a real 837 MB ND2 (T19 x P7 x C3,
+          # 1024x1024) 1.84 GiB and 109 s before, 97-148 MiB and 31-45 s after
+          # (registration off/on); 127 MiB on a real 7 GB file. Its RSS still
+          # grows with the file, because nd2 mmaps it: 6.88 GiB on that 7 GB
+          # file, 6.75 GiB of it the mapping. Those pages are clean page cache
+          # the kernel can reclaim, but they ARE charged to this cgroup, as is
+          # the page cache from writing the frames; see
+          # docs/architecture/backend.md.
           memory: 12G
           cpus: '2.0'
         reservations:
@@ -269,6 +307,12 @@ services:
       - ./backend/segmentation/sperm_final/best_model.pth:/app/sperm_final/best_model.pth:ro
       - ./backend/uploads/blue:/app/uploads
     restart: always
+    # RAM + swap together, so 4 GiB of swap (see the backend's note). The ML
+    # parks idle model weights in swap under host pressure: its swap peak was
+    # 2.16 GiB over 2026-12-04..05, and on 2026-10-23 a runaway request held
+    # 8.23 GiB, the host's whole swap. 4 GiB covers the normal peak twice and
+    # keeps ml + backend to 6 of the host's 8 GiB.
+    memswap_limit: 16G
     deploy:
       resources:
         limits:

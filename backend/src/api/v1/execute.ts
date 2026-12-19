@@ -17,6 +17,7 @@ import {
 } from './mlClient';
 import {
   OUTPUT_FORMATS,
+  PUBLIC_MODEL_IDS,
   V1_MODELS,
   isKnownModel,
   outputFormatsFor,
@@ -172,7 +173,7 @@ export function readSegmentationFields(
   if (requested !== undefined && !model) {
     errors.push({
       field: 'model',
-      detail: `Unknown model. Available: ${Object.keys(V1_MODELS).join(', ')}.`,
+      detail: `Unknown model. Available: ${PUBLIC_MODEL_IDS.join(', ')}.`,
     });
   }
 
@@ -244,8 +245,10 @@ export async function runSegmentation(input: {
   request: SegmentationRequest;
   maxPixels: number;
   timeoutMs: number;
+  /** See `MlSegmentRequest.maxSlotWaitMs`. */
+  maxSlotWaitMs?: number;
 }): Promise<SegmentationResult> {
-  const { image, request, maxPixels, timeoutMs } = input;
+  const { image, request, maxPixels, timeoutMs, maxSlotWaitMs } = input;
   const { modelId, model, parameters, page } = request;
 
   const extension = sniffImageExtension(image);
@@ -265,6 +268,7 @@ export async function runSegmentation(input: {
     page,
     maxPixels,
     timeoutMs,
+    maxSlotWaitMs,
   });
 
   const size = ml.image_size;

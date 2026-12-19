@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { slicePolygon, validateSliceLine } from '@/lib/polygonSlicing';
 import { calculatePolygonArea } from '@/lib/polygonGeometry';
+import { reparentHoles } from '@/lib/shapeSplit';
 import {
   createTestPolygons,
   createTestPolygonObjects,
@@ -113,11 +114,168 @@ describe('Polygon Slicing', () => {
       expect(result).not.toBeNull();
       const [polygon1, polygon2] = result!;
 
-      // Should preserve color and confidence
       expect(polygon1.confidence).toBe(square.confidence);
       expect(polygon2.confidence).toBe(square.confidence);
-      // Note: createPolygon doesn't copy the type property, this is expected behavior
+      expect(polygon1.type).toBe(square.type);
+      expect(polygon2.type).toBe(square.type);
     });
+
+    it('both halves keep what the shape IS; the larger keeps who it is', () => {
+      // A microcapsule the user marked not relevant, on a frame a propagate
+      // gave a trackId. Slicing used to rebuild both halves from the points
+      // alone: the label and the border flag went (both halves counted
+      // again), the type fell back to 'external' and the class to 'spheroid'
+      // at save, and the vanished trackId was deleted from every frame.
+      const capsule: Polygon = {
+        id: 'cap_1',
+        points: [
+          { x: 0, y: 0 },
+          { x: 100, y: 0 },
+          { x: 100, y: 100 },
+          { x: 0, y: 100 },
+        ],
+        type: 'external',
+        class: 'microcapsule',
+        confidence: 0.7,
+        complete: false,
+        mtType: 'non_relevant',
+        trackId: 'track_cap',
+        name: 'Capsule 3',
+        instanceId: 'capsule_3',
+      };
+      // Vertical cut at x = 30: the right part (70 x 100) is the larger.
+      const result = slicePolygon(
+        capsule,
+        { x: 30, y: -10 },
+        { x: 30, y: 110 }
+      );
+      expect(result).not.toBeNull();
+      const halves = result!;
+      const kept = halves.find(h => h.id === 'cap_1');
+      const created = halves.find(h => h.id !== 'cap_1');
+      expect(kept).toBeDefined();
+      expect(created).toBeDefined();
+      expect(Math.min(...kept!.points.map(pt => pt.x))).toBeCloseTo(30);
+      expect(kept).toMatchObject({
+        trackId: 'track_cap',
+        name: 'Capsule 3',
+        instanceId: 'capsule_3',
+      });
+      expect(created!.trackId).toBeUndefined();
+      expect(created!.name).toBeUndefined();
+      for (const half of halves) {
+        expect(half).toMatchObject({
+          type: 'external',
+          class: 'microcapsule',
+          confidence: 0.7,
+          complete: false,
+          mtType: 'non_relevant',
+        });
+      }
+      expect(kept!.area).toBeCloseTo(7000);
+      expect(created!.area).toBeCloseTo(3000);
+    });
+
+    it('the half with the larger AREA keeps the identity, not the one with the longer outline', () => {
+      // A 70 x 100 block on the right; on the left a 5 px strip with a
+      // zigzag edge: about 1 750 px² but a ~510 px outline, against 7 000 px²
+      // and ~240 px. Length would hand the id to the zigzag.
+      const zigzag: Point[] = [];
+      for (let k = 1; k <= 19; k++) {
+        zigzag.push({ x: k % 2 === 1 ? 0 : 25, y: 100 - 5 * k });
+      }
+      const shape: Polygon = {
+        id: 'blob',
+        points: [
+          { x: 100, y: 0 },
+          { x: 100, y: 100 },
+          { x: 25, y: 100 },
+          ...zigzag,
+          { x: 25, y: 0 },
+        ],
+        type: 'external',
+        trackId: 'track_blob',
+      };
+      const result = slicePolygon(shape, { x: 30, y: -10 }, { x: 30, y: 110 });
+      expect(result).not.toBeNull();
+      const kept = result!.find(h => h.id === 'blob');
+      const created = result!.find(h => h.id !== 'blob');
+      expect(Math.min(...kept!.points.map(pt => pt.x))).toBeCloseTo(30);
+      expect(kept!.trackId).toBe('track_blob');
+      expect(created!.points.length).toBeGreaterThan(kept!.points.length);
+      expect(created!.trackId).toBeUndefined();
+    });
+
+    it('a sliced hole is two holes of the same parent', () => {
+      const hole: Polygon = {
+        id: 'hole_1',
+        points: [
+          { x: 0, y: 0 },
+          { x: 100, y: 0 },
+          { x: 100, y: 100 },
+          { x: 0, y: 100 },
+        ],
+        type: 'internal',
+        parent_id: 'outer_1',
+      };
+      const result = slicePolygon(hole, { x: -10, y: 40 }, { x: 110, y: 40 });
+      expect(result).not.toBeNull();
+      for (const half of result!) {
+        expect(half.type).toBe('internal');
+        expect(half.parent_id).toBe('outer_1');
+      }
+    });
+
+    // A hole may touch the cut. On a diagonal cut the halves' shared edge
+    // runs between two COMPUTED intersections, and a hole vertex lying on the
+    // cut is measured 3.5e-15 to 1.4e-14 px off it: on 6 of these 14 shears
+    // an exact on-edge test (zero slack) left this concave hole, whose vertex
+    // mean is in the notch, with the larger half.
+    it.each([
+      0.1, 0.13, 0.17, 0.2, 0.23, 0.27, 0.3, 0.31, 0.33, 0.37, 0.41, 0.43, 0.47,
+      0.5,
+    ])(
+      'a hole touching a diagonal cut goes to the half it lies in (shear %s)',
+      k => {
+        const sh = (x: number, y: number): Point => ({ x: x + k * y, y });
+        const outline: Polygon = {
+          id: 'm1',
+          type: 'external',
+          points: [
+            sh(100, 0),
+            sh(0, 0),
+            sh(0, 20),
+            sh(20, 20),
+            sh(20, 80),
+            sh(0, 80),
+            sh(0, 100),
+            sh(100, 100),
+          ],
+        };
+        const hole: Polygon = {
+          id: 'h1',
+          type: 'internal',
+          parent_id: 'm1',
+          points: [
+            sh(30, 5),
+            sh(5, 5),
+            sh(5, 15),
+            sh(25, 15),
+            sh(25, 85),
+            sh(5, 85),
+            sh(5, 95),
+            sh(30, 95),
+          ],
+        };
+        const halves = slicePolygon(outline, sh(30, -10), sh(30, 110));
+        expect(halves).not.toBeNull();
+        const created = halves!.find(h => h.id !== 'm1')!;
+        // The C's spine and arms: the smaller half, wholly holding the hole.
+        expect(calculatePolygonArea(created.points)).toBeCloseTo(1800);
+        const out = reparentHoles([...halves!, hole], 'm1', halves!);
+        expect(out[2].parent_id).toBe(created.id);
+      }
+    );
 
     it('should return null for invalid slices', () => {
       const square = testPolygonObjects.squarePolygon;

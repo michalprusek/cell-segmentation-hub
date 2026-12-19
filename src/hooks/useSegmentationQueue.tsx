@@ -54,10 +54,31 @@ export const useSegmentationQueue = (
     hasShownStartToast: false,
   });
 
+  /** Whether a run of the image is queued or under way, by its last event. */
+  const inRunRef = useRef(new Map<string, boolean>());
+
   // Create stable callback that has access to current t function
   const handleSegmentationUpdate = useCallback((update: SegmentationUpdate) => {
+    const inRun = inRunRef.current;
+    if (!update.refresh) {
+      inRun.set(
+        update.imageId,
+        update.status === 'queued' || update.status === 'processing'
+      );
+    } else if (inRun.get(update.imageId)) {
+      // A run that started since overtook it: it announces its own end, and
+      // this `segmented` would show the image as done meanwhile.
+      return;
+    }
+
     // ALWAYS set the last update to ensure UI updates occur
     setLastUpdate(update);
+
+    // Not another finished image: the counters and toasts below are done with
+    // this one (see `SegmentationUpdate.refresh`).
+    if (update.refresh) {
+      return;
+    }
 
     const now = Date.now();
     const batchState = batchStateRef.current;
@@ -251,6 +272,12 @@ export const useSegmentationQueue = (
   useEffect(() => {
     currentProjectRef.current = isDisabled ? undefined : projectId;
   }, [projectId, isDisabled]);
+
+  // Events are not replayed: the end of a run may have been lost with the
+  // connection, and the run must not hold refreshes back for good.
+  useEffect(() => {
+    inRunRef.current.clear();
+  }, [contextIsConnected]);
 
   // Update connection status based on context and request initial stats
   useEffect(() => {

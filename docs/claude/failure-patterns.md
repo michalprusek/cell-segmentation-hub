@@ -24,7 +24,7 @@ Each of these shipped to production at least once in 2026 despite green pre-comm
 
 9. **Docker compose without `--env-file`**. Env vars (e.g. `PG_PASSWORD`, `JWT_SECRET`) silently empty in the container. Check: `docker exec ... env | grep <VAR>` after recreate.
 
-10. **Queue worker stuck on `isProcessing=true`**. ML recreate during an in-flight axios POST leaves the backend in a deadlock state. Check: tail backend logs after deploy; if no progress, restart backend.
+10. **Queue worker stuck on `isProcessing=true`**. ML recreate during an in-flight axios POST leaves the backend in a deadlock state. Check: tail backend logs after deploy; if no progress, restart backend. One mechanism, reproduced 2026-12-05 (#681): the interceptor retried a refused connection with the form-data stream the first attempt had drained, so the retry sent no body and hung until its axios timeout (5-45 min) holding the ML slot; the body is now bytes. Since #681 the 10-minute watchdog also releases the slot of a cycle hung before its request.
 
 11. **TDZ on useCallback referencing a later `const`**. New `useCallback` / `useMemo` / `useEffect` placed BEFORE a `const x = ...` it captures in its deps array (or body) throws `Cannot access '<single letter>' before initialization` at runtime — TS doesn't catch it because the component body looks like a flat scope. Production minified bundle shows the error as a single letter (`'A'`, `'b'`). Check: when reordering hooks in `SegmentationEditor.tsx`, ensure any hook that touches `video.*`, `editor.*`, `selectedImage.*` is placed AFTER the corresponding `const video = ...`, etc.
 
@@ -67,3 +67,157 @@ Each of these shipped to production at least once in 2026 despite green pre-comm
     `try` (the job worker's `startJobWorker` now touches no database at all;
     its recovery runs in the first tick, where a failure is logged and
     retried).
+
+24. **A write built from an earlier read must be compare-and-set.** A save that
+    is computed from a row read some time ago (an editor that loaded a frame,
+    the tracker that read every frame before a ~95 s ML call) silently
+    overwrites whatever changed in between. On a video this is worse than a lost
+    edit: every segmentation save diffs stored `trackId`s against the payload
+    and mirrors a "deleted" track onto every sibling frame. So an editor
+    holding polygons from before a tracker pass deleted every re-tracked
+    microtubule from the whole video, reproduced on a real backend
+    (2026-11-30): 2 → 0 polylines per sibling frame, HTTP 200. The fix
+    (PR "segmentation save precondition") is
+    `updateMany … where updatedAt = <read>` for the frame and every propagated
+    sibling, inside one interactive transaction, plus a client
+    `expectedUpdatedAt` answered with `409 SEGMENTATION_STALE`. Two checks:
+    **take the version token from the moment the data was hydrated, never
+    from a cache at write time**, because a background prefetch refreshes the
+    cache under you. And **any server op that rewrites the row the client
+    mirrors locally must report the version it moved it to**, or the
+    precondition turns every later save into a false conflict. And the
+    version must **strictly advance on every write**: `updatedAt` has
+    millisecond precision, so the migration
+    `20261201_segmentation_updated_at_monotonic` adds a trigger that bumps it
+    by at least 1 ms on every UPDATE, and conditional writers stamp
+    `nextVersion(read)` (`segmentationVersion.ts`).
+
+25. **An event kept in state is delivered again and again.** The editor's
+    WebSocket handler was an effect over `lastUpdate` (the last status event,
+    kept until another arrives) that also listed `isReloading` in its
+    dependencies. Its own action, reloading the frame, flips `isReloading`
+    twice, so the effect re-ran with the same event still in hand: after ONE
+    `segmented` event the frame was re-loaded every ~0.55 s for as long as it
+    stayed open (14 requests in 8 s in the production bundle, 2026-12-01; on
+    `main` each round also replaced whatever had been edited since the last).
+    The dependency dates from 0554c828 (2025-08-21) and survived every suite, because the tests
+    mock the reload hook with a constant `isReloading`. **Consume an event once**
+    (remember the object acted on, and hand it back if leaving the frame
+    cancelled the action). Two traps when testing one: inside `act()` React
+    merges `isReloading` true→false into one render, and a mock that answers in
+    the same microtask does the same, so both show zero extra requests. Flip
+    the flag over separate renders, or leave `act` and give the mock latency.
+
+26. **A per-frame id used after an `await` names another object.** ML polygon
+    ids are ordinals within a frame (`polyline_1`, `model_loader.py`), so the
+    same id is a different microtubule on every frame. A handler that keeps a
+    polygon id across a server call, and looks it up when the call returns,
+    acts on whatever wears that id on the frame then on screen. Found in the
+    review of PR #664 (2026-12-01), all of it on `main`: the bulk delete of a
+    selection looked ids 2..n up one request at a time, so a user who stepped
+    to another frame meanwhile had THAT frame's microtubules deleted from the
+    whole video (selected a1, a2; the server was asked to delete a1, b2, b3);
+    a whole-track delete fell back to the old id and removed another polyline
+    locally, which the next save spread to every frame; a type change and a
+    propagate stamped their result onto a namesake; "New label…" resolved what
+    to label only once the label existed; "propagate selected" read the
+    selection after its save and the frame index before it. **Resolve to `trackId`
+    before the first `await`, and write a result to the canvas only in the
+    visit it was asked in** (`frameVisitRef`), otherwise read the frame again.
+    Test it by swapping the polygons for ones with the SAME ids and other
+    trackIds while the request is held; a fixture with distinct ids passes
+    against the bug.
+
+27. **A blocked event loop turns nginx's upstream keep-alive into POST 502s.**
+    nginx 1.29.7 (March 2026) made upstream keep-alive the default — HTTP/1.1,
+    no `Connection: close`, idle connections kept 60 s — and our image floats
+    on `nginx:alpine`, so the `keepalive 32` that had sat inert in
+    `upstream backend` came alive without an edit. Node closed idle sockets
+    after 6 s (`keepAliveTimeout` 5 s + 1 s buffer), so nginx held connections
+    the backend was about to close: the classic inversion. It turned frequent
+    because exports blocked the loop for seconds (synchronous canvas PNG
+    encodes, 2.4 s per 4104x2174 image, 4 renders = one 9.7 s stall). While
+    the loop is blocked Node cannot close anything, nginx keeps sending
+    requests down those sockets, and when the stall ends libuv runs the
+    timers BEFORE it polls, so every socket idle ≥ 6 s is destroyed with
+    nginx's request unread and the kernel answers with a reset. nginx logs
+    `recv() failed (104: Connection reset by peer)` while reading the
+    response header, retries a GET/PUT/DELETE on a fresh connection (the
+    user sees a slow 200) and returns 502 for a POST, which is never
+    retried. Measured
+    2026-11-21 → 12-05: 495 resets, all to the backend, 7 user-visible POST
+    502s (refresh-token, export, propagate, kymograph render, folder items);
+    the longest stall was 8.77 s. The backend's kernel confirms the
+    mechanism: `TCPAbortOnClose` (a close with unread data, answered by RST)
+    counted 85 in the 33 h after its last recreate, against 62 resets in
+    nginx's log.
+    **The rule:** the server's idle timeout must exceed nginx's upstream
+    `keepalive_timeout` by MORE than the longest event-loop stall — the usual
+    "Node 65 s vs nginx 60 s" leaves 6 s and would still have failed 21
+    measured stalls. Fixed (PR "keep-alive 502s") on both sides: an explicit
+    `keepalive_timeout 15s` in the three SpheroSeg upstream blocks
+    (`backend`, `ml_service`, `frontend`; a test holds each below its
+    server's idle timeout), Node `keepAliveTimeout` 65 s
+    (`backend/src/config/httpServerTimeouts.ts`, applied before `listen`),
+    51 s of margin; and the export render encodes on the libuv pool
+    (`encodePngOffLoop`, at most 2 at once) and gives the loop back between
+    the decode and every chunk of drawing (`nextTurn`). The longest stall a
+    render causes is now its decode plus the full-frame `drawImage`, one
+    turn that grows with the frame, about 8-11 ms per Mpx (backend image,
+    2 CPUs; 7.5 on a 4104x2174 micrograph-like JPEG, 10.4-10.8 on pure
+    noise): 67-97 ms at 8.9 Mpx, 0.38-0.51 s at 48 Mpx, 0.83-1.13 s at
+    108 Mpx, extrapolated 4-5.5 s for the 498 Mpx frame seen in production;
+    a chunk of 100 polygons is ~24 ms. All far inside the 51 s margin, but
+    not a fixed bound. The `maptimize_*` upstreams in the same file set no
+    `keepalive_timeout`: `maptimize_api` and `maptimize_mcp` keep idle
+    connections 60 s against uvicorn's default 5 s, the same inversion,
+    latent (92 resets to maptimize-backend 2026-07-08 → 08-27, none since)
+    and the Maptimize owner's to fix. Raising Node's idle timeout also
+    changed shutdown: `server.close()` waits for a request in flight to end
+    and then for its kept-alive socket, 66 s, so Docker SIGKILLed the
+    backend at 10 s (exit 137, Redis and Prisma never closed);
+    `gracefulShutdown` now closes through `closeHttpServer` (same file).
+    Its idle sweep is Node's `closeIdleConnections`, which treats a response
+    as done at `res.end()`, not when it is flushed: polled during shutdown
+    it cut a 16 MB response to a slow client at 2.6 MB, and `server.close()`
+    calls it too. `protectUnflushedResponses` (applied before `listen`)
+    makes it close nothing while any response is still being sent.
+    Do **not** add
+    `proxy_next_upstream non_idempotent`: nginx cannot tell a reset before
+    the request was read from one after the handler ran, so it would re-send
+    a POST that may have run. Check: a `recv() failed (104)` in
+    `logs/nginx/error.log`, then the matching line (same time, same request)
+    in `logs/nginx/access.log`: there a 502 with `uht="-"` (the
+    `access_audit` format's `$upstream_header_time`) only says that no
+    response header came back. That is equally true of an idle socket the
+    upstream had closed and of a request reset mid-handling, so it does not
+    prove the race on its own: correlate it with an event-loop stall in
+    `nodejs_eventloop_lag_max_seconds` just before it. The isolated repro
+    (internal docker network, nginx 1.31.9 + the backend image's Node, a 7.5 s
+    stall in a `setImmediate`): POST 502 before, 200 after.
+
+28. **A `setState` during render is lost when a lower-priority update is
+    queued on the same hook.** React's "adjust state when a prop changes"
+    pattern (`if (prop !== prevProp) { setPrevProp(prop); setState(...) }`)
+    applies the render-phase update to the work-in-progress hook only, and
+    sets the hook's BASE state to it only when nothing else is queued there.
+    If an update of lower priority is waiting on that hook (any update made
+    inside `startTransition`, which is how the editor navigates), the later
+    render that processes it rebases from the old base state and the reset
+    is gone, while the small `prevProp` hook, with nothing else queued, keeps
+    the new value, so the reset never runs again. Shipped in #690
+    (2026-12-08): moving Back from an 8-bit to a 16-bit still, the Display
+    panel's subject reverted to the previous image in 4 of 6 runs of an
+    instrumented production bundle (render with the new subject, commit, its
+    GET, then the next render back on the old one); a write would have gone
+    into the previous image's record. The editor's older container reset had
+    the same flaw and could bring a previous video's channels back.
+    **The rule:** do not reset state during render; derive it. The provider
+    now computes the per-container and per-image fields from the props of
+    the render (`inScope(state, scope)` → `view`) and normalises in every
+    updater against the last committed scope, dropping an update made for a
+    scope no longer on screen. A jsdom test reproduces the revert: queue a
+    `startTransition` update, then re-render with a new prop in the same
+    `act` (red on the render-phase version). Measured after the fix, same
+    harness on the production origin: 0 reverts in 48 navigations against
+    roughly one run in three before.

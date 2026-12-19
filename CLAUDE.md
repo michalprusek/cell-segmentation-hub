@@ -69,6 +69,11 @@ Each shipped to production at least once in 2026. Code comments cite these numbe
 21. A regenerated baseline file hides new errors: diff against both parents.
 22. Stale Prisma client makes the host TS check lie; regenerate through the container.
 23. Start-up code that needs a migration: migrate before recreating, keep optional subsystems out of the critical start-up `try`.
+24. A write built from an earlier read must be compare-and-set (`updateMany … where updatedAt`); a stale editor save deleted re-tracked MTs from every frame.
+25. An event kept in state is delivered again: an effect whose own action flips one of its deps loops on the same event; consume it once.
+26. A per-frame polygon id kept across an `await` names another microtubule: resolve to `trackId` first, write back only in the same visit.
+27. nginx upstream keep-alive (default since 1.29.7) + a blocked Node loop = POST 502 `recv() failed (104)`: server idle timeout − nginx `keepalive_timeout` must exceed the longest stall; keep canvas encodes off the loop.
+28. `setState` during render ("reset when a prop changes") is lost when another update of lower priority is queued on the same hook: React rebases from the old state. Derive the reset from props instead (`inScope`, ImageDisplayContext).
 
 ## Documentation is part of the change, not a follow-up
 
@@ -143,8 +148,9 @@ Skim-level subsystem notes: [architecture notes](docs/claude/architecture.md); d
 - **Mappers are enumerative:** `mapProjectFields` and `validateSinglePolygon` strip every field not listed. A new field must be added there.
 - **Public API `/api/v1`:** auth is `authenticateApiKey`, never `authenticate`; errors go through `sendProblem`, never `res.json`; the key is never stored; a parameter a model does not read is REFUSED (422), never dropped; the worker is the only writer of `items`; never add an nginx `location /api/v1/` pointing at `ml_service`.
 - **Sessions:** do not "improve" refresh replay with a `SET NX` claim. Account deletion removes files by PROJECT, never by folder. `AuthContext.deleteAccount` must not touch the global `loading` flag.
-- **Microtubules:** the model is IRM-only and its threshold is NOT a user setting. Model code and metrics each have ONE copy (`models/microtubule`, `models/mt_measure.py`). The out-of-focus check is a DIAGNOSTIC and must stay one. Set GPU caps ABOVE the model's working set, never below. Kymograph intensities from before 2026-09-01 and Essays numbers from before 2026-11-03 (SPARSE35 → V16 DEB_S4 ep040) are not comparable with later ones.
-- **`projects.pixelSizeUm` is read at segmentation by `spheroid_disintegration` only** (2026-11-08): the ML resamples to 1.28 µm/px and answers 400 to the field for any other model.
+- **Microtubules:** the model is IRM-only and its threshold is NOT a user setting. Model code and metrics each have ONE copy (`models/microtubule`, `models/mt_measure.py`). The out-of-focus check is a DIAGNOSTIC and must stay one. Set GPU caps ABOVE the model's working set, never below. Kymograph intensities from before 2026-09-01 and Essays numbers from before 2026-11-03 (SPARSE35 → V16 DEB_S4 ep040) are not comparable with later ones. Kymograph trajectories are stored in absolute `frameIndex`, never a row index; `trackFramePlan.ts` is the one definition of an MT's kymograph; the ML deploys before the backend (`tracks` is `extra='forbid'`).
+- **`projects.pixelSizeUm` is read at segmentation by `spheroid_disintegration` and `medusa` only** (2026-11-08; `medusa` 2026-12-14): `spheroid_disintegration` resamples to 1.28 µm/px, `medusa` to 0.09678 µm/px and REQUIRES it (enqueue refused without one). The ML answers 400 to the field for any other model. One set in three places: `MODELS_READING_PIXEL_SIZE` / `MODELS_REQUIRING_PIXEL_SIZE` (`backend/src/services/segmentationPixelSize.ts`) and `PIXEL_SIZE_MODELS` (`backend/segmentation/api/routes.py`).
+- **Restricted modules** (`user_module_access`, `services/moduleAccess.ts`; first one `medusa` = the `filopodia` project type, 2026-12-14): creating, switching to, sharing, accepting a share of, or segmenting such a project needs the grant; the public `/api/v1` never offers the model. It is not hidden: the frontend bundle and translations name it. Revoking a grant does not lock projects already owned or accepted (they open, edit and export, but do not segment). Grant via Admin → Users or `src/db/grantModule.ts`.
 - Video containers are never enqueued. `polygonGeometry.ts` holds geometry, don't duplicate it. `editor.getPolygons()`, not `editor.polygons`, in event handlers.
 
 ## Code Conventions

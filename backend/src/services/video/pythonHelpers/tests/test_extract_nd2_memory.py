@@ -3,10 +3,12 @@
 WHY THIS FILE EXISTS
 --------------------
 A 2-channel 2048x2048 ND2 time series OOM-killed the backend container against
-its 4 GiB cgroup limit after 27 minutes. Nothing in the code materialised the
-whole video — the dask path was lazy and ``nd2.ND2File.to_dask()`` chunks one
-timepoint per chunk — yet peak RSS still reached ~4 GB. Two things multiplied
-out:
+its 4 GiB cgroup limit after 27 minutes. The code was believed to stream — the
+dask path was lazy and ``nd2.ND2File.to_dask()`` chunks one timepoint per
+chunk — yet peak RSS still reached ~4 GB. Two things multiplied out in
+``_write_frames`` (and, found only on 2026-12-05, dask did not even import in
+the production image, so every ND2 was read whole — see
+``test_extract_nd2_streaming.py``):
 
 1. ``_write_frames`` built a whole ``max(workers*2, 4)``-frame batch list before
    submitting any of it, and the outgoing list stayed alive while the next one
@@ -74,14 +76,14 @@ def _frame(t: int, c_count: int, y: int, x: int) -> np.ndarray:
 
 class LazyStack:
     """Minimal stand-in for the lazy ``(T, C, Y, X)`` array ``_write_frames``
-    consumes — a dask array in production, but the only thing the function uses
-    is ``.shape`` and ``arr[t]``.
+    consumes — an ``extract_nd2.Nd2Frames`` in production, but the only thing
+    the function uses is ``.shape`` and ``arr[t]``.
 
     Every frame it hands out is a FRESH ndarray registered in ``self._live``, so
     the test can ask "how many decoded frames were alive at the same time?".
-    Using a fake rather than a real dask array keeps the bound test free of a
-    dask dependency and makes the count exact: nothing but ``_write_frames``
-    holds a reference.
+    Using a fake rather than a real reader makes the count exact: nothing but
+    ``_write_frames`` holds a reference. ``test_extract_nd2_streaming.py`` pins
+    the reader side — that one timepoint is all ``Nd2Frames`` ever reads.
     """
 
     def __init__(self, T: int, C: int, Y: int, X: int):

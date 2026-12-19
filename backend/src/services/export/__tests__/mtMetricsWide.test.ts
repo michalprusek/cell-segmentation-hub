@@ -54,18 +54,31 @@ import {
   type MTMetricsRow,
   type MTChannelSummaryRow,
 } from '../mtMetricsExporter';
+import { blankGrowth, MT_GROWTH_COLUMNS } from '../mtGrowthRate';
 import { logger } from '../../../utils/logger';
 
 // ---------------------------------------------------------------------------
 // Real captured rows
 // ---------------------------------------------------------------------------
 
-const REAL_ROWS: MTMetricsRow[] = JSON.parse(
-  fs.readFileSync(
-    path.join(__dirname, 'fixtures', 'mt_metrics_real_rows.json'),
-    'utf8'
-  )
-) as MTMetricsRow[];
+// The capture predates the growth columns and the flat-field provenance, so it
+// carries neither. Blank them rather than edit the captured file:
+// `computeMTGrowth` needs the centerline points, which the ML response (and so
+// this capture) does not contain, and the capture's video had no reference.
+// The pivot writes `null` for both, so the round trip needs the key present.
+const REAL_ROWS: MTMetricsRow[] = (
+  JSON.parse(
+    fs.readFileSync(
+      path.join(__dirname, 'fixtures', 'mt_metrics_real_rows.json'),
+      'utf8'
+    )
+  ) as MTMetricsRow[]
+).map(r => ({
+  ...r,
+  ...blankGrowth(),
+  flatFieldProfile: null,
+  pixelSizeUm: null,
+}));
 
 /** Fresh deep copy per test — the pivot must never mutate its input. */
 const rows = (): MTMetricsRow[] =>
@@ -101,6 +114,14 @@ function unpivot(wide: ReturnType<typeof pivotMTMetricsWide>): MTMetricsRow[] {
         areaPx: w.areaPx,
         areaUm2: w.areaUm2,
         pixelCount: w.pixelCount,
+        lengthChangePx: w.lengthChangePx,
+        framesSincePrevious: w.framesSincePrevious,
+        growthRatePxPerFrame: w.growthRatePxPerFrame,
+        growthRateUmPerMin: w.growthRateUmPerMin,
+        secondsSincePrevious: w.secondsSincePrevious,
+        frameTimeS: w.frameTimeS,
+        timeBasis: w.timeBasis,
+        pixelSizeUm: w.pixelSizeUm,
         ...m,
       });
     }
@@ -319,11 +340,15 @@ describe('writeMTMetrics — wide files alongside the long ones', () => {
     },
   ];
 
+  // The growth columns, then the row's scale, come LAST, after every channel
+  // block, so no column a script already reads by position moves.
   const expectedWideHeader = [
     ...WIDE_SHARED_HEADERS,
     ...['IRM', 'TIRF_488'].flatMap(c =>
       WIDE_CHANNEL_MEASURES.map(m => `${c}_${m}`)
     ),
+    ...MT_GROWTH_COLUMNS,
+    'pixelSizeUm',
   ];
 
   it('writes metrics_wide.csv with one row per (frame, MT)', async () => {
@@ -346,14 +371,19 @@ describe('writeMTMetrics — wide files alongside the long ones', () => {
     await writeMTMetrics(rows(), dir, ['csv'], summaries);
     const csv = await fsp.readFile(path.join(dir, 'metrics.csv'), 'utf8');
     const lines = csv.trimEnd().split('\n');
-    // `channelFrameSource` is APPENDED, not slotted in beside `channel`: the
-    // long format is the canonical file and is read by column number outside
-    // this repo, so every pre-existing column keeps its position.
+    // `channelFrameSource`, the growth columns, `flatFieldProfile` and then
+    // the growth record's clock are APPENDED, in the order they shipped, not
+    // slotted in beside `channel`: the long format is the canonical file and is
+    // read by column number outside this repo, so every pre-existing column
+    // keeps its position.
     expect(lines[0]).toBe(
       'frameIndex,imageName,label,mtType,instanceId,trackId,channel,lengthPx,' +
         'lengthUm,areaPx,areaUm2,pixelCount,sumIntensity,meanIntensity,' +
         'medianIntensity,stdIntensity,medianBackground,meanBackground,' +
-        'signalMinusBackground,channelFrameSource'
+        'signalMinusBackground,channelFrameSource,lengthChangePx,' +
+        'framesSincePrevious,growthRatePxPerFrame,growthRateUmPerMin,' +
+        'flatFieldProfile,secondsSincePrevious,frameTimeS,timeBasis,' +
+        'pixelSizeUm'
     );
     expect(lines).toHaveLength(93); // header + all 92 long rows
   });
@@ -367,6 +397,52 @@ describe('writeMTMetrics — wide files alongside the long ones', () => {
     expect(Object.keys(parsed[0])).toEqual(expectedWideHeader);
     expect(parsed[0].IRM_medianIntensity).toBe(20710);
     expect(parsed[0].TIRF_488_medianIntensity).toBe(108);
+  });
+
+  it('carries the growth columns into both views, once per microtubule-frame', async () => {
+    // Give frame 1 of the first microtubule a rate, on BOTH of its channel
+    // rows, the way computeMTMetrics stamps it.
+    const input = rows().map(r =>
+      r.trackId === 'track_98d97d0a0d' && r.frameIndex === 1
+        ? {
+            ...r,
+            lengthChangePx: -4.5,
+            framesSincePrevious: 1,
+            growthRatePxPerFrame: -4.5,
+            growthRateUmPerMin: -9.78075,
+          }
+        : r
+    );
+    await writeMTMetrics(input, dir, ['csv', 'json'], summaries);
+
+    const long = (await fsp.readFile(path.join(dir, 'metrics.csv'), 'utf8'))
+      .trimEnd()
+      .split('\n');
+    const lc = long[0].split(',');
+    const stamped = long
+      .slice(1)
+      .map(l => l.split(','))
+      .filter(c => c[lc.indexOf('growthRatePxPerFrame')] !== '');
+    expect(stamped).toHaveLength(2); // IRM + TIRF_488 rows of one MT-frame
+    for (const c of stamped) {
+      expect(c[lc.indexOf('lengthChangePx')]).toBe('-4.5');
+      expect(c[lc.indexOf('growthRateUmPerMin')]).toBe('-9.78075');
+    }
+
+    const wide = JSON.parse(
+      await fsp.readFile(path.join(dir, 'metrics_wide.json'), 'utf8')
+    ) as Array<Record<string, unknown>>;
+    const withRate = wide.filter(r => r.growthRatePxPerFrame !== null);
+    expect(withRate).toHaveLength(1);
+    expect(withRate[0]).toMatchObject({
+      trackId: 'track_98d97d0a0d',
+      frameIndex: 1,
+      lengthChangePx: -4.5,
+      framesSincePrevious: 1,
+      growthRateUmPerMin: -9.78075,
+    });
+    // Blank, not 0, everywhere else — and the key is still written.
+    expect(wide[0].growthRatePxPerFrame).toBeNull();
   });
 
   it('blanks the columns of a channel that produced no measurement', async () => {
@@ -442,9 +518,9 @@ describe('writeMTMetrics — wide files alongside the long ones', () => {
     expect(logger.warn).toHaveBeenCalledWith(
       expect.stringContaining('too large for an Excel sheet'),
       'mtMetricsExporter',
-      // 47 rows (header + 46 microtubule-frames) x 27 columns
-      // (11 shared + 8 measures x 2 channels).
-      expect.objectContaining({ cells: 1269, budget: 100 })
+      // 47 rows (header + 46 microtubule-frames) x 37 columns
+      // (11 shared + 9 measures x 2 channels + 7 growth and time + scale).
+      expect.objectContaining({ cells: 1739, budget: 100 })
     );
   });
 
@@ -534,6 +610,50 @@ describe('pivotMTMetricsWide — a sparse channel beside a dense one', () => {
       expect(frame1).toHaveLength(23);
       expect(frame1.every(c => c[irmSrc] === '0')).toBe(true);
       expect(frame1.every(c => c[tirfSrc] === '1')).toBe(true);
+    } finally {
+      await fsp.rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Flat-field provenance in the wide view: per channel, because a reference
+// covers some channels (TIRF) and never others (IRM).
+// ---------------------------------------------------------------------------
+
+describe('pivotMTMetricsWide — flat-field provenance per channel', () => {
+  const PROFILE = 'insol.nd2:488:a1b2c3d4e5f6';
+  const labelled = (): MTMetricsRow[] =>
+    rows().map(r => ({
+      ...r,
+      flatFieldProfile: r.channel === 'TIRF_488' ? PROFILE : null,
+    }));
+
+  it('keeps each channel\'s profile in its own column', () => {
+    const wide = pivotMTMetricsWide(labelled());
+    expect(wide.rows.length).toBeGreaterThan(0);
+    for (const w of wide.rows) {
+      expect(w.channels.TIRF_488.flatFieldProfile).toBe(PROFILE);
+      expect(w.channels.IRM.flatFieldProfile).toBeNull();
+    }
+  });
+
+  it('writes it last in each channel block of metrics_wide.csv', async () => {
+    const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'mt-wide-flat-'));
+    try {
+      await writeMTMetrics(labelled(), dir, ['csv'], []);
+      const lines = (
+        await fsp.readFile(path.join(dir, 'metrics_wide.csv'), 'utf8')
+      )
+        .trimEnd()
+        .split('\n');
+      const header = lines[0].split(',');
+      const tirf = header.indexOf('TIRF_488_flatFieldProfile');
+      expect(header[tirf - 1]).toBe('TIRF_488_channelFrameSource');
+      const irm = header.indexOf('IRM_flatFieldProfile');
+      const body = lines.slice(1).map(l => l.split(','));
+      expect(body.every(c => c[tirf] === PROFILE)).toBe(true);
+      expect(body.every(c => c[irm] === '')).toBe(true);
     } finally {
       await fsp.rm(dir, { recursive: true, force: true });
     }

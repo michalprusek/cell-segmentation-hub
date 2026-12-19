@@ -16,6 +16,11 @@
  */
 import type { Polygon } from '@/lib/segmentation';
 
+/** The label a "change type" action assigns: an existing one, `null` for none,
+ *  or one that is still being created — `undefined` if that fails, which its
+ *  creator has reported. */
+export type MtTypeChoice = string | null | Promise<string | undefined>;
+
 export interface TrackedPolygon extends Pick<Polygon, 'id'> {
   /** Bound to the model, then widened by `| null`: these polygons arrive from
    *  parsed JSON, and the guards below test for a non-empty string rather than

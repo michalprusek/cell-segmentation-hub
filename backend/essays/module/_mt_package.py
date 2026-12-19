@@ -1,8 +1,9 @@
 """Locate the shared model code and estimator, and put them on ``sys.path``.
 
-Two resolvers live here, one per shared artifact: ``ensure_on_path`` for the
-``microtubule`` package (``MT_PACKAGE_DIR``) and ``ensure_registration_on_path``
-for ``channel_registration`` (``MT_REGISTRATION_DIR``). Both env vars are set
+Three resolvers live here, one per shared artifact: ``ensure_on_path`` for the
+``microtubule`` package (``MT_PACKAGE_DIR``), ``ensure_registration_on_path``
+for ``channel_registration`` and ``ensure_flat_field_on_path`` for
+``flat_field`` (both ``MT_REGISTRATION_DIR``, the video helpers' directory). Both env vars are set
 explicitly in ``docker/essays.Dockerfile`` so a future move of either source
 fails the build there rather than silently finding nothing at run time.
 
@@ -125,6 +126,33 @@ def ensure_registration_on_path() -> Path:
             return candidate
     raise ModuleNotFoundError(
         "Could not locate 'channel_registration'. Tried: "
+        + ", ".join(str(p) for p in tried)
+        + ". Set MT_REGISTRATION_DIR to the directory that CONTAINS it."
+    )
+
+
+def ensure_flat_field_on_path() -> Path:
+    """Put the directory containing ``flat_field`` on sys.path.
+
+    The illumination-profile module lives beside ``channel_registration`` in the
+    video upload pipeline (``pythonHelpers/flat_field.py``), which builds the
+    profiles of a microtubule upload; the ``/mt-metrics`` and ``/kymograph``
+    endpoints divide by the same code. The essays image copies it into
+    ``/app/models`` beside the estimator, so it is found through the same
+    candidates and the same ``MT_REGISTRATION_DIR``. Same single-source rule.
+
+    Raises:
+        ModuleNotFoundError: naming every path tried.
+    """
+    tried: list[Path] = []
+    for candidate in _registration_candidates():
+        tried.append(candidate)
+        if (candidate / "flat_field.py").is_file():
+            if str(candidate) not in sys.path:
+                sys.path.insert(0, str(candidate))
+            return candidate
+    raise ModuleNotFoundError(
+        "Could not locate 'flat_field'. Tried: "
         + ", ".join(str(p) for p in tried)
         + ". Set MT_REGISTRATION_DIR to the directory that CONTAINS it."
     )

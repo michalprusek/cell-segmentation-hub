@@ -93,6 +93,8 @@ const CanvasContainer = React.forwardRef<HTMLDivElement, CanvasContainerProps>(
           return 'border-violet-500'; // Violet for create polyline mode
         case EditMode.DeletePolygon:
           return 'border-red-500'; // Red for delete mode — destructive
+        case EditMode.ErasePolyline:
+          return 'border-orange-500'; // Orange — matches the rail accent
         case EditMode.AssignNeurite:
           return 'border-fuchsia-500'; // Fuchsia — matches the rail accent
         case EditMode.View:
@@ -128,6 +130,9 @@ const CanvasContainer = React.forwardRef<HTMLDivElement, CanvasContainerProps>(
         // Delete draws a scribble over what it removes — a drawing tool, so a
         // drawing cursor, like the other tools that trace geometry.
         case EditMode.DeletePolygon:
+          return 'crosshair';
+        // The eraser draws its own circle; the crosshair marks its centre.
+        case EditMode.ErasePolyline:
           return 'crosshair';
         // Click-to-act: the pointer says "this click does something to what
         // is under it", which is exactly true here.

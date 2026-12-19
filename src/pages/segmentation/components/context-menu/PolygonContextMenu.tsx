@@ -20,6 +20,7 @@ import {
   ChevronsRight,
   Tag,
   Plus,
+  Images,
 } from 'lucide-react';
 import { useLanguage } from '@/contexts/useLanguage';
 // The same hash the canvas paints a soma with. Imported rather than passed in
@@ -28,6 +29,7 @@ import { useLanguage } from '@/contexts/useLanguage';
 import { colorFromInstanceId } from '../../utils/instanceColors';
 import { isMicrotubuleProject, type ProjectType } from '@/types';
 import type { MTTypeLabel } from '@/lib/api';
+import type { MtTypeChoice } from '../../utils/mtTypeTargets';
 import MtTypeLabelDialog from './MtTypeLabelDialog';
 import DeleteTrackScopeDialog from '../DeleteTrackScopeDialog';
 import {
@@ -67,6 +69,9 @@ interface PolygonContextMenuProps {
   selectedHasTrack?: boolean;
   onSlice: () => void;
   onEdit: () => void;
+  /** The polygon the menu is for. The menu reads nothing from it since "Show
+   *  kymograph" has a handler of its own; the canvas passes it, and the menu
+   *  stubs of the canvas tests tell polygons apart by it. */
   polygonId: string;
   isPolyline?: boolean;
   /** Drives which polyline-specific items render. ``'sperm'`` shows the
@@ -89,6 +94,9 @@ interface PolygonContextMenuProps {
   availableInstanceIds?: string[];
   /** Propagate this microtubule into all following frames (MT only). */
   onPropagate?: () => void;
+  /** Open the kymograph editor for this microtubule (MT polylines only). No
+   *  item without it: only a video can show a kymograph. */
+  onShowKymograph?: () => void;
   /** Cross-frame track id — when set on a microtubule, delete removes the whole
    *  track (all frames) rather than just this polyline. Matches the source
    *  `polygon.trackId` (string | undefined). */
@@ -97,6 +105,9 @@ interface PolygonContextMenuProps {
   videoFrameCount?: number;
   /** Propagate ALL Shift-selected microtubules to the following frames. */
   onPropagateSelected?: () => void;
+  /** Propagate this microtubule (or the whole multi-selection, when there is
+   *  one) to other images of the project. Asks which ones. */
+  onPropagateToImages?: () => void;
   /** Size of the Shift+click multi-selection (gates the bulk-propagate item). */
   multiSelectCount?: number;
   /** Microtubule type-label palette (drives the "Set type" submenu, MT only). */
@@ -105,7 +116,7 @@ interface PolygonContextMenuProps {
   currentMtType?: string;
   /** Assign (or clear, with null) the microtubule type. Applies to the whole
    *  multi-selection when ≥2 MTs are selected. */
-  onChangeMtType?: (mtType: string | null) => void;
+  onChangeMtType?: (mtType: MtTypeChoice) => void;
   /** Create a new type label (name + colour); the returned label is assigned. */
   onCreateMtLabel?: (
     name: string,
@@ -122,7 +133,6 @@ const PolygonContextMenu = ({
   selectedHasTrack = false,
   onSlice,
   onEdit,
-  polygonId,
   isPolyline = false,
   projectType,
   assignedSomas,
@@ -133,9 +143,11 @@ const PolygonContextMenu = ({
   currentInstanceId,
   availableInstanceIds,
   onPropagate,
+  onShowKymograph,
   trackId,
   videoFrameCount,
   onPropagateSelected,
+  onPropagateToImages,
   multiSelectCount = 0,
   mtTypeLabels,
   currentMtType,
@@ -160,30 +172,22 @@ const PolygonContextMenu = ({
   const canChooseBulkDeleteScope =
     selectedHasTrack && !!onDeleteSelectedFromFrame;
 
-  // Fire the global "open kymograph" event that VideoModeOverlay
-  // already listens for — no new prop plumbing needed. The overlay
-  // mounts the KymographModal for the selected polylineId.
-  const handleShowKymograph = React.useCallback(() => {
-    if (typeof document === 'undefined') return;
-    document.dispatchEvent(
-      new CustomEvent('segmentation:open-kymograph', {
-        detail: { polylineId: polygonId },
-      })
-    );
-  }, [polygonId]);
   const [showDeleteDialog, setShowDeleteDialog] = React.useState(false);
   const [showBulkDeleteDialog, setShowBulkDeleteDialog] = React.useState(false);
   const [showPropagateDialog, setShowPropagateDialog] = React.useState(false);
   const [showPropagateSelectedDialog, setShowPropagateSelectedDialog] =
     React.useState(false);
   const [showNewLabelDialog, setShowNewLabelDialog] = React.useState(false);
-  // Create a label from the "+ New label…" dialog, then immediately assign it
-  // to this microtubule (and the rest of the multi-selection).
+  // Create a label from the "+ New label…" dialog and assign it to this
+  // microtubule (and the rest of the multi-selection). Handed over while it is
+  // still being created: what to label is what is selected NOW, not once the
+  // server has answered.
   const handleCreateAndAssign = React.useCallback(
     async (name: string, color: string) => {
       if (!onCreateMtLabel) return;
-      const created = await onCreateMtLabel(name, color);
-      if (created) onChangeMtType?.(created.id);
+      const created = onCreateMtLabel(name, color);
+      onChangeMtType?.(created.then(label => label?.id));
+      await created;
     },
     [onCreateMtLabel, onChangeMtType]
   );
@@ -286,17 +290,19 @@ const PolygonContextMenu = ({
           {isPolyline && isMicrotubules && (
             <>
               <ContextMenuSeparator />
-              <ContextMenuItem
-                onClick={handleShowKymograph}
-                className="cursor-pointer"
-              >
-                <BarChart3 className="mr-2 h-4 w-4" />
-                <span>
-                  {t('editor.kymograph.showKymograph', {
-                    defaultValue: 'Show kymograph',
-                  })}
-                </span>
-              </ContextMenuItem>
+              {onShowKymograph && (
+                <ContextMenuItem
+                  onClick={() => onShowKymograph()}
+                  className="cursor-pointer"
+                >
+                  <BarChart3 className="mr-2 h-4 w-4" />
+                  <span>
+                    {t('editor.kymograph.showKymograph', {
+                      defaultValue: 'Show kymograph',
+                    })}
+                  </span>
+                </ContextMenuItem>
+              )}
               {onPropagate && (
                 <ContextMenuItem
                   onClick={() => setShowPropagateDialog(true)}
@@ -316,6 +322,21 @@ const PolygonContextMenu = ({
                     {t('contextMenu.propagateSelectedTracks', {
                       count: multiSelectCount,
                     })}
+                  </span>
+                </ContextMenuItem>
+              )}
+              {onPropagateToImages && (
+                <ContextMenuItem
+                  onClick={onPropagateToImages}
+                  className="cursor-pointer"
+                >
+                  <Images className="mr-2 h-4 w-4" />
+                  <span>
+                    {multiSelectCount >= 2
+                      ? t('contextMenu.propagateSelectedToImages', {
+                          count: multiSelectCount,
+                        })
+                      : t('contextMenu.propagateToImages')}
                   </span>
                 </ContextMenuItem>
               )}

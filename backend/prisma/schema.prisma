@@ -46,6 +46,8 @@ model User {
   impersonationsOfMe ImpersonationLog[]  @relation("ImpersonationTarget")
   apiKeys            ApiKey[]
   apiJobs            ApiJob[]
+  displaySettings    ImageDisplaySettings[]
+  moduleAccess       UserModuleAccess[]
 
   @@map("users")
 }
@@ -138,6 +140,7 @@ model Project {
   segmentationQueue SegmentationQueue[]
   shares            ProjectShare[]
   folderItems       ProjectFolderItem[]
+  kymographTrajectorySets KymographTrajectorySet[]
 
   @@index([userId, updatedAt], map: "idx_project_user_updated")
   @@map("projects")
@@ -173,7 +176,8 @@ model Image {
   // Calibration metadata extracted from the upload (ND2 / OME-TIFF / ImageJ-TIFF).
   // Set on container rows only; frames + standalone images stay null.
   pixelSizeUm               Float? // Isotropic XY pixel size in micrometers; null when unknown
-  frameIntervalMs           Float? // Wall-clock ms between consecutive frames; null when unknown
+  frameIntervalMs           Float? // Wall-clock ms between consecutive frames; null when unknown. The median step of frameTimesMs when both came from the upload; a backfill of frameTimesMs leaves the earlier value (0.08 / 0.04 ms off on the two films measured). The recorded clock never reads it
+  frameTimesMs              Json? // Recorded time of EVERY frame, ms from acquisition start, strictly increasing; null = no per-frame clock. Read only through services/video/frameClock.ts
   channels                  Json? // [{name, type:'irm'|'fluorescent', wavelengthNm?, displayColor?, isSegmentationSource}] on container rows
   createdAt                 DateTime            @default(now())
   updatedAt                 DateTime            @updatedAt
@@ -182,6 +186,8 @@ model Image {
   frames                    Image[]             @relation("VideoFrames")
   queueEntries              SegmentationQueue[]
   segmentation              Segmentation?
+  kymographTrajectorySets   KymographTrajectorySet[]
+  displaySettings           ImageDisplaySettings[]
 
   @@index([projectId, segmentationStatus], map: "idx_image_project_status")
   @@index([projectId, displayOrder], map: "idx_image_project_order")
@@ -386,7 +392,7 @@ model EssayJob {
   id           String    @id @default(uuid())
   userId       String
   name         String // display name (uploaded folder name)
-  status       String    @default("queued")
+  status       String    @default("queued") // queued | running | completed | failed | awaiting_channels
   progress     Int       @default(0)
   fileCount    Int       @default(0)
   mtCount      Int       @default(0)
@@ -398,6 +404,24 @@ model EssayJob {
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
   completedAt  DateTime?
+  // The answers to the folder's channel questions, in the order they were given
+  // (the worker's /inspect asks them after the upload; status
+  // "awaiting_channels" while they are open). Every run of the job is handed
+  // them, a rerun too. Null: the folder asked nothing, or the job predates the
+  // questions. Read through parseChannelAnswers, never cast.
+  channelAnswers   Json?
+  // The worker's /inspect result while the job awaits answers: what the page
+  // shows and what the next answers are checked against. Null otherwise; null
+  // while awaiting_channels: the worker has not read the channels yet, and
+  // the backend reads them again in the background.
+  channelQuestions Json?
+  // The evaluate.py options the upload sent (EssayJobOptions; the page sends
+  // flatField, an API caller may send more), handed to every run of the job, a
+  // rerun too. Null: none. Read through pickJobOptions, never cast. flatField is
+  // stored resolved (the request's choice, else on). The essays worker runs the
+  // correction only for `flatField: true`, so a job from before the switch
+  // (no key; it ran without it) reruns as it ran.
+  runOptions       Json?
   user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, createdAt], map: "idx_essayjob_user_created")
@@ -654,4 +678,77 @@ model ApiJob {
   @@index([userId, createdAt], map: "idx_apijob_user_created")
   @@index([status, updatedAt], map: "idx_apijob_status_updated")
   @@map("api_jobs")
+}
+
+// ---------------------------------------------------------------------------
+// Saved kymograph trajectories: one row per (video container, tracked MT,
+// channel). `version` is the compare-and-set token of every write; `status`
+// is 'ok' | 'needs_review' | 'orphaned' (a CHECK in the migration).
+//
+// JSON shapes: `trajectories` = KymoTrajectory[]; `fingerprint` =
+// { seedFrameIndex, nColumns, frames } (the geometry the set was saved on);
+// `changedFrames` = number[] | null; `detection` = KymoDetectionProvenance |
+// null. `updatedById` has no foreign key, like `projects.verifiedBy`.
+// ---------------------------------------------------------------------------
+model KymographTrajectorySet {
+  id            String   @id @default(uuid())
+  projectId     String
+  containerId   String
+  trackId       String
+  channel       String
+  trajectories  Json
+  fingerprint   Json
+  status        String   @default("ok")
+  changedFrames Json?
+  detection     Json?
+  version       Int      @default(1)
+  updatedById   String
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  project       Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  container     Image    @relation(fields: [containerId], references: [id], onDelete: Cascade)
+
+  @@unique([containerId, trackId, channel], map: "kymograph_trajectory_sets_container_track_channel_key")
+  @@index([projectId], map: "idx_kymo_set_project")
+  @@map("kymograph_trajectory_sets")
+}
+
+// ---------------------------------------------------------------------------
+// The editor's Display panel as one user last left it on one image: per-channel
+// Min/Max, Brightness, Contrast and the channel the Min/Max sliders edit.
+// `imageId` is the DISPLAY SUBJECT — the video container for a frame
+// (`parentVideoId ?? id`), so all frames of a video share one row. Per user,
+// like OMERO's RenderingDef: a sharee never overwrites the owner's view.
+// `settings` is validated on write AND on read by `displaySettingsSchema`
+// (backend/src/services/imageDisplaySettingsService.ts). A view preference,
+// not data: last write wins, no version column.
+// ---------------------------------------------------------------------------
+model ImageDisplaySettings {
+  userId    String
+  imageId   String
+  settings  Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  image     Image    @relation(fields: [imageId], references: [id], onDelete: Cascade)
+
+  @@id([userId, imageId])
+  @@index([imageId])
+  @@map("image_display_settings")
+}
+
+/// Per-user grant of a restricted module (first one: `medusa`, the
+/// `filopodia` project type). No row = the project type is not offered in the
+/// UI, and creating, switching to, sharing, accepting or segmenting such a
+/// project is refused. Read/write only through `services/moduleAccess.ts`.
+model UserModuleAccess {
+  userId    String
+  module    String
+  grantedAt DateTime @default(now())
+  /// Admin user id or the operator script tag; free text, not a FK.
+  grantedBy String?
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, module])
+  @@map("user_module_access")
 }

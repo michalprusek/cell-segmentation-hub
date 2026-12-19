@@ -81,6 +81,8 @@ for _extra_path in (_PKG_DIR, _PKG_DIR / "vendor"):
     if str(_extra_path) not in sys.path:
         sys.path.insert(0, str(_extra_path))
 
+from vote_map_cache import MapCache, budget_from_env, frame_key, max_age_from_env  # noqa: E402  (numpy only)
+
 #: Scale of the INSTANCER's frame relative to the input. The network runs at
 #: native scale; its probabilities are resampled by this factor before
 #: instancing, because every instancer constant (tolerance, min_length, the
@@ -140,6 +142,153 @@ def resample_to_eval(ch: np.ndarray, target_hw: tuple[int, int]) -> np.ndarray:
     return out
 
 
+# ---------------------------------------------------------------------------
+#  The valid region of a shifted frame (drift correction, channel registration)
+# ---------------------------------------------------------------------------
+#
+# A stored video frame may have been translated after acquisition: channel
+# registration at extraction, then drift correction, each an integer shift with
+# a ZERO-FILLED border (``channel_registration.shift_frame``). The microscope
+# never imaged that border. On a real drift-corrected IRM film (frame 80: 5
+# columns at the right, 6 rows at the bottom) the model traced its straight
+# dark edge as microtubules, and the tracker followed them across frames.
+#
+# ``frame_shifts`` lists the shifts in the order they were applied. After
+# ``shift_frame(·, s_1)`` ... ``shift_frame(·, s_k)`` a pixel holds data only
+# if it survived every later step, so the valid region is the intersection,
+# over j, of the box that a single shift by ``s_j + ... + s_k`` leaves.
+# (Two shifts of opposite sign lose more than their sum alone would: the sum
+# is the offset that samples the raw file, not the stored frame's border.)
+
+#: (row0, row1, col0, col1), half-open, in INPUT pixels.
+Box = tuple[int, int, int, int]
+
+
+def valid_box(shape: tuple[int, int], frame_shifts) -> Optional[Box]:
+    """The region of a ``shape`` frame that still holds acquired pixels after
+    ``frame_shifts`` (``[[dy, dx], ...]`` in application order, ``dy > 0`` =
+    content moved down, as ``shift_frame``). ``None`` when nothing was lost, so
+    an unshifted frame takes exactly today's path. Raises ``ValueError`` when
+    the shifts leave no pixel."""
+    if not frame_shifts:
+        return None
+    h, w = int(shape[0]), int(shape[1])
+    r0, r1, c0, c1 = 0, h, 0, w
+    dy_sum = dx_sum = 0
+    for dy, dx in reversed([(int(a), int(b)) for a, b in frame_shifts]):
+        dy_sum += dy
+        dx_sum += dx
+        r0, r1 = max(r0, dy_sum), min(r1, h + dy_sum)
+        c0, c1 = max(c0, dx_sum), min(c1, w + dx_sum)
+    if r0 >= r1 or c0 >= c1:
+        raise ValueError(f"frame_shifts {frame_shifts} leave no pixel of a {h}x{w} frame")
+    if (r0, r1, c0, c1) == (0, h, 0, w):
+        return None
+    return r0, r1, c0, c1
+
+
+def fill_outside(img: np.ndarray, box: Box) -> np.ndarray:
+    """``img`` with everything outside ``box`` replaced by a mirror image of
+    the inside, so the network sees the local statistics it was trained on
+    instead of a constant border (the reason ``_channels`` reflect-pads small
+    tiles). A valid side of one pixel cannot be mirrored and is repeated."""
+    r0, r1, c0, c1 = box
+    inside = img[r0:r1, c0:c1]
+    pads = ((r0, img.shape[0] - r1), (c0, img.shape[1] - c1))
+    mode = "reflect" if min(inside.shape) > 1 else "edge"
+    return np.pad(inside, pads, mode=mode)
+
+
+def eval_box(box: Box, native_hw: tuple[int, int], eval_hw: tuple[int, int]) -> Box:
+    """``box`` on the instancer's 1.5x frame, rounded INWARD, so a pixel of the
+    eval map is kept only if it lies wholly over acquired native pixels.
+
+    Exact integer arithmetic: an edge at ``k`` native pixels lies at
+    ``k * E / N`` eval pixels. In floating point, ``N * (E / N)`` can come out
+    just below ``E`` (145 -> 218 does, and 48 other odd sizes between 64 and
+    4096), and the floor then dropped the last eval row or column of a side
+    that lost nothing."""
+    (eh, ew), (nh, nw) = eval_hw, native_hw
+    r0, r1, c0, c1 = box
+    return (
+        -(-r0 * eh // nh), r1 * eh // nh,
+        -(-c0 * ew // nw), c1 * ew // nw,
+    )
+
+
+def _outside(shape: tuple[int, int], box: Box) -> np.ndarray:
+    r0, r1, c0, c1 = box
+    out = np.ones(shape, dtype=bool)
+    out[r0:r1, c0:c1] = False
+    return out
+
+
+def clip_to_box(cl: np.ndarray, box: Box) -> Optional[np.ndarray]:
+    """The part of a ``(M, 2)`` (row, col) centerline inside ``box``, whose
+    extent is the centres of its outermost pixels (``row0`` .. ``row1 - 1``).
+
+    Pixel centres, not the pixels' outer edges: a point between the last
+    centre and the edge is bilinearly sampled from the zero fill beyond it, so
+    the kymograph and the metrics profile (``_sample_line_profiles`` with
+    ``margins``), which keep a sample only up to that centre, would find
+    nothing left at a cut microtubule's tip. One convention in both places
+    keeps the tip a real value; the cut costs at most half a pixel of length.
+
+    A microtubule that crosses the border is CUT where it crosses, never
+    dropped: each leg is clipped (Liang-Barsky) and the crossing point added.
+    If the curve leaves and re-enters, its longest inside run is kept (one
+    microtubule stays one polyline). ``None`` when no run of positive length
+    remains."""
+    r0, r1, c0, c1 = box
+    lo = np.array([r0, c0], dtype=np.float64)
+    hi = np.array([r1 - 1, c1 - 1], dtype=np.float64)
+    pts = np.asarray(cl, dtype=np.float64)
+    if pts.shape[0] and np.all((pts >= lo) & (pts <= hi)):
+        return cl
+    runs: list[list[np.ndarray]] = []
+    current: list[np.ndarray] = []
+    for a, b in zip(pts[:-1], pts[1:]):
+        d = b - a
+        t0, t1 = 0.0, 1.0
+        keep = True
+        for k in range(2):
+            for p, q in ((-d[k], a[k] - lo[k]), (d[k], hi[k] - a[k])):
+                if p == 0:
+                    if q < 0:
+                        keep = False
+                elif p < 0:
+                    t0 = max(t0, q / p)
+                else:
+                    t1 = min(t1, q / p)
+        if not keep or t0 > t1:
+            if current:
+                runs.append(current)
+                current = []
+            continue
+        start, end = a + t0 * d, a + t1 * d
+        if current and t0 == 0.0:
+            current.append(end)
+        else:
+            if current:
+                runs.append(current)
+            current = [start, end]
+        if t1 < 1.0:
+            runs.append(current)
+            current = []
+    if current:
+        runs.append(current)
+
+    def _length(run: list[np.ndarray]) -> float:
+        arr = np.asarray(run)
+        return float(np.linalg.norm(np.diff(arr, axis=0), axis=1).sum())
+
+    best = max(runs, key=_length, default=None)
+    if best is None or _length(best) <= 0.0:
+        return None
+    return np.asarray(best, dtype=np.float64)
+
+
+
 def _simplify_polyline(cl: np.ndarray, eps_px: float) -> np.ndarray:
     """Ramer-Douglas-Peucker simplification of one centerline, INPUT-px space.
 
@@ -182,13 +331,18 @@ def _simplify_polyline(cl: np.ndarray, eps_px: float) -> np.ndarray:
     return cl
 
 
-def _to_input_rc(polylines, merged: dict) -> list:
+def _to_input_rc(polylines, merged: dict, box: Optional[Box] = None) -> list:
     """Instancer output, (x, y) at the 1.5x scale, as (row, col) INPUT px, then RDP-simplified
-    by the vector's ``polyline_eps_px``. ``predict`` and ``predict_voted`` share it."""
+    by the vector's ``polyline_eps_px``, then cut to the frame's valid ``box`` (``None``: the
+    whole frame, untouched). ``predict`` and ``predict_voted`` share it, so the vote's
+    ``per_frame`` stays ``predict``'s output."""
     centerlines_rc = [np.asarray(pl, dtype=np.float64)[:, ::-1] / UP for pl in polylines]
     eps_px = float(merged.get("polyline_eps_px", 0.0) or 0.0)
     if eps_px > 0:
         centerlines_rc = [_simplify_polyline(cl, eps_px) for cl in centerlines_rc]
+    if box is not None:
+        clipped = (clip_to_box(cl, box) for cl in centerlines_rc)
+        centerlines_rc = [cl for cl in clipped if cl is not None]
     return centerlines_rc
 
 
@@ -216,6 +370,28 @@ class MicrotubuleModel:
         self._ckpt_path: Optional[Path] = None
         self._params: Optional[dict] = None
         self._params_path: Path = DEFAULT_PARAMS_PATH
+        self._map_cache: Optional[MapCache] = None
+
+    def enable_map_cache(
+        self, budget_bytes: Optional[int] = None, max_age_s: Optional[float] = None
+    ) -> Optional[MapCache]:
+        """A new, empty store for the maps ``predict(..., remember_maps=True)`` computes for
+        ``predict_voted``; the old one and its maps are dropped.
+
+        None reads ``MT_VOTE_MAP_CACHE_MB`` and ``MT_VOTE_MAP_CACHE_MAX_AGE_S`` (see
+        :mod:`vote_map_cache`); a budget of 0 leaves the cache off. ``load_weights`` calls it, so
+        every loaded model has one, but only a caller that asks (the ``/segment`` route) puts
+        maps in it: the essays batch never votes and keeps nothing.
+        """
+        budget = budget_from_env() if budget_bytes is None else int(budget_bytes)
+        age = max_age_from_env() if max_age_s is None else float(max_age_s)
+        self._map_cache = MapCache(budget, age) if budget > 0 else None
+        return self._map_cache
+
+    @property
+    def map_cache(self) -> Optional[MapCache]:
+        """The store ``enable_map_cache`` made, or None while it is off."""
+        return self._map_cache
 
     @property
     def params(self) -> dict:
@@ -242,6 +418,10 @@ class MicrotubuleModel:
         a hard-coded default happened to match the models tested first, so the
         detection went unexercised until a 1-channel checkpoint reached it.
         """
+        # A map belongs to the network that computed it: a new, empty store before anything
+        # can fail.
+        self.enable_map_cache()
+
         import torch
 
         from net import build, head_width
@@ -372,12 +552,19 @@ class MicrotubuleModel:
             return 1 / (1 + np.exp(-acc / cnt[None]))
         return acc / np.maximum(cnt, 1)[None]
 
-    def infer_maps(self, image_np: np.ndarray) -> dict:
+    def infer_maps(self, image_np: np.ndarray, frame_shifts=None) -> dict:
         """The probability maps ``predict`` is built on, exposed for verification.
 
         Returns ``{'prob': (H, W) float32 native, 'chans_eval': (C, 1.5H, 1.5W)
         float32, 'prob_eval': (1.5H, 1.5W) float32}``. ``prob_eval`` is what the
         instancer thresholds; the reference fixture pins it.
+
+        ``frame_shifts`` (see :func:`valid_box`): the frame's zero-filled border
+        is replaced by a mirror image of the inside BEFORE the percentile
+        stretch, so neither the network nor the stretch sees it, and every map
+        is 0 outside the valid region (the eval map's region rounded inward).
+        Without shifts, or with shifts that lose nothing, this is exactly the
+        path the fixture pins.
         """
         if self._model is None:
             raise RuntimeError("Model not loaded. Call load_weights() first.")
@@ -386,20 +573,39 @@ class MicrotubuleModel:
             img = img.mean(axis=-1)
         if img.ndim != 2:
             raise ValueError(f"expected 2D image, got shape {img.shape}")
+        box = valid_box(img.shape, frame_shifts)
+        if box is not None:
+            img = fill_outside(img, box)
         img01 = _normalize(img.astype(np.float64))
         chans = self._channels(img01)                                   # native
         chans_eval = resample_to_eval(chans, eval_shape(img01.shape))   # instancer frame
+        if box is not None:
+            chans = np.where(_outside(chans.shape[1:], box)[None], 0.0, chans).astype(chans.dtype)
+            ebox = eval_box(box, img01.shape, chans_eval.shape[1:])
+            chans_eval = np.where(
+                _outside(chans_eval.shape[1:], ebox)[None], np.float32(0.0), chans_eval
+            ).astype(np.float32)
         return {
             "prob": chans.max(axis=0).astype(np.float32),
             "chans_eval": chans_eval,
             "prob_eval": chans_eval.max(axis=0),
         }
 
+    def _maps(self, image_np: np.ndarray, frame_shifts) -> dict:
+        # The shifts are passed only when there are any, so a stand-in
+        # ``infer_maps(image)`` (the CPU tests replace the network that way)
+        # keeps working.
+        if frame_shifts:
+            return self.infer_maps(image_np, frame_shifts=frame_shifts)
+        return self.infer_maps(image_np)
+
     def predict(
         self,
         image_np: np.ndarray,
         seed_threshold: Optional[float] = None,
         params: Optional[dict] = None,
+        frame_shifts=None,
+        remember_maps: bool = False,
     ) -> dict:
         """Run the model on a single 2D grayscale frame.
 
@@ -415,6 +621,14 @@ class MicrotubuleModel:
                 tolerance applied to the OUTPUT geometry -- see
                 :func:`_simplify_polyline`. It is not read by ``instance_a``;
                 the instancer's working resolution stays ``ds``, unaffected.
+            frame_shifts: The integer shifts the stored frame went through, in
+                order (``[[dy, dx], ...]``; see :func:`valid_box`). The border
+                they zero-filled is hidden from the network and every
+                centerline is cut to the acquired region. ``None``: the whole
+                frame, as before.
+            remember_maps: Keep this frame's eval-scale map for ``predict_voted``
+                (:meth:`enable_map_cache`; nothing happens while it is off). Only
+                the L+H pipeline keeps one, the only one that votes.
 
         Returns:
             ``{
@@ -431,7 +645,7 @@ class MicrotubuleModel:
         from instance.instancer_a import instance_a
         from instance.instancer_lh import TooManyArcs, instance_lh
 
-        maps = self.infer_maps(image_np)   # raises the same errors predict used to
+        maps = self._maps(image_np, frame_shifts)   # raises the same errors predict used to
         overrides = dict(params or {})
         if "kappa_max" in overrides:
             # The curvature bound is a constant of the method (KAPPA_MAX), never a
@@ -461,10 +675,13 @@ class MicrotubuleModel:
             # The declared numbers read a map stored as float16, whose step just below
             # 1.0 is 2^-11 (about 5e-4, a tenth of the gap between the cuts 0.99 and
             # 0.995). Round the same way, so the mask and the link logits are the measured ones.
-            try:
-                polylines = instance_lh(
-                    prob_eval.astype(np.float16).astype(np.float32), thr, KAPPA_MAX, merged
+            prob16 = prob_eval.astype(np.float16)
+            if remember_maps and self._map_cache is not None:
+                self._map_cache.put(
+                    frame_key(image_np, frame_shifts), prob16, maps["prob"].shape
                 )
+            try:
+                polylines = instance_lh(prob16.astype(np.float32), thr, KAPPA_MAX, merged)
                 decoder = "lh"
             except TooManyArcs as exc:
                 # Far outside anything L+H was measured on. instance_a answers such a frame
@@ -497,13 +714,20 @@ class MicrotubuleModel:
         # this method and neither has its own copy of the geometry. See
         # _simplify_polyline for the endpoint-preserving, fail-open contract.
         # `predict_voted` goes through the same helper.
-        centerlines_rc = _to_input_rc(polylines, merged)
+        centerlines_rc = _to_input_rc(polylines, merged, self._box(maps, frame_shifts))
 
         # The network ran at input resolution, so its map IS the caller's frame:
         # no resampling back, no shape fitting.
         return {"centerlines_rc": centerlines_rc, "prob": maps["prob"], "decoder": decoder}
 
-    def predict_voted(self, image_np: np.ndarray, neighbours_rc) -> dict:
+    @staticmethod
+    def _box(maps: dict, frame_shifts) -> Optional[Box]:
+        """The valid region of the frame ``maps`` were computed on."""
+        if not frame_shifts:
+            return None
+        return valid_box(maps["prob"].shape, frame_shifts)
+
+    def predict_voted(self, image_np: np.ndarray, neighbours_rc, frame_shifts=None) -> dict:
         """Frame t of a video, decoded by L+H with the vote of frames t-1 and t+1.
 
         See :mod:`instance.instancer_lh_vote` for the vote and what it was measured to do.
@@ -512,11 +736,17 @@ class MicrotubuleModel:
         ``api.mt_geometry_cost.align_neighbours`` returns. They must be the neighbours'
         PER-FRAME curves; voted ones were never measured.
 
-        Returns ``{'per_frame': [...], 'voted': [...], 'decoder': 'lh'}``, both lists as
+        Returns ``{'per_frame': [...], 'voted': [...], 'decoder': 'lh', 'maps': ...}``, both lists as
         ``predict``'s ``centerlines_rc``. ``per_frame`` is the vote at lam 0, which is
         ``predict``'s output for the same image: a caller compares it with the curves it stored
         to prove the frame was not edited in between. Beyond the L+H arc limit both are ``None``
         and ``decoder`` is ``'instance_a_fallback'``, the frame's per-frame decoder.
+        ``frame_shifts`` as in ``predict``; the caller must send the ones the frame was
+        segmented with, or ``per_frame`` will not match the stored curves.
+
+        ``maps`` says where the probability map came from: ``'cached'``, taken out of the map
+        cache where ``predict(..., remember_maps=True)`` left it for the same frame and shifts
+        (the very map its stored curves were decoded from), or ``'computed'``, by the network.
         """
         from instance.instancer_lh import TooManyArcs
         from instance.instancer_lh_vote import VOTE_LAM, Neighbour, decode_ladder
@@ -527,19 +757,30 @@ class MicrotubuleModel:
                 f"the neighbour vote extends instancer L+H; {self._params_path.name} decodes with "
                 f"{merged.get('decoder') or 'instance_a'}"
             )
-        maps = self.infer_maps(image_np)
+        cached = None
+        if self._map_cache is not None and isinstance(image_np, np.ndarray):
+            cached = self._map_cache.take(frame_key(image_np, frame_shifts))
+        if cached is not None:
+            prob16, native_shape = cached
+            box = valid_box(native_shape, frame_shifts) if frame_shifts else None
+        else:
+            maps = self._maps(image_np, frame_shifts)
+            box = self._box(maps, frame_shifts)
+            # The same float16 rounding as `predict`, so lam 0 reproduces it.
+            prob16 = maps["prob_eval"].astype(np.float16)
+        source = "computed" if cached is None else "cached"
         thr = merged.get("prob_thr", self.DEFAULT_SEED_THRESHOLD)
-        # The same float16 rounding as `predict`, so lam 0 reproduces it.
-        prob = maps["prob_eval"].astype(np.float16).astype(np.float32)
+        prob = prob16.astype(np.float32)
         # (row, col) input px -> (x, y) at the instancer scale, the frame the votes are cast in.
         neighbours = [Neighbour([(np.asarray(c, float) * UP)[:, ::-1] for c in n]) for n in neighbours_rc]
         try:
             out = decode_ladder(prob, thr, KAPPA_MAX, merged, neighbours, (0.0, VOTE_LAM))
         except TooManyArcs as exc:
             logger.warning("microtubule frame beyond the L+H arc limit, no vote: %s", exc)
-            return {"per_frame": None, "voted": None, "decoder": "instance_a_fallback"}
+            return {"per_frame": None, "voted": None, "decoder": "instance_a_fallback", "maps": source}
         return {
-            "per_frame": _to_input_rc(out[0.0], merged),
-            "voted": _to_input_rc(out[VOTE_LAM], merged),
+            "per_frame": _to_input_rc(out[0.0], merged, box),
+            "voted": _to_input_rc(out[VOTE_LAM], merged, box),
             "decoder": "lh",
+            "maps": source,
         }

@@ -73,7 +73,7 @@ interface GalleryListing {
 }
 
 /** Every gallery row of a project, walking the pages. */
-async function fetchGallery(projectId: string): Promise<GalleryListing> {
+export async function fetchGallery(projectId: string): Promise<GalleryListing> {
   // Backend max is 100 per request; lod 'low' returns only metadata counts
   // (no polygon arrays) — fast & light.
   const allImages: any[] = [];

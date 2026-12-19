@@ -34,15 +34,31 @@ import { config } from '../../utils/config';
 import { logger } from '../../utils/logger';
 import { isSafeChannelName, type ChannelType } from '../video/types';
 import {
+  readFlatFieldProfiles,
+  readRegistrationOffsets,
+  type FlatFieldProfileJson,
+} from '../video/containerSidecars';
+import {
   buildInstanceLabelMap,
   MICROTUBULE_LABEL_PREFIX,
 } from '../../utils/instanceLabels';
 import { Semaphore, runGated } from '../../utils/concurrency';
 import { neutraliseCsvFormula } from './csvSafety';
+import { MT_MAX_VIDEO_UM_PER_PX, MT_ROW_SCALE_COLUMN } from './mtScale';
 import {
   estimateMlRequestTimeoutMs,
   megapixelsFromFrames,
 } from './mlRequestBudget';
+import {
+  blankGrowth,
+  computeMTGrowth,
+  copiedFrameIndices,
+  MT_FRAME_TIME_COLUMNS,
+  MT_GROWTH_COLUMNS,
+  MT_GROWTH_RATE_COLUMNS,
+  type MTGrowthFields,
+  type MTGrowthObservation,
+} from './mtGrowthRate';
 
 // ----------------------------------------------------------------------------
 //  Types (mirror the Python Pydantic models — keep in sync if either changes)
@@ -54,15 +70,87 @@ export interface MTMetricsOptions {
   /** Channel display names to sample. Empty => ALL channels of each container
    *  (per-channel intensity is always exported for MT projects). */
   channels: string[];
-  /** From `ExportOptions.pixelToMicrometerScale`. ``null`` => no µm cols. */
+  /** From `ExportOptions.pixelToMicrometerScale`. A FALLBACK for videos that
+   *  carry no pixel size of their own, unless `pixelScaleOverride` is set
+   *  (see {@link videoPixelScale}). ``null`` and no video size => no µm cols. */
   pixelToMicrometerScale: number | null;
+  /** True when the scale is an explicit choice (typed in the export dialog,
+   *  or sent by an API caller), not the dialog's prefill or the project's
+   *  value: it then applies to every video, replacing each video's own pixel
+   *  size. Derived by exportService from `ExportOptions.pixelScalePrefilled`. */
+  pixelScaleOverride?: boolean;
+}
+
+function usableScale(v: number | null | undefined): number | null {
+  return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null;
+}
+
+// These live in a module without a DB import, so the README and guide
+// generator (`exportDocs.ts`) can quote them.
+export { MT_MAX_VIDEO_UM_PER_PX, MT_ROW_SCALE_COLUMN };
+
+/** A video's own pixel size when it is one a microscope could have given. */
+export function plausibleVideoScale(
+  videoPixelSizeUm: number | null | undefined
+): number | null {
+  const own = usableScale(videoPixelSizeUm);
+  return own !== null && own <= MT_MAX_VIDEO_UM_PER_PX ? own : null;
+}
+
+/** Log, once per video and export, a pixel size {@link videoPixelScale}
+ *  passed over as a print resolution. */
+function warnImplausibleVideoScale(
+  videoId: string,
+  videoPixelSizeUm: number | null | undefined
+): void {
+  const own = usableScale(videoPixelSizeUm);
+  if (own !== null && plausibleVideoScale(own) === null) {
+    logger.warn(
+      `MT metrics: video pixel size ${own} µm/px is above ${MT_MAX_VIDEO_UM_PER_PX} ` +
+        "(a print resolution, not a microscope's); the export's scale is used",
+      'mtMetricsExporter',
+      { videoId, pixelSizeUm: own }
+    );
+  }
+}
+
+/**
+ * µm per px for ONE video. A project can hold videos at different pixel sizes
+ * (two real ND2 films of one project, 2026-12-18: 0.0722 and 0.0731 µm/px), so
+ * one number for the whole export is wrong for some of them. The video's own
+ * `pixelSizeUm` (read from its file at upload) wins when it is plausible
+ * ({@link MT_MAX_VIDEO_UM_PER_PX}); the export's scale fills in for a video
+ * without one, and replaces every video's when the user typed it (`override`).
+ *
+ * The fill-in passes the same limit: the dialog prefills from the videos' own
+ * calibration (`resolveScalePrefill`), so a project whose one video is a
+ * 72 dpi TIFF arrives with 352.78 as its "prefill" and would otherwise put it
+ * back. Only a value the user TYPED is taken as given.
+ */
+export function videoPixelScale(
+  videoPixelSizeUm: number | null | undefined,
+  exportScale: number | null | undefined,
+  override = false
+): number | null {
+  const typed = usableScale(exportScale);
+  if (override && typed !== null) {
+    return typed;
+  }
+  return (
+    plausibleVideoScale(videoPixelSizeUm) ?? plausibleVideoScale(exportScale)
+  );
 }
 
 /**
  * One emitted row. Long format keyed by (frame, polyline, channel) so
  * downstream pandas/Excel users can pivot freely.
+ *
+ * The growth columns ({@link MTGrowthFields}, see `mtGrowthRate.ts`) compare
+ * this microtubule with its previous observation in the same video. They are
+ * a property of the polyline, not the channel, so every channel row of one
+ * polyline carries the same values — like `lengthPx`.
  */
-export interface MTMetricsRow {
+export interface MTMetricsRow extends MTGrowthFields {
   frameIndex: number;
   /** Human-readable image (frame) name — the frame's `Image.name`, not its DB
    *  UUID. Combined with `frameIndex` it identifies the source frame. */
@@ -112,7 +200,28 @@ export interface MTMetricsRow {
   stdIntensity: number | null;
   medianBackground: number | null;
   meanBackground: number | null;
+  /** The band mean minus the local background. Flat-field corrected (divided
+   *  per pixel by the illumination profile) when `flatFieldProfile` is set. */
   signalMinusBackground: number | null;
+  /**
+   * The illumination profile `signalMinusBackground` was divided by, as
+   * `<reference file>:<reference channel>:<profile id>`, or `null` when it was
+   * not corrected: no reference at upload, a channel the reference did not
+   * cover, an IRM or added (PNG-backed) channel, or a geometry-only row. The
+   * raw columns (`sum/mean/median/stdIntensity`, the backgrounds) are never
+   * corrected. Appended after the columns that shipped before it, like
+   * `channelFrameSource`.
+   */
+  flatFieldProfile: string | null;
+  /**
+   * The µm/px scale this row's `lengthUm`, `areaUm2` and `growthRateUmPerMin`
+   * were computed with (see {@link videoPixelScale}): the video's own pixel
+   * size, else the export dialog's value, or that value for every video when
+   * the user typed it as an override. `null` when no scale applied, so every
+   * µm column of the row is blank. Videos of one export can differ, which is
+   * why it is a per-row column and not a README line. Appended last.
+   */
+  pixelSizeUm: number | null;
 }
 
 /**
@@ -156,6 +265,8 @@ export const WIDE_CHANNEL_MEASURES = [
   'meanBackground',
   'signalMinusBackground',
   'channelFrameSource',
+  // Per channel, because a reference covers some channels and not others.
+  'flatFieldProfile',
 ] as const;
 
 export type MTChannelMeasure = (typeof WIDE_CHANNEL_MEASURES)[number];
@@ -184,7 +295,7 @@ export const WIDE_SHARED_HEADERS = [
  * depend on it. This is an additional `metrics_wide.*` view for people who want
  * to compare channels on one line (e.g. IRM vs TIRF for the same MT).
  */
-export interface MTMetricsWideRow {
+export interface MTMetricsWideRow extends MTGrowthFields {
   frameIndex: number;
   imageName: string;
   label: string;
@@ -196,12 +307,14 @@ export interface MTMetricsWideRow {
   areaPx: number | null;
   areaUm2: number | null;
   pixelCount: number | null;
+  /** Same as {@link MTMetricsRow.pixelSizeUm}: one value per video. */
+  pixelSizeUm: number | null;
   /**
    * Channel machine name → its per-channel measures. A channel MISSING from
    * this map produced no measurement for this microtubule (e.g. a PNG-backed
    * channel whose frame PNG is absent), and its columns are written blank.
    */
-  channels: Record<string, Record<MTChannelMeasure, number | null>>;
+  channels: Record<string, Record<MTChannelMeasure, number | string | null>>;
   /**
    * Column name → value for the cross-channel competition measures, e.g.
    * `competition_488_640` and `anticorrelation_488_640`. Empty unless the
@@ -283,13 +396,13 @@ interface MLMTMetricsRequest {
    *  sampled channel is sparse, which is every container extracted before
    *  2026-08-28. */
   sparse_fill?: Record<string, Record<string, number>>;
-}
-
-/** On-disk shape of the `registration.json` sidecar written by the extractors
- *  when channel registration ran. */
-interface RegistrationSidecar {
-  channels: string[];
-  frames: Record<string, number[][]>;
+  /** Illumination profiles from the container's `flat_field.json`, volume
+   *  channel machine name -> profile. The ML divides that channel's
+   *  `signal_minus_background` by it per pixel and names it in the row's
+   *  `flat_field_profile`. Omitted when no sampled volume channel has one,
+   *  which keeps the body byte-identical for every container uploaded without
+   *  a reference, and an un-recreated ML (`extra="forbid"`) from 422-ing. */
+  flat_field?: Record<string, FlatFieldProfileJson>;
 }
 
 interface MLMTMetricsResponseRow {
@@ -312,13 +425,18 @@ interface MLMTMetricsResponseRow {
   length_px: number;
   area_px: number;
   pixel_count: number;
-  sum_intensity: number;
-  mean_intensity: number;
-  median_intensity: number;
-  std_intensity: number;
+  /** null only for a band wholly in a shifted frame's zero fill (nothing was
+   *  measured); every other row carries numbers. */
+  sum_intensity: number | null;
+  mean_intensity: number | null;
+  median_intensity: number | null;
+  std_intensity: number | null;
   median_background: number | null;
   mean_background: number | null;
   signal_minus_background: number | null;
+  /** Optional: an ML build from before flat-field correction has no such
+   *  field, and is only ever sent a body without `flat_field`. */
+  flat_field_profile?: string | null;
 }
 
 interface MLMTMetricsResponseChannelSummary {
@@ -356,6 +474,9 @@ interface MLMTMetricsResponse {
   frames_processed: number;
   frame_height: number;
   frame_width: number;
+  /** Channel -> why the profile sent for it was NOT applied (fitted for
+   *  another frame size). Those rows carry no `flat_field_profile`. */
+  flat_field_skipped?: Record<string, string>;
 }
 
 // ----------------------------------------------------------------------------
@@ -420,65 +541,6 @@ function detectFileKind(mimeType: string | null, originalPath: string): 'nd2' | 
     return 'tiff';
   }
   return null;
-}
-
-/**
- * Read the per-frame channel-registration offsets that sit next to the original
- * file (``registration.json``), written by the extractor when the user enabled
- * channel registration at upload. Returns the ``frameIndex -> [[dy, dx], ...]``
- * map (offsets indexed by C-axis channel index), or ``undefined`` when the
- * sidecar is absent/unreadable — in which case the ML endpoint samples the raw
- * file unchanged (legacy / unregistered uploads). The sidecar lives in the same
- * directory as the original (both the single- and per-position ND2 layouts).
- */
-async function readRegistrationOffsets(
-  originalAbsPath: string
-): Promise<Record<string, number[][]> | undefined> {
-  const sidecarPath = path.join(
-    path.dirname(originalAbsPath),
-    'registration.json'
-  );
-  try {
-    const raw = await fs.readFile(sidecarPath, 'utf-8');
-    const parsed = JSON.parse(raw) as RegistrationSidecar;
-    if (!parsed?.frames || typeof parsed.frames !== 'object') {
-      return undefined;
-    }
-    // Reconstruct as validated integer offsets rather than forwarding the raw
-    // parsed file object into the outbound ML request. This (a) guards against a
-    // malformed / hand-edited sidecar (a bad entry degrades to [0, 0] = no
-    // shift) and (b) coerces every value through Number/Math.trunc so only
-    // sanitised integers — never raw file data — reach the network request.
-    const clean: Record<string, number[][]> = {};
-    for (const [frame, rows] of Object.entries(parsed.frames)) {
-      if (!/^\d+$/.test(frame) || !Array.isArray(rows)) {
-        continue;
-      }
-      clean[frame] = rows.map(o => {
-        const dy = Array.isArray(o) ? Math.trunc(Number(o[0])) : NaN;
-        const dx = Array.isArray(o) ? Math.trunc(Number(o[1])) : NaN;
-        return [Number.isFinite(dy) ? dy : 0, Number.isFinite(dx) ? dx : 0];
-      });
-    }
-    return Object.keys(clean).length > 0 ? clean : undefined;
-  } catch (err) {
-    // "No sidecar" and "a sidecar that cannot be read" are different events and
-    // must not share a silent return. The second means the container HAS
-    // registered or de-drifted frames while this export samples the raw file
-    // unshifted — every intensity off by exactly the offsets in the file we
-    // just failed to parse. Undefined is still returned (an export that works
-    // beats one that aborts), but it no longer happens in silence.
-    if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') {
-      logger.warn(
-        `${sidecarPath} present but unreadable; ` +
-          'sampling the raw file UNSHIFTED — intensities will be off by the ' +
-          'recorded offsets',
-        'MTMetricsExporter',
-        { error: err instanceof Error ? err.message : String(err) }
-      );
-    }
-    return undefined;
-  }
 }
 
 function resolveChannelIndices(
@@ -679,6 +741,14 @@ export async function computeMTMetrics(
       originalPath: true,
       mimeType: true,
       channels: true,
+      // For the growth rate in µm/min (video/frameClock.ts): the recorded
+      // time of every frame when stored, else the nominal interval. Null when
+      // the upload carried no timing; the px/frame rate is exported regardless.
+      frameIntervalMs: true,
+      frameTimesMs: true,
+      frameCount: true,
+      // The video's own µm/px (videoPixelScale).
+      pixelSizeUm: true,
     },
   });
   const containerMap = new Map(containers.map(c => [c.id, c]));
@@ -800,6 +870,9 @@ export async function computeMTMetrics(
     // keyed by the same sent instance_id so the row join below can resolve the
     // class name from the palette.
     const mtTypeBySentId = new Map<string, Map<string, string>>();
+    // `${frame id}\0${sent instance_id}` -> centerline, for the growth rate's
+    // copied-geometry check. The ML response carries no points.
+    const pointsBySentKey = new Map<string, Array<{ x: number; y: number }>>();
     for (const fr of frames) {
       const parsed = safeParsePolygons(fr.segmentation?.polygons);
       const labelByInstanceId = buildInstanceLabelMap(
@@ -822,6 +895,9 @@ export async function computeMTMetrics(
           const mtTypeId = (p as { mtType?: string }).mtType;
           if (mtTypeId) {
             sentIdToMtType.set(sentId, mtTypeId);
+          }
+          if (p.points) {
+            pointsBySentKey.set(`${fr.id}\u0000${sentId}`, p.points);
           }
           return {
             image_id: fr.id,
@@ -863,6 +939,19 @@ export async function computeMTMetrics(
     // channel's intensity would be read at the wrong pixels.
     const channelOffsets = await readRegistrationOffsets(absoluteOriginalPath);
 
+    // Illumination profiles built at upload from a fluorescent-solution
+    // reference. Only VOLUME channels: an added (PNG-backed) channel was not
+    // acquired with the reference, and the ML would ignore its profile anyway.
+    const flatProfiles = await readFlatFieldProfiles(
+      path.dirname(absoluteOriginalPath)
+    );
+    const flatField: Record<string, FlatFieldProfileJson> = {};
+    for (const name of names) {
+      if (flatProfiles[name]) {
+        flatField[name] = flatProfiles[name];
+      }
+    }
+
     // Channels this container only acquired every N-th frame. Sent so the gap
     // frames are measured on the plane that stands in for them and stamped with
     // it, instead of on the constant fill the microscope left behind.
@@ -897,6 +986,7 @@ export async function computeMTMetrics(
       channel_offsets: channelOffsets,
       png_channels: pngChannelNames.length ? pngChannelNames : undefined,
       sparse_fill: sparseFill,
+      flat_field: Object.keys(flatField).length > 0 ? flatField : undefined,
       // Omitted below two, so the ordinary single-label export sends a body
       // byte-identical to before and an un-recreated ML container cannot 422.
       fluorescent_channels:
@@ -953,8 +1043,29 @@ export async function computeMTMetrics(
       throw err;
     }
 
-    const scale = options.pixelToMicrometerScale;
+    for (const [channel, why] of Object.entries(
+      mlResponse.flat_field_skipped ?? {}
+    )) {
+      logger.warn(
+        'MT metrics: flat-field profile not applied; this channel is exported uncorrected',
+        'mtMetricsExporter',
+        { projectId, videoId, channel, reason: why }
+      );
+    }
+
+    if (options.pixelScaleOverride !== true) {
+      warnImplausibleVideoScale(videoId, container.pixelSizeUm);
+    }
+    const scale = videoPixelScale(
+      container.pixelSizeUm,
+      options.pixelToMicrometerScale,
+      options.pixelScaleOverride === true
+    );
     const videoRows: MTMetricsRow[] = [];
+    // Parallel to videoRows until the growth fields are stamped (before the
+    // sort below): the polyline each row belongs to.
+    const rowKeys: string[] = [];
+    const observations: MTGrowthObservation[] = [];
     for (const row of mlResponse.rows) {
       // Every polyline we sent has an entry (badge or ''); `undefined` means
       // ML returned an (image_id, instance_id) we never sent — a contract
@@ -990,8 +1101,33 @@ export async function computeMTMetrics(
         medianBackground: row.median_background,
         meanBackground: row.mean_background,
         signalMinusBackground: row.signal_minus_background,
+        ...blankGrowth(),
+        // After the growth fields, so metrics.json keys follow the CSV order.
+        flatFieldProfile: row.flat_field_profile ?? null,
+        pixelSizeUm: scale,
+      });
+      const key = `${row.image_id}\u0000${row.instance_id}`;
+      rowKeys.push(key);
+      observations.push({
+        key,
+        frameIndex: row.frame_index,
+        trackId: row.track_id,
+        lengthPx: row.length_px,
+        points: pointsBySentKey.get(key) ?? null,
       });
     }
+    // Growth against the previous observation of the same trackId. Per video,
+    // here, because the rows carry no video id once they leave this loop.
+    const growth = computeMTGrowth(observations, {
+      frameIntervalMs: container.frameIntervalMs,
+      frameTimesMs: container.frameTimesMs,
+      frameCount: container.frameCount,
+      pixelToMicrometerScale: scale,
+      copiedFrames: copiedFrameIndices(container.channels, frames),
+    });
+    videoRows.forEach((r, i) => {
+      Object.assign(r, growth.get(rowKeys[i]) ?? blankGrowth());
+    });
     // Order this video's rows by frame (stable sort preserves the ML row order
     // within a frame — polyline then channel) so the sheet reads frame 0, 1, 2…
     // instead of the ML response's grouping. Videos stay grouped (each block is
@@ -1067,21 +1203,56 @@ function polylineLengthPx(points: Array<{ x: number; y: number }>): number {
 }
 
 /**
+ * What the growth columns need to know about a video container: its frame
+ * interval and its `channels` JSON (which segmentation frames are copies).
+ * Keyed by container id. `computeMTMetrics` reads these from its own
+ * container query; the geometry-only fallback has no query of its own, so the
+ * caller passes them in.
+ */
+export interface MTVideoTiming {
+  frameIntervalMs: number | null;
+  /** `Image.frameTimesMs` (recorded clock); absent = nominal only. */
+  frameTimesMs?: unknown;
+  frameCount?: number | null;
+  /** The video's own µm/px (`videoPixelScale`). */
+  pixelSizeUm?: number | null;
+  channels: unknown;
+}
+
+/**
  * Geometry-only metrics (microtubule length) computed Node-side straight from
  * the stored polylines — no channel raster, no ML call. Used when an MT
  * project is exported WITHOUT a selected channel: length is the fundamental
  * MT measurement and must not be silently dropped just because no intensity
  * channel was chosen. The intensity/area columns (which need the raw raster)
  * are left null so the row schema matches the full intensity export.
+ *
+ * The growth columns are computed exactly as on the intensity path. A video
+ * missing from `videos` still gets its px/frame rate and the geometric copy
+ * check; only µm/min and the metadata copy check need the container.
  */
 export function computeMTGeometry(
   frameImages: FrameImageInput[],
   pixelToMicrometerScale: number | null,
   /** id → class NAME from the project's mtTypeLabels palette. Untyped / unknown
    *  ids resolve to '' (the default empty map). */
-  mtTypeNameById: Map<string, string> = new Map()
+  mtTypeNameById: Map<string, string> = new Map(),
+  /** Container id → clock, pixel size and channels JSON. */
+  videos: ReadonlyMap<string, MTVideoTiming> = new Map(),
+  /** The scale was typed by the user: it replaces each video's own. */
+  pixelScaleOverride = false
 ): MTMetricsRow[] {
   const rows: MTMetricsRow[] = [];
+  // Per video: the rows emitted for it and the observation behind each row,
+  // so the growth fields can be stamped once the whole video has been read.
+  const perVideo = new Map<
+    string,
+    {
+      rows: MTMetricsRow[];
+      observations: MTGrowthObservation[];
+      frames: Array<{ id: string; frameIndex: number | null }>;
+    }
+  >();
   // Emit rows grouped by video, frame-ascending, so the sheet reads frame 0,
   // 1, 2… regardless of the order the frames were passed in.
   const ordered = [...frameImages].sort((a, b) => {
@@ -1103,10 +1274,27 @@ export function computeMTGeometry(
     const polylines = parsed
       .filter(p => (p.geometry ?? 'polygon') === 'polyline')
       .filter(p => Array.isArray(p.points) && p.points!.length >= 2);
-    for (const p of polylines) {
+    let video = perVideo.get(fr.parentVideoId);
+    if (!video) {
+      video = { rows: [], observations: [], frames: [] };
+      perVideo.set(fr.parentVideoId, video);
+      if (pixelScaleOverride !== true) {
+        warnImplausibleVideoScale(
+          fr.parentVideoId,
+          videos.get(fr.parentVideoId)?.pixelSizeUm
+        );
+      }
+    }
+    video.frames.push({ id: fr.id, frameIndex: fr.frameIndex });
+    const lengthScale = videoPixelScale(
+      videos.get(fr.parentVideoId)?.pixelSizeUm,
+      pixelToMicrometerScale,
+      pixelScaleOverride
+    );
+    for (const [index, p] of polylines.entries()) {
       const lengthPx = polylineLengthPx(p.points!);
       const mtTypeId = (p as { mtType?: string }).mtType;
-      rows.push({
+      const row: MTMetricsRow = {
         frameIndex: fr.frameIndex,
         imageName: fr.name ?? '',
         label: p.instanceId ? (labelMap.get(p.instanceId) ?? '') : '',
@@ -1118,10 +1306,7 @@ export function computeMTGeometry(
         // Nothing was measured, so no frame was read — not even this one.
         channelFrameSource: null,
         lengthPx,
-        lengthUm:
-          pixelToMicrometerScale != null
-            ? lengthPx * pixelToMicrometerScale
-            : null,
+        lengthUm: lengthScale !== null ? lengthPx * lengthScale : null,
         areaPx: null,
         areaUm2: null,
         pixelCount: null,
@@ -1132,8 +1317,42 @@ export function computeMTGeometry(
         medianBackground: null,
         meanBackground: null,
         signalMinusBackground: null,
+        ...blankGrowth(),
+        flatFieldProfile: null,
+        pixelSizeUm: lengthScale,
+      };
+      rows.push(row);
+      video.rows.push(row);
+      // Positional key: one entry per polyline, so two polylines whose
+      // synthesized `instanceId` fallback collides stay two observations.
+      video.observations.push({
+        key: `${fr.id}\u0000${index}`,
+        frameIndex: fr.frameIndex,
+        trackId: p.trackId,
+        lengthPx,
+        points: p.points,
       });
     }
+  }
+  for (const [videoId, video] of perVideo) {
+    const timing = videos.get(videoId);
+    const growth = computeMTGrowth(video.observations, {
+      frameIntervalMs: timing?.frameIntervalMs ?? null,
+      frameTimesMs: timing?.frameTimesMs,
+      frameCount: timing?.frameCount ?? null,
+      pixelToMicrometerScale: videoPixelScale(
+        timing?.pixelSizeUm,
+        pixelToMicrometerScale,
+        pixelScaleOverride
+      ),
+      copiedFrames: copiedFrameIndices(timing?.channels, video.frames),
+    });
+    video.rows.forEach((row, i) => {
+      Object.assign(
+        row,
+        growth.get(video.observations[i].key) ?? blankGrowth()
+      );
+    });
   }
   return rows;
 }
@@ -1218,6 +1437,17 @@ export function pivotMTMetricsWide(
         areaPx: row.areaPx,
         areaUm2: row.areaUm2,
         pixelCount: row.pixelCount,
+        // Per polyline, not per channel: every channel row carries the same
+        // values. `?? null` so rows built before these columns existed (or by
+        // hand) still serialise every key.
+        lengthChangePx: row.lengthChangePx ?? null,
+        framesSincePrevious: row.framesSincePrevious ?? null,
+        growthRatePxPerFrame: row.growthRatePxPerFrame ?? null,
+        growthRateUmPerMin: row.growthRateUmPerMin ?? null,
+        secondsSincePrevious: row.secondsSincePrevious ?? null,
+        frameTimeS: row.frameTimeS ?? null,
+        timeBasis: row.timeBasis ?? null,
+        pixelSizeUm: row.pixelSizeUm ?? null,
         // Null-prototype, kept as belt and braces. `isSafeChannelName` now
         // rejects `__proto__` (and every other `Object.prototype` member) at
         // the gate, so a stored name can no longer reach here — but this map
@@ -1268,6 +1498,9 @@ export function pivotMTMetricsWide(
       meanBackground: row.meanBackground,
       signalMinusBackground: row.signalMinusBackground,
       channelFrameSource: row.channelFrameSource,
+      // `?? null`: a row built before this field existed must still give the
+      // JSON output a key, not drop it.
+      flatFieldProfile: row.flatFieldProfile ?? null,
     };
   }
 
@@ -1301,10 +1534,14 @@ function wideChannelColumn(channel: string, measure: MTChannelMeasure): string {
 }
 
 /**
- * Full wide header row: the shared identity/geometry columns once, then eight
- * columns per channel. Column count is `11 + 8 * channels` — Excel's
- * 16 384-column ceiling is only reached past ~2 045 distinct channel names, so
- * no cap is applied.
+ * Full wide header row: the shared identity/geometry columns once, then nine
+ * columns per channel, then (see `wideHeaders`) the pair and growth columns.
+ * Column count is `11 + 9 * channels + 2 * pairs + 4` (each fluorescent pair
+ * adds a competition and an anticorrelation column) — Excel's 16 384-column
+ * ceiling is only reached past ~1 800 distinct channel names, so no cap is
+ * applied. `wideCellCount` counts `11 + 9 * channels + 4` per row: it leaves
+ * the pair columns out, so its cell budget is a slight undercount whenever a
+ * video has two or more fluorescent channels.
  */
 /** Unordered channel pairs, in the order their columns should appear. */
 export function competitionPairs(
@@ -1338,12 +1575,20 @@ function wideHeaders(
       headers.push(wideChannelColumn(channel, measure));
     }
   }
-  // Cross-channel pair columns last, so a reader that predates them sees the
-  // familiar sheet with extra columns appended rather than shifted.
+  // Cross-channel pair columns after the channel blocks, so a reader that
+  // predates them sees the familiar sheet with extra columns appended rather
+  // than shifted.
   for (const [a, b] of competitionPairs(fluorescent)) {
     headers.push(competitionColumn('competition', a, b));
     headers.push(competitionColumn('anticorrelation', a, b));
   }
+  // Growth columns after the channel and pair blocks (only the scale follows
+  // them), for the same reason the pair columns sit after the channel blocks: nothing that a
+  // script already reads by position moves.
+  headers.push(...MT_GROWTH_COLUMNS);
+  // The scale the row's µm columns used, after the growth block that shipped
+  // before it.
+  headers.push(MT_ROW_SCALE_COLUMN);
   return headers;
 }
 
@@ -1370,6 +1615,10 @@ function wideRowValues(
       row.competition[competitionColumn('anticorrelation', a, b)] ?? null
     );
   }
+  for (const column of MT_GROWTH_COLUMNS) {
+    values.push(row[column] ?? null);
+  }
+  values.push(row.pixelSizeUm ?? null);
   return values;
 }
 
@@ -1427,6 +1676,17 @@ const CSV_HEADERS: readonly (keyof MTMetricsRow)[] = [
   // would silently pick this up where it expects `lengthPx`. Last in each
   // channel's block in the wide view too, for the same reason.
   'channelFrameSource',
+  // Growth against the previous observation of the same trackId
+  // (`mtGrowthRate.ts`). Appended after `channelFrameSource` by the same rule.
+  ...MT_GROWTH_RATE_COLUMNS,
+  // The flat-field profile `signalMinusBackground` was divided by. Appended
+  // after the growth columns (which shipped first) for the same reason.
+  'flatFieldProfile',
+  // The clock of the growth record (real frame times), appended after the
+  // flat-field profile, which shipped before it.
+  ...MT_FRAME_TIME_COLUMNS,
+  // The µm/px scale the row's µm columns used; videos of one export can differ.
+  MT_ROW_SCALE_COLUMN,
 ] as const;
 
 function csvCell(v: unknown): string {
@@ -1524,14 +1784,20 @@ function maxWideXlsxCells(): number {
   return Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_MAX_WIDE_XLSX_CELLS;
 }
 
-/** Cells the wide sheet would occupy, header row included. */
+/**
+ * Cells the wide sheet would occupy, header row included. The competition /
+ * anticorrelation pair columns are not counted (this takes no fluorescent
+ * list), so with two or more fluorescent channels it undercounts slightly.
+ */
 export function wideCellCount(wide: {
   channels: readonly string[];
   rows: readonly MTMetricsWideRow[];
 }): number {
   const columns =
     WIDE_SHARED_HEADERS.length +
-    WIDE_CHANNEL_MEASURES.length * wide.channels.length;
+    WIDE_CHANNEL_MEASURES.length * wide.channels.length +
+    MT_GROWTH_COLUMNS.length +
+    1; // MT_ROW_SCALE_COLUMN
   return (wide.rows.length + 1) * columns;
 }
 

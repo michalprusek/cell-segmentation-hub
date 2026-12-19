@@ -276,3 +276,131 @@ describe('ImageUploader — register-channels prompt', () => {
     );
   });
 });
+
+describe('ImageUploader — flat-field option in the prompt', () => {
+  const nd2 = (name = 'insol_488.nd2') =>
+    new File([new Blob(['r'])], name, { type: '' });
+
+  beforeEach(() => {
+    mockParams = { id: 'p1' };
+    mockProjectType = 'microtubules';
+  });
+
+  async function openPrompt() {
+    await renderAndSettle();
+    await dropAndSettle();
+    expect(screen.getByText(PROMPT)).toBeInTheDocument();
+  }
+
+  function switchOn() {
+    fireEvent.click(screen.getByTestId('flat-field-switch'));
+  }
+
+  function pick(...picked: File[]) {
+    fireEvent.change(screen.getByTestId('flat-field-input'), {
+      target: { files: picked },
+    });
+  }
+
+  it('is off by default: no picker, and the upload goes without references', async () => {
+    await openPrompt();
+    expect(screen.getByTestId('flat-field-switch')).toHaveAttribute(
+      'aria-checked',
+      'false'
+    );
+    expect(screen.queryByTestId('flat-field-input')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText('images.registerChannels.confirm'));
+    // Five arguments exactly: no sixth `undefined` that would ride along.
+    expect(mockStartUpload.mock.calls[0]).toHaveLength(5);
+  });
+
+  it('switched on without a reference, the upload waits for one', async () => {
+    await openPrompt();
+    switchOn();
+    expect(
+      screen.getByText('images.flatField.needReference')
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('images.flatField.stillImages')
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('images.registerChannels.confirm').closest('button')
+    ).toBeDisabled();
+    expect(
+      screen.getByText('images.registerChannels.decline').closest('button')
+    ).toBeDisabled();
+    fireEvent.click(screen.getByText('images.registerChannels.confirm'));
+    expect(mockStartUpload).not.toHaveBeenCalled();
+  });
+
+  it('with a reference, it rides with the upload as the sixth argument', async () => {
+    await openPrompt();
+    switchOn();
+    const ref = nd2();
+    pick(ref);
+    expect(screen.getAllByTestId('flat-field-file')).toHaveLength(1);
+    expect(
+      screen.queryByText('images.flatField.needReference')
+    ).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText('images.registerChannels.decline'));
+    expect(mockStartUpload).toHaveBeenCalledWith(
+      'p1',
+      files,
+      undefined,
+      onUploadComplete,
+      false,
+      [ref]
+    );
+  });
+
+  it('refuses a reference of the wrong type and keeps the good ones', async () => {
+    await openPrompt();
+    switchOn();
+    const good = nd2();
+    pick(good, new File(['p'], 'insol.png', { type: 'image/png' }));
+    expect(screen.getByTestId('flat-field-error')).toHaveTextContent(
+      'images.flatField.wrongType'
+    );
+    expect(screen.getAllByTestId('flat-field-file')).toHaveLength(1);
+    // The same file picked twice is listed once.
+    pick(good);
+    expect(screen.getAllByTestId('flat-field-file')).toHaveLength(1);
+  });
+
+  it('a removed reference leaves the upload waiting again', async () => {
+    await openPrompt();
+    switchOn();
+    pick(nd2());
+    fireEvent.click(screen.getByLabelText('images.flatField.remove'));
+    expect(screen.queryByTestId('flat-field-file')).not.toBeInTheDocument();
+    expect(
+      screen.getByText('images.registerChannels.confirm').closest('button')
+    ).toBeDisabled();
+  });
+
+  it('switching off drops the references: the upload goes without them', async () => {
+    await openPrompt();
+    switchOn();
+    pick(nd2());
+    switchOn(); // off again
+    expect(screen.queryByTestId('flat-field-input')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText('images.registerChannels.confirm'));
+    expect(mockStartUpload.mock.calls[0]).toHaveLength(5);
+    expect(mockStartUpload.mock.calls[0][4]).toBe(true);
+  });
+
+  it('the next drop starts with the option off and no references', async () => {
+    await openPrompt();
+    switchOn();
+    pick(nd2());
+    fireEvent.click(screen.getByText('common.cancel'));
+    expect(mockStartUpload).not.toHaveBeenCalled();
+    await dropAndSettle();
+    expect(screen.getByTestId('flat-field-switch')).toHaveAttribute(
+      'aria-checked',
+      'false'
+    );
+    fireEvent.click(screen.getByText('images.registerChannels.confirm'));
+    expect(mockStartUpload.mock.calls[0]).toHaveLength(5);
+  });
+});

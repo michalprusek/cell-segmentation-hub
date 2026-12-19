@@ -33,6 +33,18 @@ export const createProject = asyncHandler(
 
       ResponseHelper.success(res, project, 'Projekt byl úspěšně vytvořen', 201);
     } catch (error) {
+      // A refused type (a restricted one the caller has no module for) is a
+      // validation failure, not a 500.
+      if (error instanceof ApiError && error.statusCode < 500) {
+        ResponseHelper.error(
+          res,
+          { code: error.code, message: error.message },
+          error.statusCode,
+          undefined,
+          'ProjectController'
+        );
+        return;
+      }
       logger.error(
         'Failed to create project:',
         error as Error,

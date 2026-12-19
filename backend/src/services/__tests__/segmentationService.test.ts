@@ -60,10 +60,15 @@ vi.mock('../tracking/trackerService', () => ({
 
 // Single hoisted axios client for the HTTP-touching paths (requestSegmentation,
 // requestBatchSegmentation, batchProcess, checkServiceHealth).
-const { mockHttpClientPost, mockHttpClientGet } = vi.hoisted(() => ({
-  mockHttpClientPost: vi.fn(),
-  mockHttpClientGet: vi.fn(),
-}));
+const { mockHttpClientPost, mockHttpClientGet, mockMlStatusGet } = vi.hoisted(
+  () => ({
+    mockHttpClientPost: vi.fn(),
+    mockHttpClientGet: vi.fn(),
+    // GET /api/v1/status, which a client timeout polls before it gives the
+    // ML slot back (mlInferenceSlots.ts `drainAbandonedInference`).
+    mockMlStatusGet: vi.fn(),
+  })
+);
 
 const mockHttpClient = {
   get: mockHttpClientGet,
@@ -75,11 +80,17 @@ const mockHttpClient = {
 };
 
 vi.mock('axios', () => ({
-  default: { create: vi.fn(() => mockHttpClient) },
+  default: { create: vi.fn(() => mockHttpClient), get: mockMlStatusGet },
 }));
 
-import { SegmentationService } from '../segmentationService';
+import {
+  MlRequestRejectedError,
+  SegmentationService,
+  mlDetailText,
+} from '../segmentationService';
 import { scheduleTrackingForContainer } from '../tracking/trackerService';
+import { PermitRevokedError, mlInferenceSlots } from '../mlInferenceSlots';
+import { getStorageProvider } from '../../storage/index';
 import type { SegmentationPolygon } from '../segmentationService';
 import { ImageService } from '../imageService';
 import { logger } from '../../utils/logger';
@@ -92,10 +103,14 @@ import {
 // ─── shared fixtures / helpers ────────────────────────────────────────────────
 
 function makePrisma() {
-  return {
+  const prisma: any = {
     segmentation: {
       findMany: vi.fn(),
       findUnique: vi.fn(),
+      // The save path's compare-and-set writes run inside an interactive
+      // transaction against these.
+      updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+      findUniqueOrThrow: vi.fn(),
       upsert: vi.fn(),
       create: vi.fn(),
       update: vi.fn(() => ({ __op: 'update' })),
@@ -114,9 +129,16 @@ function makePrisma() {
       findFirst: vi.fn(),
       findUnique: vi.fn(),
     },
-    $transaction: vi.fn((ops: unknown[]) => Promise.all(ops)),
+    // Both overloads: an array of ops, or an interactive callback that gets
+    // this same mock as its transaction client.
+    $transaction: vi.fn((arg: unknown) =>
+      typeof arg === 'function'
+        ? (arg as (tx: unknown) => unknown)(prisma)
+        : Promise.all(arg as unknown[])
+    ),
     $queryRaw: vi.fn(),
   };
+  return prisma;
 }
 
 function makeImageService() {
@@ -1179,19 +1201,17 @@ describe('SegmentationService — updateSegmentationResults', () => {
       imageHeight: 600,
     });
     prisma.image.findMany.mockResolvedValue([]); // no siblings
-    prisma.$transaction.mockResolvedValue([
-      {
-        id: 'existing-seg-1',
-        imageId,
-        model: 'hrnet',
-        threshold: 0.5,
-        confidence: 0.88,
-        imageWidth: 800,
-        imageHeight: 600,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      },
-    ]);
+    prisma.segmentation.findUniqueOrThrow.mockResolvedValue({
+      id: 'existing-seg-1',
+      imageId,
+      model: 'hrnet',
+      threshold: 0.5,
+      confidence: 0.88,
+      imageWidth: 800,
+      imageHeight: 600,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
 
     const result = await svc.updateSegmentationResults(
       imageId,
@@ -1284,6 +1304,93 @@ describe('SegmentationService — updateSegmentationResults', () => {
     expect(dbPolygons[0].name).toBe('MT-42');
   });
 
+  describe('the status of a frame annotated by hand', () => {
+    const stored = {
+      id: 'seg-1',
+      imageId,
+      updatedAt: new Date('2026-11-30T10:00:00.000Z'),
+      polygons: '[]',
+      model: 'spheroid',
+      threshold: 0.5,
+      confidence: 0,
+      imageWidth: 10,
+      imageHeight: 10,
+    };
+    const drawn = [
+      {
+        id: 'p1',
+        points: [
+          { x: 0, y: 0 },
+          { x: 5, y: 0 },
+          { x: 5, y: 5 },
+        ],
+        type: 'external' as const,
+        area: 12,
+        confidence: 1,
+      },
+    ];
+    const save = async (segmentationStatus: string, polygons: unknown[]) => {
+      imageService.getImageById.mockResolvedValue({
+        id: imageId,
+        name: 'f.png',
+        projectId: 'p',
+        parentVideoId: null,
+        segmentationStatus,
+      });
+      prisma.segmentation.findUnique.mockResolvedValue(stored);
+      prisma.segmentation.findUniqueOrThrow.mockResolvedValue({
+        ...stored,
+        createdAt: new Date(),
+        updatedAt: storedAt,
+      });
+      return svc.updateSegmentationResults(imageId, polygons as any, userId);
+    };
+    // What the database answers the write with.
+    const storedAt = new Date('2026-12-01T10:00:07.000Z');
+
+    // The model found nothing (or failed) and left an empty row. The editor
+    // loads `segmented` frames only, so without the status what the user drew
+    // is gone from the canvas on the next visit. Whatever the status was when
+    // the save READ it: a run that failed while the save was on its way leaves
+    // `failed` behind. Conditional, so one that is queued or processing keeps
+    // its status; that run settles it.
+    it.each(['no_segmentation', 'failed', 'queued', 'processing', 'segmented'])(
+      'a save of polygons onto a frame read as %s makes it segmented unless a run has it',
+      async status => {
+        await save(status, drawn);
+        expect(imageService.updateSegmentationStatus).toHaveBeenCalledTimes(1);
+        expect(imageService.updateSegmentationStatus).toHaveBeenCalledWith(
+          imageId,
+          'segmented',
+          userId,
+          {
+            from: ['no_segmentation', 'failed'],
+            segmentationAt: storedAt,
+          }
+        );
+      }
+    );
+
+    it.each(['no_segmentation', 'failed'])(
+      'a save of no polygons leaves a %s frame as it is',
+      async status => {
+        await save(status, []);
+        expect(imageService.updateSegmentationStatus).not.toHaveBeenCalled();
+      }
+    );
+
+    // The polygons are committed by then; reporting the save as failed would
+    // make the user repeat it.
+    it('a status that cannot be written does not fail the save', async () => {
+      imageService.updateSegmentationStatus.mockRejectedValueOnce(
+        new Error('db')
+      );
+      await expect(save('no_segmentation', drawn)).resolves.toEqual(
+        expect.objectContaining({ id: 'seg-1' })
+      );
+    });
+  });
+
   it('propagates track renames and deletes to sibling frames', async () => {
     imageService.getImageById.mockResolvedValue({
       id: imageId,
@@ -1323,6 +1430,7 @@ describe('SegmentationService — updateSegmentationResults', () => {
     prisma.segmentation.findUnique.mockResolvedValue({
       id: 'seg-vid-1',
       imageId,
+      updatedAt: new Date('2026-11-30T10:00:00.000Z'),
       polygons: JSON.stringify(previousPolygons),
       model: 'microtubule',
       threshold: 0.5,
@@ -1386,29 +1494,34 @@ describe('SegmentationService — updateSegmentationResults', () => {
       },
     ];
 
-    prisma.$transaction.mockResolvedValue([
-      {
-        id: 'seg-vid-1',
-        imageId,
-        model: 'microtubule',
-        threshold: 0.5,
-        confidence: 0.9,
-        imageWidth: 512,
-        imageHeight: 512,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      },
-    ]);
+    prisma.segmentation.findUniqueOrThrow.mockResolvedValue({
+      id: 'seg-vid-1',
+      imageId,
+      model: 'microtubule',
+      threshold: 0.5,
+      confidence: 0.9,
+      imageWidth: 512,
+      imageHeight: 512,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
 
+    // A save that deletes a track across the video must carry the version it
+    // was built on (here: the stored row's).
     const result = await svc.updateSegmentationResults(
       imageId,
       newPolys as any,
-      userId
+      userId,
+      undefined,
+      undefined,
+      '2026-11-30T10:00:00.000Z'
     );
 
     expect(prisma.$transaction).toHaveBeenCalledOnce();
-    // main update + at least one sibling update
-    expect(prisma.$transaction.mock.calls[0][0].length).toBeGreaterThanOrEqual(2);
+    // main update + at least one sibling update, both compare-and-set
+    expect(
+      prisma.segmentation.updateMany.mock.calls.length
+    ).toBeGreaterThanOrEqual(2);
     expect(result.id).toBe('seg-vid-1');
   });
 });
@@ -1517,6 +1630,9 @@ describe('SegmentationService — getProjectSegmentationStats', () => {
 describe('SegmentationService — requestSegmentation HTTP error branches', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // The ML is free when a timed-out request asks.
+    mockMlStatusGet.mockReset();
+    mockMlStatusGet.mockResolvedValue({ data: { inference_busy: false } });
   });
 
   const axiosErr = (extra: Record<string, unknown>) =>
@@ -1571,7 +1687,7 @@ describe('SegmentationService — requestSegmentation HTTP error branches', () =
     ).rejects.toThrow('ML service unavailable');
   });
 
-  it('throws "ML service not responding" on ETIMEDOUT', async () => {
+  it('throws "ML service not responding" on ETIMEDOUT, once the ML is free', async () => {
     const { svc, imageService, prisma } = makeService();
     imageService.getImageById.mockResolvedValueOnce(makeImage());
     prisma.project.findUnique.mockResolvedValueOnce({ type: 'spheroid' });
@@ -1586,31 +1702,110 @@ describe('SegmentationService — requestSegmentation HTTP error branches', () =
         userId: 'user-1',
       })
     ).rejects.toThrow('ML service not responding');
+    expect(mockMlStatusGet).toHaveBeenCalledTimes(1);
+    expect(mockMlStatusGet.mock.calls[0]?.[0]).toBe(
+      'http://localhost:8000/api/v1/status'
+    );
   });
 
-  it('throws "Invalid image" for HTTP 400', async () => {
+  // The ML judged the REQUEST: the same image gets the same answer every
+  // time, so the queue must not retry it, and the reason the user sees is the
+  // ML's own detail, verbatim.
+  it.each([
+    [
+      400,
+      'The file could not be decoded as an image: OSError',
+      'The file could not be decoded as an image: OSError',
+    ],
+    [
+      413,
+      {
+        error: 'image_too_large',
+        width: 9000,
+        height: 8000,
+        pixels: 72_000_000,
+        max_pixels: 64_000_000,
+      },
+      'The image is 9000 x 8000 px, more than the 64000000 px this model accepts',
+    ],
+    [415, 'Unsupported media type', 'Unsupported media type'],
+    [
+      422,
+      [{ loc: ['body', 'file'], msg: 'Field required', type: 'missing' }],
+      'body.file: Field required',
+    ],
+  ])(
+    'throws MlRequestRejectedError carrying the ML detail for HTTP %i',
+    async (status, detail, message) => {
+      const { svc, imageService, prisma } = makeService();
+      imageService.getImageById.mockResolvedValueOnce(makeImage());
+      prisma.project.findUnique.mockResolvedValueOnce({ type: 'spheroid' });
+      mockHttpClientPost.mockRejectedValueOnce(
+        axiosErr({
+          message: `Request failed with status code ${status}`,
+          response: { status, statusText: 'refused', data: { detail } },
+        })
+      );
+      const error = await svc
+        .requestSegmentation({
+          imageId: 'img-1',
+          model: 'hrnet',
+          threshold: 0.5,
+          userId: 'user-1',
+        })
+        .catch(e => e);
+      expect(error).toBeInstanceOf(MlRequestRejectedError);
+      expect(error.status).toBe(status);
+      expect(error.message).toBe(message);
+    }
+  );
+
+  it('names the status when the ML refuses without a detail', async () => {
     const { svc, imageService, prisma } = makeService();
     imageService.getImageById.mockResolvedValueOnce(makeImage());
     prisma.project.findUnique.mockResolvedValueOnce({ type: 'spheroid' });
     mockHttpClientPost.mockRejectedValueOnce(
-      axiosErr({
-        message: 'bad request',
-        response: {
-          status: 400,
-          statusText: 'Bad Request',
-          data: { detail: 'bad image format' },
-        },
-      })
+      axiosErr({ response: { status: 400, data: {} } })
     );
-    await expect(
-      svc.requestSegmentation({
+    const error = await svc
+      .requestSegmentation({
         imageId: 'img-1',
         model: 'hrnet',
         threshold: 0.5,
         userId: 'user-1',
       })
-    ).rejects.toThrow('Invalid image or segmentation parameters');
+      .catch(e => e);
+    expect(error).toBeInstanceOf(MlRequestRejectedError);
+    expect(error.message).toBe('The ML service refused the image (HTTP 400)');
   });
+
+  it.each([
+    ['a 500', { response: { status: 500, data: { detail: 'oops' } } }],
+    ['a 503', { response: { status: 503, data: {} } }],
+    [
+      'a timeout',
+      { code: 'ECONNABORTED', message: 'timeout of 300000ms exceeded' },
+    ],
+    ['a refused connection', { code: 'ECONNREFUSED' }],
+  ])(
+    'does NOT call %s a refusal: it may pass on retry',
+    async (_label, failure) => {
+      const { svc, imageService, prisma } = makeService();
+      imageService.getImageById.mockResolvedValueOnce(makeImage());
+      prisma.project.findUnique.mockResolvedValueOnce({ type: 'spheroid' });
+      mockHttpClientPost.mockRejectedValueOnce(axiosErr(failure));
+      const error = await svc
+        .requestSegmentation({
+          imageId: 'img-1',
+          model: 'hrnet',
+          threshold: 0.5,
+          userId: 'user-1',
+        })
+        .catch(e => e);
+      expect(error).toBeInstanceOf(Error);
+      expect(error).not.toBeInstanceOf(MlRequestRejectedError);
+    }
+  );
 
   it('throws "Segmentation service error" for HTTP 500', async () => {
     const { svc, imageService, prisma } = makeService();
@@ -1686,6 +1881,78 @@ describe('SegmentationService — requestSegmentation HTTP error branches', () =
 // ═══════════════════════════════════════════════════════════════════════════
 // requestBatchSegmentation — result-index alignment + error branches
 // ═══════════════════════════════════════════════════════════════════════════
+
+// The queue's watchdog revokes the slot of an attempt that stalled before its
+// ML request, and a newer attempt may then hold the image. The old attempt,
+// waking up, must not write the image's status over the newer one's.
+describe('SegmentationService — an attempt whose ML slot was revoked', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  const request = {
+    imageId: 'img-1',
+    model: 'hrnet' as const,
+    threshold: 0.5,
+    userId: 'user-1',
+  };
+
+  it('requestSegmentation writes nothing and sends nothing', async () => {
+    const { svc, imageService, prisma } = makeService();
+    imageService.getImageById.mockResolvedValueOnce(makeImage());
+    prisma.project.findUnique.mockResolvedValueOnce({ type: 'spheroid' });
+    const slot = await mlInferenceSlots.acquire();
+    slot.release(); // the watchdog
+
+    await expect(
+      svc.requestSegmentation(request, { slot })
+    ).rejects.toBeInstanceOf(PermitRevokedError);
+    expect(imageService.updateSegmentationStatus).not.toHaveBeenCalled();
+    expect(mockHttpClientPost).not.toHaveBeenCalled();
+  });
+
+  it('requestSegmentation revoked while it read the file: no "failed" over the newer attempt', async () => {
+    const { svc, imageService, prisma } = makeService();
+    imageService.getImageById.mockResolvedValueOnce(makeImage());
+    prisma.project.findUnique.mockResolvedValueOnce({ type: 'spheroid' });
+    const slot = await mlInferenceSlots.acquire();
+    vi.mocked(getStorageProvider).mockReturnValueOnce({
+      getBuffer: vi.fn(async () => {
+        slot.release(); // the watchdog, while storage was slow
+        return Buffer.from('fake-image-data');
+      }),
+    } as never);
+
+    await expect(
+      svc.requestSegmentation(request, { slot })
+    ).rejects.toBeInstanceOf(PermitRevokedError);
+    // Its 'processing' was written while it still held the slot; nothing
+    // after the revocation.
+    expect(imageService.updateSegmentationStatus.mock.calls).toEqual([
+      ['img-1', 'processing', 'user-1'],
+    ]);
+    expect(mockHttpClientPost).not.toHaveBeenCalled();
+  });
+
+  it('requestBatchSegmentation passes the revocation on instead of failing the images', async () => {
+    const { svc } = makeService();
+    const slot = await mlInferenceSlots.acquire();
+    slot.release();
+
+    await expect(
+      svc.requestBatchSegmentation(
+        [makeImage()] as never,
+        'hrnet',
+        0.5,
+        false,
+        {
+          slot,
+        }
+      )
+    ).rejects.toBeInstanceOf(PermitRevokedError);
+    expect(mockHttpClientPost).not.toHaveBeenCalled();
+  });
+});
 
 describe('SegmentationService — requestBatchSegmentation', () => {
   let svc: SegmentationService;
@@ -2522,23 +2789,21 @@ describe('polygon-field SSOT round-trip', () => {
       model: 'manual',
       threshold: 0.5,
     });
-    prisma.segmentation.update.mockImplementation((args: any) => {
+    prisma.segmentation.updateMany.mockImplementation(async (args: any) => {
       updatedJson = args.data.polygons;
-      return { __op: 'update' };
+      return { count: 1 };
     });
-    prisma.$transaction.mockImplementation(async (ops: any[]) =>
-      ops.map(() => ({
-        id: 'seg-1',
-        imageId: IMAGE_ID,
-        model: 'manual',
-        threshold: 0.5,
-        confidence: 0.9,
-        imageWidth: 640,
-        imageHeight: 480,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      }))
-    );
+    prisma.segmentation.findUniqueOrThrow.mockResolvedValue({
+      id: 'seg-1',
+      imageId: IMAGE_ID,
+      model: 'manual',
+      threshold: 0.5,
+      confidence: 0.9,
+      imageWidth: 640,
+      imageHeight: 480,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
 
     const wirePoly = {
       ...fullPolygon(),
@@ -2611,5 +2876,27 @@ describe('polygon-field SSOT round-trip', () => {
     expect(result.trackId).toBe('keep-me');
     expect(result.arbitraryJunk).toBeUndefined();
     expect(result._embedding).toBeUndefined();
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// mlDetailText — the ML's `detail`, in the three shapes it comes in
+// ═══════════════════════════════════════════════════════════════════════════
+
+describe('mlDetailText', () => {
+  it('reads the 500 envelope instead of printing [object Object]', () => {
+    expect(
+      mlDetailText({ error: 'Inference failed', message: 'CUDA out of memory' })
+    ).toBe('Inference failed: CUDA out of memory');
+  });
+
+  it('keeps a string, and has nothing to say for an empty one or none', () => {
+    expect(mlDetailText('Unknown model')).toBe('Unknown model');
+    expect(mlDetailText('  ')).toBeNull();
+    expect(mlDetailText(undefined)).toBeNull();
+  });
+
+  it('falls back to JSON for an object it does not know', () => {
+    expect(mlDetailText({ reason: 'x' })).toBe('{"reason":"x"}');
   });
 });

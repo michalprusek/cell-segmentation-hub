@@ -4,6 +4,7 @@ import { FolderUp } from 'lucide-react';
 import { toast } from 'sonner';
 import { useLanguage } from '@/contexts/useLanguage';
 import { Button } from '@/components/ui/button';
+import { ESSAYS_MAX_FILES } from '@/types/essays';
 
 interface EssaysDropzoneProps {
   disabled?: boolean;
@@ -43,6 +44,18 @@ const EssaysDropzone: React.FC<EssaysDropzoneProps> = ({
       toast.error(t('automatedEssays.noNd2Found'));
       return;
     }
+    if (nd2.length > ESSAYS_MAX_FILES) {
+      // The server refuses the whole upload past this count, but only once
+      // the files before the extra one have been sent; say so now, with both
+      // numbers.
+      toast.error(
+        t('automatedEssays.tooManyFiles', {
+          count: nd2.length,
+          max: ESSAYS_MAX_FILES,
+        })
+      );
+      return;
+    }
     if (nd2.length < files.length) {
       toast.info(
         t('automatedEssays.someIgnored', {
@@ -79,6 +92,7 @@ const EssaysDropzone: React.FC<EssaysDropzoneProps> = ({
       <input {...getInputProps()} />
       <input
         ref={folderInputRef}
+        data-testid="essays-folder-input"
         type="file"
         multiple
         className="hidden"

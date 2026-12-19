@@ -76,6 +76,32 @@ const listUnder = (block: string, key: string, indent: number): string[] => {
   return items;
 };
 
+/**
+ * `/api-docs` is unauthenticated, so it documents only what any account may
+ * use. The restricted MEDUSA module (project type `filopodia`, model `medusa`)
+ * passes the schemas — the grant is checked later, in the services
+ * (`services/moduleAccess.ts`) — and is deliberately left out of the published
+ * lists, as it is left out of the schemas' own error messages.
+ */
+const RESTRICTED_TYPE = 'filopodia';
+const RESTRICTED_MODEL = 'medusa';
+const PUBLIC_PROJECT_TYPES = PROJECT_TYPES.filter(t => t !== RESTRICTED_TYPE);
+const PUBLIC_SEGMENTATION_MODELS = SEGMENTATION_MODELS.filter(
+  m => m !== RESTRICTED_MODEL
+);
+
+describe('openapi.yaml leaves the restricted MEDUSA module out', () => {
+  it('omits entries the server does have, so the omission is deliberate', () => {
+    expect(PROJECT_TYPES).toContain(RESTRICTED_TYPE);
+    expect(SEGMENTATION_MODELS).toContain(RESTRICTED_MODEL);
+    expect(PUBLIC_PROJECT_TYPES).toHaveLength(PROJECT_TYPES.length - 1);
+    expect(PUBLIC_SEGMENTATION_MODELS).toHaveLength(
+      SEGMENTATION_MODELS.length - 1
+    );
+    expect(yamlText).not.toMatch(/medusa|filopod/i);
+  });
+});
+
 describe('openapi.yaml CreateProjectRequest matches createProjectSchema', () => {
   const block = schemaBlock('CreateProjectRequest');
 
@@ -86,10 +112,10 @@ describe('openapi.yaml CreateProjectRequest matches createProjectSchema', () => 
     expect(required).not.toContain('description');
   });
 
-  it('enumerates exactly the project types the server accepts', () => {
+  it('enumerates exactly the project types any account may create', () => {
     // `type:` under `properties:` sits at 8 spaces; its `enum:` at 10.
     expect(listUnder(propertyBlock(block, 'type'), 'enum', 10)).toEqual([
-      ...PROJECT_TYPES,
+      ...PUBLIC_PROJECT_TYPES,
     ]);
   });
 
@@ -113,18 +139,18 @@ describe('openapi.yaml UpdateProjectRequest matches updateProjectSchema', () => 
     expect(block).not.toMatch(/^ {6}required:/m);
   });
 
-  it('enumerates exactly the project types the server accepts', () => {
+  it('enumerates exactly the project types any account may set', () => {
     expect(listUnder(propertyBlock(block, 'type'), 'enum', 10)).toEqual([
-      ...PROJECT_TYPES,
+      ...PUBLIC_PROJECT_TYPES,
     ]);
   });
 
-  it('enumerates exactly the segmentation models the server accepts', () => {
+  it('enumerates exactly the segmentation models any account may set', () => {
     expect(
       listUnder(propertyBlock(block, 'segmentationModel'), 'enum', 10).filter(
         item => item !== 'null'
       )
-    ).toEqual([...SEGMENTATION_MODELS]);
+    ).toEqual([...PUBLIC_SEGMENTATION_MODELS]);
   });
 
   it.each(['type', 'segmentationModel'] as const)(
@@ -177,9 +203,9 @@ describe('openapi.yaml Project shows what an update can set', () => {
     }
   });
 
-  it('enumerates exactly the project types the server stores', () => {
+  it('enumerates exactly the project types the server stores, less the restricted one', () => {
     expect(listUnder(ownPropertyBlock(block, 'type'), 'enum', 10)).toEqual([
-      ...PROJECT_TYPES,
+      ...PUBLIC_PROJECT_TYPES,
     ]);
   });
 });

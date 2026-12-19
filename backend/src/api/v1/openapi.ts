@@ -10,7 +10,12 @@ import {
   MAX_ACTIVE_JOBS_PER_USER,
 } from './jobs/limits';
 import { PROBLEM_TYPES, PROBLEM_TYPE_BASE, type ProblemCode } from './problem';
-import { MAX_CONCURRENT_PER_KEY, SYNC_MAX_BYTES } from './segment';
+import {
+  MAX_CONCURRENT_PER_KEY,
+  SYNC_MAX_BYTES,
+  SYNC_SLOT_WAIT_MS,
+  SYNC_TIMEOUT_MS,
+} from './segment';
 
 /**
  * The OpenAPI 3.1 description of `/api/v1`, built from the constants the
@@ -21,7 +26,8 @@ import { MAX_CONCURRENT_PER_KEY, SYNC_MAX_BYTES } from './segment';
  * 3.1 rather than 3.2 (the current release): tooling support for 3.2 is not
  * yet something to rely on, and nothing here needs it.
  */
-const MODEL_IDS = Object.keys(MODEL_REGISTRY);
+// Restricted models (MEDUSA) are not part of the public API.
+const MODEL_IDS = Object.keys(MODEL_REGISTRY).filter(id => id !== 'medusa');
 
 const problem = (codes: ProblemCode[]): Record<string, unknown> => ({
   description: codes
@@ -119,7 +125,7 @@ export function buildOpenApi(): Record<string, unknown> {
         '',
         '**Errors.** Every error is an RFC 9457 problem document (`application/problem+json`) with a stable `code`.',
         '',
-        `**Limits.** ${V1_RATE_LIMIT_PER_MINUTE} requests per minute and ${MAX_CONCURRENT_PER_KEY} concurrent segmentations per key; images up to ${SYNC_MAX_PIXELS} pixels (4096 x 4096) and ${SYNC_MAX_BYTES / 1024 / 1024} MiB. Inference is serial across the whole service, so a request may wait behind others.`,
+        `**Limits.** ${V1_RATE_LIMIT_PER_MINUTE} requests per minute and ${MAX_CONCURRENT_PER_KEY} concurrent segmentations per key; images up to ${SYNC_MAX_PIXELS} pixels (4096 x 4096) and ${SYNC_MAX_BYTES / 1024 / 1024} MiB. Inference is serial across the whole service, so a request may wait behind others: up to ${SYNC_SLOT_WAIT_MS / 1000} s for its turn (then \`503 server-busy\`), and ${SYNC_TIMEOUT_MS / 1000} s to run (then \`504 segmentation-timeout\`). Before a 504 the API waits up to another ${SYNC_TIMEOUT_MS / 1000} s for the service to finish the work that ran out of time; at that limit, or if the service stops answering, the 504 is sent while it may still be busy, so a 504 does not mean the service is idle.`,
         '',
         '**Versioning.** `v1` changes only additively: new endpoints, new optional fields, new response fields. Ignore fields you do not know.',
       ].join('\n'),

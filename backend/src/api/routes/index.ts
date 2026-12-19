@@ -10,7 +10,10 @@ import adminRoutes from './adminRoutes';
 import authRoutes from './authRoutes';
 import projectRoutes from './projectRoutes';
 import imageRoutes from './imageRoutes';
+import imageDisplaySettingsRoutes from './imageDisplaySettingsRoutes';
 import { segmentationRoutes } from './segmentationRoutes';
+import { kymographRoutes } from './kymographRoutes';
+import { kymographPreviewRoutes } from './kymographPreviewRoutes';
 import { queueRoutes } from './queueRoutes';
 import { exportRoutes } from './exportRoutes';
 import sharingRoutes from './sharingRoutes';
@@ -94,8 +97,14 @@ export function setupRoutes(app: Express): void {
   app.use('/api', essaysRoutes);
   app.use('/api/projects', projectRoutes);
   app.use('/api/projects', imageRoutes);
+  // Before imageRoutes, whose `router.use(authenticate)` would otherwise be
+  // entered first. It authenticates per route, so the public /display and
+  // /frame-data paths pass through it untouched.
+  app.use('/api/images', imageDisplaySettingsRoutes);
   app.use('/api/images', imageRoutes); // Direct image routes
   app.use('/api/segmentation', segmentationRoutes);
+  app.use('/api/kymographs', kymographRoutes);
+  app.use('/api/kymographs', kymographPreviewRoutes);
   app.use('/api/queue', queueRoutes);
   app.use('/api/ml', mlRoutes); // ML service routes
   app.use('/api/feedback', feedbackRoutes); // User-submitted bug reports + feature requests
@@ -471,6 +480,27 @@ function registerKnownRoutes(): void {
     authenticated: true,
   });
 
+  registerRoute({
+    path: '/api/images/:imageId/display-settings',
+    method: 'GET',
+    description: 'Uložené nastavení zobrazení obrázku (uživatel × obrázek/video)',
+    authenticated: true,
+  });
+
+  registerRoute({
+    path: '/api/images/:imageId/display-settings',
+    method: 'PUT',
+    description: 'Uložení nastavení zobrazení obrázku',
+    authenticated: true,
+  });
+
+  registerRoute({
+    path: '/api/images/:imageId/display-settings',
+    method: 'DELETE',
+    description: 'Zapomenutí nastavení zobrazení obrázku (Reset)',
+    authenticated: true,
+  });
+
   // ML endpoints
   registerRoute({
     path: '/api/ml/status',
@@ -526,6 +556,18 @@ function registerKnownRoutes(): void {
     method: 'GET',
     description: 'Stažení výsledků analýzy (token nebo cookie)',
     authenticated: false,
+  });
+  registerRoute({
+    path: '/api/essays/jobs/:jobId/channels',
+    method: 'GET',
+    description: 'Otázky ke kanálům složky, na které úloha čeká',
+    authenticated: true,
+  });
+  registerRoute({
+    path: '/api/essays/jobs/:jobId/channels',
+    method: 'POST',
+    description: 'Odpovědi na otázky ke kanálům a spuštění úlohy',
+    authenticated: true,
   });
 }
 

@@ -19,6 +19,7 @@ import sharp from 'sharp';
 import { prisma } from '../db/prismaClient';
 import { logger } from '../utils/logger';
 import { deriveRangeMax } from './playbackProxyRange';
+import { pythonHelperEnv } from './video/pythonHelperEnv';
 
 const _MODULE_DIR = path.dirname(fileURLToPath(import.meta.url));
 const HELPERS_DIR = path.join(_MODULE_DIR, 'video', 'pythonHelpers');
@@ -372,13 +373,12 @@ function runConverter(
   const interpreter = process.env.PYTHON_BIN || 'python3';
   const script = path.join(HELPERS_DIR, 'make_playback_proxy.py');
   return new Promise<void>((resolve, reject) => {
-    const child = spawn(interpreter, [
-      script,
-      '--frames-dir',
-      framesDir,
-      '--channel',
-      channel,
-    ]);
+    const child = spawn(
+      interpreter,
+      [script, '--frames-dir', framesDir, '--channel', channel],
+      // No transparent huge pages for numpy: see pythonHelperEnv.
+      { env: pythonHelperEnv() }
+    );
     let written = 0;
     let skipped = 0;
     // Every status the converter can emit is counted. An uncounted one used to

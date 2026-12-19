@@ -197,6 +197,18 @@ describe('ensureProxySupport', () => {
     expect(spawnMock).toHaveBeenCalledOnce();
   });
 
+  it('spawns the converter with NUMPY_MADVISE_HUGEPAGE=0', async () => {
+    // Same opt-out as every extractor helper: numpy's huge-page madvise turns
+    // each large array into synchronous memory compaction on a fragmented
+    // host. Numbers in video/pythonHelperEnv.ts.
+    delete process.env.NUMPY_MADVISE_HUGEPAGE;
+    ensureProxySupport(CONTAINER, '488_nm', FRAMES, { convert: true });
+    await settle();
+
+    expect(spawnMock).toHaveBeenCalledOnce();
+    expect(spawnMock.mock.calls[0][2]?.env?.NUMPY_MADVISE_HUGEPAGE).toBe('0');
+  });
+
   it('passes the converter no range — it derives one per frame', async () => {
     ensureProxySupport(CONTAINER, '488_nm', FRAMES, { convert: true });
     await settle();

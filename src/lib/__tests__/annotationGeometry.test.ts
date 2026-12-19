@@ -25,6 +25,8 @@ const EXPECTED: Record<string, AnnotationGeometry> = {
   wound: 'polygon',
   microcapsule: 'polygon',
   neurite: 'polygon',
+  // MEDUSA emits one closed polygon per filopodium (class `filopodium`).
+  filopodia: 'polygon',
   sperm: 'polyline',
   microtubules: 'polyline',
 };

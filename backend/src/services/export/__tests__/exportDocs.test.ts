@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { generateMetricsGuide } from '../exportDocs';
+import { VELOCITY_HEADER, SEGMENT_HEADER } from '../mtKymographColumns';
 import type { ExportOptions } from '../../exportService';
 
 const baseOptions: ExportOptions = {
@@ -182,5 +183,74 @@ describe('generateMetricsGuide — type-specific dispatch', () => {
       expect(guide).toContain('# Polygon Metrics Reference Guide');
       expect(guide).toContain('### Circularity');
     });
+  });
+});
+
+describe('generateMetricsGuide — microtubule kymographs', () => {
+  const guide = generateMetricsGuide('microtubules', baseOptions);
+
+  it('documents every workbook column', () => {
+    for (const col of new Set([...VELOCITY_HEADER, ...SEGMENT_HEADER])) {
+      expect(guide).toContain(`\`${col}\``);
+    }
+  });
+
+  /** The text of the guide from `from` to the next `to` after it. */
+  const between = (text: string, from: string, to: string): string => {
+    const start = text.indexOf(from);
+    const end = text.indexOf(to, start + from.length);
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(start);
+    return text.slice(start, end);
+  };
+  /** The columns a stretch of the guide DEFINES: every name in a
+   *  "`a` / `b` — meaning" head. A name that is only mentioned (in a sentence,
+   *  or in a value list such as `auto` / `saved`) is not defined by it. */
+  const definedIn = (text: string): string[] => {
+    const flat = text.replace(/\s+/g, ' ');
+    const heads = flat.match(/(?:`[A-Za-z_]+` \/ )*`[A-Za-z_]+` —/g) ?? [];
+    return heads.flatMap(head =>
+      [...head.matchAll(/`([A-Za-z_]+)`/g)].map(m => m[1])
+    );
+  };
+
+  it("defines every workbook column in its own sheet's section", () => {
+    // Each sheet's section must define its own columns: a "— as above" in the
+    // segments sheet is only true while the trajectory sheet defines them.
+    const kymo = between(guide, '## Kymograph velocity metrics', '## Visualisation');
+    const identity = VELOCITY_HEADER.slice(0, 6);
+    expect(SEGMENT_HEADER.slice(0, 6)).toEqual(identity);
+    expect(
+      definedIn(between(kymo, '### Columns', 'The trajectory sheet then has'))
+    ).toEqual(expect.arrayContaining(identity));
+    expect(
+      definedIn(between(kymo, 'The trajectory sheet then has', '### Segments sheet'))
+    ).toEqual(expect.arrayContaining(VELOCITY_HEADER.slice(6)));
+    expect(
+      definedIn(between(guide, '### Segments sheet', '## Visualisation'))
+    ).toEqual(expect.arrayContaining(SEGMENT_HEADER.slice(6)));
+  });
+
+  it('documents source and set_status values, the frame-selection rule and the SNR definition', () => {
+    for (const v of ['`auto`', '`saved`', '`needs_review`', '`edited`', '`manual`']) {
+      expect(guide).toContain(v);
+    }
+    expect(guide).toContain('the selection only picks which videos are exported');
+    expect(guide).toContain('In profiles mode the selection still picks the frames');
+    expect(guide).toContain("at the trajectory's own sub-pixel column on every frame");
+    expect(guide).toContain('300 microtubules per video');
+  });
+
+  it('states one measurement definition and the set-only channel rule', () => {
+    expect(guide).toContain(
+      "the export measures every trajectory, saved or detected, at intensity width 5 with the dialog's line width and reduction; the editor's table uses the editor's settings."
+    );
+    expect(guide).toContain(
+      'a channel exported only because a set was saved on it lists only the MTs that have a set there.'
+    );
+  });
+
+  it('drops the false modal claim', () => {
+    expect(guide).not.toContain('kymograph modal');
   });
 });

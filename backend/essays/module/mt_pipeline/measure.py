@@ -37,7 +37,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from _mt_package import ensure_on_path
+from _mt_package import ensure_flat_field_on_path, ensure_on_path
 
 # Puts the directory holding the shared model package — and mt_measure beside it
 # — on sys.path. Deliberately at import time and deliberately allowed to raise:
@@ -46,23 +46,54 @@ from _mt_package import ensure_on_path
 ensure_on_path()
 import mt_measure  # noqa: E402  (needs the path set above)
 
+# The illumination correction, from its one home beside channel_registration
+# (the same code the export's /mt-metrics divides by). Same rule as above.
+ensure_flat_field_on_path()
+import flat_field  # noqa: E402  (needs the path set above)
+
 
 def measure_frame(tirf: np.ndarray, centerlines_rc: list[np.ndarray],
                   *, mt_width: int = 5, bg_margin: float = 2.0,
-                  px_um: float | None = None) -> list[dict]:
+                  px_um: float | None = None, geometry=None,
+                  flat=None) -> list[dict]:
     """Measure every MT in one frame and return one CSV row per filament.
 
-    ``centerlines_rc`` are ``(M, 2)`` ``(row, col)`` arrays as the v7 model emits
+    ``centerlines_rc`` are ``(M, 2)`` ``(row, col)`` arrays as the model emits
     them; the shared code works in ``(x, y)``, so they are swapped on the way in.
-    Getting that swap wrong is invisible on a square frame, which is why it
-    happens here, once, rather than at each call site.
+    Getting that swap wrong is invisible on a square frame.
+
+    ``geometry`` is ``mt_measure.frame_geometry`` of these centerlines on a frame
+    of this size, built once by the caller and reused for every frame and every
+    channel of a position: the bands and rings depend on the centerlines only,
+    and rebuilding them per frame repeated the same work for every frame of a
+    time series and every measured channel. It then decides the band and ring,
+    and ``mt_width``/``bg_margin`` are not read. One that cannot belong to these
+    centerlines or this frame (another count of bands, another frame size) is a
+    ``ValueError``, never a measurement of the wrong pixels.
+
+    ``flat`` is the run's illumination profile for this channel
+    (``flat_field.FlatFieldProfile``, see ``mt_pipeline/flat.py``) or None. With
+    it, the two background-subtracted readouts, ``net_mean_intensity`` and
+    ``signal_minus_background``, are the band mean of ``(pixel - background) /
+    F`` — per pixel, not ``(mean - background) / mean(F)`` — and the row names
+    the profile in ``flat_field_profile``. Every raw statistic is unchanged.
+    Essays frames are the raw ND2 frames, never shifted, so F is read at the
+    pixel itself.
     """
     h, w = tirf.shape
     img = tirf.astype(np.float64)
-    polylines_xy = [np.asarray(cl, dtype=np.float32)[:, ::-1]
-                    for cl in centerlines_rc]
-
-    geom = mt_measure.frame_geometry(polylines_xy, h, w, mt_width, bg_margin)
+    if geometry is None:
+        polylines_xy = [np.asarray(cl, dtype=np.float32)[:, ::-1]
+                        for cl in centerlines_rc]
+        geom = mt_measure.frame_geometry(polylines_xy, h, w, mt_width, bg_margin)
+    elif len(geometry.bands) != len(centerlines_rc) or any(
+            band.shape != tirf.shape for band in geometry.bands[:1]):
+        raise ValueError(
+            f"the geometry holds {len(geometry.bands)} band(s) of "
+            f"{geometry.bands[0].shape if geometry.bands else 'no'} px for "
+            f"{len(centerlines_rc)} centerline(s) on a {tirf.shape} frame")
+    else:
+        geom = geometry
 
     rows: list[dict] = []
     for i, (band, ring, length_px) in enumerate(
@@ -72,6 +103,12 @@ def measure_frame(tirf: np.ndarray, centerlines_rc: list[np.ndarray],
         # An empty ring means "no local background available" — blank, not zero.
         # A zero would silently inflate the net signal by the whole signal.
         has_bg = bg.n > 0
+        net_mean = mt.mean - bg.mean if has_bg else None
+        net_median = mt.mean - bg.median if has_bg else None
+        if flat is not None and has_bg:
+            bbox = mt_measure.mask_bbox(band)
+            net_mean = flat_field.corrected_band_mean(img, band, bg.mean, flat, bbox=bbox)
+            net_median = flat_field.corrected_band_mean(img, band, bg.median, flat, bbox=bbox)
         rows.append({
             "mt_id": i,
             "length_px": round(length_px, 2),
@@ -84,7 +121,7 @@ def measure_frame(tirf: np.ndarray, centerlines_rc: list[np.ndarray],
             "bg_sum_intensity": round(bg.sum, 1) if has_bg else None,
             # Kept for continuity with earlier runs: mean minus mean.
             "net_mean_intensity": (
-                round(mt.mean - bg.mean, 3) if has_bg else None),
+                round(net_mean, 3) if net_mean is not None else None),
             "n_px_mt": mt.n,
             "n_px_bg": bg.n,
             # The band median, which this CSV never carried and the export
@@ -94,6 +131,9 @@ def measure_frame(tirf: np.ndarray, centerlines_rc: list[np.ndarray],
             # A median background resists a neighbouring filament's halo in a way
             # the mean does not, which is why the export reports this one.
             "signal_minus_background": (
-                round(mt.mean - bg.median, 3) if has_bg else None),
+                round(net_median, 3) if net_median is not None else None),
+            # Which illumination profile the two readouts above were divided
+            # by; blank when they were not corrected.
+            "flat_field_profile": flat.label if flat is not None and has_bg else "",
         })
     return rows

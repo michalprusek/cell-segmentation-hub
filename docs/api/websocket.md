@@ -41,10 +41,15 @@ avoid delivering the same event twice to a client that is in both rooms.
 | Event                   | Meaning                                                                      |
 | ----------------------- | ---------------------------------------------------------------------------- |
 | `segmentationStatus`    | An image's status changed (`queued` → `processing` → `segmented` / `failed`) |
-| `segmentation-update`   | A richer update for one image                                                |
+| `segmentation-update`   | A richer update for one image; see `refresh` below                           |
 | `segmentationProgress`  | Progress within a running segmentation                                       |
 | `segmentationCompleted` | An image finished successfully                                               |
 | `segmentationFailed`    | An image failed, with the error                                              |
+
+A `segmentation-update` with `refresh: true` says that the stored result of an
+image already announced changed again (neurites were assigned to somas after the
+segmentation). It is not another finished image: reload the image, count
+nothing.
 
 ### Queue
 
@@ -87,6 +92,18 @@ forced resegment, a cross-frame track edit, tracking, a static-channel share, a
 type-label removal or a channel removal. Bursts are coalesced (250 ms) into
 one message per project. The client only swaps the URL in; it is not the only
 path to a correct picture, because every listing carries the current URL.
+
+`kymographPreviewsUpdated` — the payload is
+`{ projectId, containerId, channel, previews: [{ trackId, previewUrl }] }`,
+sent to the **project room** once per finished kymograph thumbnail job (one
+video, one channel), listing every microtubule that job rendered. A job that
+rendered nothing sends nothing. The name is `KYMO_SOCKET_EVENTS.previewsUpdated`
+in the shared kymograph types, used on both sides
+(`backend/src/types/websocket.ts`, `src/services/webSocketManager.ts`). The
+project page swaps the thumbnails in. While thumbnails are being rendered it
+also re-reads the video's tracks now and then (`KYMO_PREVIEW_POLL_MS`, at most
+`KYMO_PREVIEW_POLL_MAX` reads per section and channel), so a missed message
+only delays a picture ([REST API](README.md#kymographs)).
 
 `segmentation:cancelled` / `segmentation:bulk-cancelled` are sent to the user
 room when queued work is cancelled. Until 2026-10-24 the client registered

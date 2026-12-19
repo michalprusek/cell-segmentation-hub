@@ -60,6 +60,7 @@ except ImportError as e:
 _microtubule_import_error = None
 try:
     from models.microtubule import MicrotubuleModel
+    from models.microtubule.vote_map_cache import can_release_memory, release_free_memory
 except ImportError as e:
     logger.warning(
         f"Could not import MicrotubuleModel: {e}. "
@@ -67,6 +68,12 @@ except ImportError as e:
     )
     MicrotubuleModel = None
     _microtubule_import_error = e
+
+    def release_free_memory() -> bool:
+        return False
+
+    def can_release_memory() -> bool:
+        return False
 
 # Optional SegFormer-B0 spheroid model import (requires transformers).
 _segformer_import_error = None
@@ -92,6 +99,20 @@ except ImportError as e:
     )
     MicrocapsuleModel = None
     _microcapsule_import_error = e
+
+# Optional MEDUSA filopodia model import (EoMT on DINOv3 ViT-L, needs
+# transformers with EomtDinov3). Restricted module: only projects of type
+# `filopodia` reach it, and the backend gates who may create those.
+_medusa_import_error = None
+try:
+    from models.medusa import MedusaModel
+except Exception as e:  # ImportError, or an AttributeError from an old transformers
+    logger.warning(
+        f"Could not import MedusaModel: {e}. "
+        "MEDUSA filopodia segmentation will not be available."
+    )
+    MedusaModel = None
+    _medusa_import_error = e
 
 # Optional spheroid-disintegration model import (UNet++/EfficientNet-B5, 3-class;
 # needs segmentation-models-pytorch + timm). Backs the `spheroid_disintegration` key.
@@ -344,6 +365,15 @@ class ModelLoader:
             'finetuned_path': 'weights/microcapsule_unet.pt',
             'config_path': None
         },
+        'medusa': {
+            # MEDUSA filopodia (two EoMT-L checkpoints + their HF config). The
+            # path is a DIRECTORY holding fin24_mw_s0/, fin24_hn_s0/ and eomt_config.json.
+            # MedusaModel.load_weights pins both checkpoints by sha256.
+            'class': MedusaModel,
+            'pretrained_path': 'weights/medusa',
+            'finetuned_path': 'weights/medusa',
+            'config_path': None
+        },
         'neurite_soma': {
             # Neurite/soma (nnU-Net ResEnc-M 2D, 3-class). The path is a
             # DIRECTORY, not a file — the ensemble is fold_0/1/2.pth plus the
@@ -551,9 +581,18 @@ class ModelLoader:
                         f"{_microtubule_import_error}"
                     )
                 model = MicrotubuleModel()
+                # load_weights also makes the store of the /segment maps kept for the
+                # temporal vote (wrapper.enable_map_cache).
                 model.load_weights(str(weights_full_path), self.device)
                 self.loaded_models[model_name] = model
-                logger.info(f"Successfully loaded microtubule model from: {weights_full_path}")
+                cache = model.map_cache
+                # `is not None`: an empty store has a length, 0, and so tests false.
+                kept = (
+                    f"vote map cache {cache.budget_bytes // 2**20} MiB for {cache.max_age_s:.0f} s, "
+                    f"memory hand-back {'on' if can_release_memory() else 'off (no glibc)'}"
+                    if cache is not None else "vote map cache off"
+                )
+                logger.info(f"Successfully loaded microtubule model from: {weights_full_path} ({kept})")
                 return model
             elif model_name == 'microcapsule':
                 # Microcapsule distilled U-Net — the wrapper builds the smp
@@ -568,6 +607,16 @@ class ModelLoader:
                 model.load_weights(str(weights_full_path), self.device)
                 self.loaded_models[model_name] = model
                 logger.info(f"Successfully loaded microcapsule U-Net model from: {weights_full_path}")
+                return model
+            elif model_name == 'medusa':
+                if MedusaModel is None:
+                    raise ImportError(
+                        f"MEDUSA model architecture not available: {_medusa_import_error}"
+                    )
+                model = MedusaModel()
+                model.load_weights(str(weights_full_path), self.device)
+                self.loaded_models[model_name] = model
+                logger.info(f"Successfully loaded MEDUSA filopodia model from: {weights_full_path}")
                 return model
             elif model_name == 'neurite_soma':
                 # Neurite/soma — an nnU-Net ResEnc-M 3-fold ensemble. The wrapper
@@ -752,6 +801,9 @@ class ModelLoader:
                 del self.loaded_models[lru_model]
                 self._last_used.pop(lru_model, None)
                 self._models_in_use.pop(lru_model, None)
+                # The model's CPU memory, the microtubule model's kept vote maps among it, went
+                # back to the C heap with it; hand the free pages to the system.
+                release_free_memory()
 
                 if torch.cuda.is_available():
                     torch.cuda.empty_cache()
@@ -1493,6 +1545,86 @@ class ModelLoader:
             self.current_model = None
             self.release_model('microcapsule')
 
+    def predict_medusa(self, image: Image.Image, pixel_size_um: Optional[float]) -> Dict[str, Any]:
+        """MEDUSA filopodia instance segmentation on one Lifeact EPI frame.
+
+        The deployed research pipeline, unchanged: the frame is resampled to the
+        training grid (0.09678 um/px), the full field is tiled (320 px windows,
+        stride 160), the hard-negative model vetoes full-field candidates, cone
+        ROIs are found from the candidates scoring >= 0.7, the ROIs are
+        segmented at threshold 0.9, the hard-negative model vetoes again, and
+        the instances are cleaned. Its own threshold is part of the method, so the
+        user threshold is not applied (like microtubule).
+
+        The pixel size is REQUIRED: without it the resample is unknown and the
+        filopodium widths the model learned are wrong by the scale error.
+
+        Each filopodium is one closed polygon with ``class`` "filopodium" and two
+        extra fields: ``coneIndex`` (which cone ROI produced it) and ``seamCut``
+(in the cone-ROI pass each ROI is tiled in 320 px windows of the canonical
+        grid, each window upsampled 2x; the outline touches a window edge inside
+        the ROI, so its length may be truncated; a cut by the ROI's own border
+        is not flagged).
+        """
+        import time as _time
+        if pixel_size_um is None or not (0.03 <= pixel_size_um <= 0.30):
+            # Same bound as routes.MEDUSA_PX_RANGE_UM, repeated here so a direct
+            # caller cannot build a huge resampled canvas either.
+            raise ValueError(
+                f"MEDUSA needs a pixel size between 0.03 and 0.30 um/px, got {pixel_size_um}"
+            )
+
+        self.get_model('medusa')
+        model = self.loaded_models['medusa']
+        self.is_processing = True
+        self.current_model = 'medusa'
+        start_time = _time.time()
+        try:
+            native = _mt_image_array(image)
+            if native.ndim == 3:
+                native = native[..., 0]
+            out = model.predict(native, float(pixel_size_um))
+            polygons = []
+            for i, p in enumerate(out["polygons"], start=1):
+                pts = [{"x": float(x), "y": float(y)} for x, y in p["points"]]
+                if len(pts) < 3:
+                    continue
+                polygons.append({
+                    "id": f"polygon_{i}",
+                    "points": pts,
+                    "type": "external",
+                    "class": "filopodium",
+                    "confidence": float(p["score"]),
+                    "coneIndex": int(p["cone_index"]),
+                    "seamCut": bool(p["seam_cut"]),
+                    "vertices_count": len(pts),
+                })
+            processing_time = _time.time() - start_time
+            logger.info(
+                f"MEDUSA: {len(polygons)} filopodia in {len(out['cone_rois'])} cone ROIs "
+                f"({sum(p['seamCut'] for p in polygons)} seam-cut) in {processing_time:.2f}s"
+            )
+            return {
+                "model_used": "medusa",
+                "threshold_used": 0.9,
+                "image_size": {"width": image.size[0], "height": image.size[1]},
+                "polygons": polygons,
+                "cone_rois": out["cone_rois"],
+                "processing_info": {
+                    "device": str(self.device),
+                    "num_polygons": len(polygons),
+                    "num_cones": len(out["cone_rois"]),
+                    "num_full_field_candidates": int(out["n_full_field"]),
+                    "scale_to_training_grid": float(out["scale"]),
+                    "processing_time_s": processing_time,
+                    "batch_size": 1,
+                },
+            }
+        finally:
+            self.is_processing = False
+            self.current_model = None
+            self.release_model('medusa')
+
     def predict_disintegration(self, image: Image.Image, threshold: float = 0.5,
                                detect_holes: bool = True,
                                timeout: Optional[float] = None,
@@ -1958,7 +2090,9 @@ class ModelLoader:
     def predict_microtubule(self, image: Image.Image,
                             threshold: Optional[float] = None,
                             timeout: Optional[float] = None,
-                            include_prob: bool = False) -> Dict[str, Any]:
+                            include_prob: bool = False,
+                            frame_shifts: Optional[List[List[int]]] = None,
+                            remember_maps: bool = False) -> Dict[str, Any]:
         """Run the microtubule model (V16 DEB_S4 ep040: ResEnc-M + instancer L+H) on one frame.
 
         Differs from the standard predict() path:
@@ -1981,6 +2115,14 @@ class ModelLoader:
         ``include_prob`` adds the native-scale probability map under ``prob``, for a
         caller in this process; the /segment route serialises its result and must not
         ask for it.
+
+        ``frame_shifts``: the shifts a stored video frame went through
+        (``MicrotubuleModel.predict``); ``None`` is the whole frame.
+
+        ``remember_maps`` keeps the frame's map for its temporal vote
+        (``MicrotubuleModel.enable_map_cache``). The /segment route asks for it: a video frame's
+        vote then decodes the map its stored curves came from instead of running the network
+        again. Other callers have no vote to come and leave it off.
         """
         import time as _time
 
@@ -2000,7 +2142,10 @@ class ModelLoader:
         try:
             image_np = _mt_image_array(image)
 
-            result = mt_model.predict(image_np, seed_threshold=threshold)
+            result = mt_model.predict(
+                image_np, seed_threshold=threshold, frame_shifts=frame_shifts,
+                remember_maps=remember_maps,
+            )
             threshold_used = (
                 threshold if threshold is not None
                 else mt_model.params.get("prob_thr", mt_model.DEFAULT_SEED_THRESHOLD)
@@ -2042,7 +2187,27 @@ class ModelLoader:
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
 
-    def predict_microtubule_voted(self, image: Image.Image, neighbours_rc) -> Dict[str, Any]:
+    def drop_vote_maps(self) -> int:
+        """Drop the /segment maps kept for microtubule votes and hand free memory back.
+
+        The /segment route calls this before a frame large enough to need it. Returns the
+        bytes dropped; 0 when the microtubule model is not loaded or keeps nothing. The memory
+        is handed back even then: votes may have taken maps since the last sweep, and an
+        unloaded model's store went without counting its maps as freed.
+        """
+        model = self.loaded_models.get('microtubule')
+        cache = getattr(model, 'map_cache', None)
+        if cache is None:
+            release_free_memory()
+            return 0
+        dropped = cache.clear()
+        cache.release_memory()
+        if dropped:
+            logger.info("Dropped %d MiB of vote maps before a large frame", dropped // 2**20)
+        return dropped
+
+    def predict_microtubule_voted(self, image: Image.Image, neighbours_rc,
+                                  frame_shifts: Optional[List[List[int]]] = None) -> Dict[str, Any]:
         """Frame t of a microtubule video, decoded with the vote of frames t-1 and t+1.
 
         ``neighbours_rc`` comes from ``api.mt_geometry_cost.align_neighbours``; see
@@ -2063,13 +2228,16 @@ class ModelLoader:
         self.current_model = 'microtubule'
         start_time = _time.time()
         try:
-            result = mt_model.predict_voted(_mt_image_array(image), neighbours_rc)
+            result = mt_model.predict_voted(
+                _mt_image_array(image), neighbours_rc, frame_shifts=frame_shifts
+            )
             voted = result["voted"]
             logger.info(
-                "Microtubule vote: %s centerlines per frame, %s voted in %.2fs",
+                "Microtubule vote: %s centerlines per frame, %s voted in %.2fs (maps %s)",
                 None if result["per_frame"] is None else len(result["per_frame"]),
                 None if voted is None else len(voted),
                 _time.time() - start_time,
+                result.get("maps"),
             )
             return {
                 **result,

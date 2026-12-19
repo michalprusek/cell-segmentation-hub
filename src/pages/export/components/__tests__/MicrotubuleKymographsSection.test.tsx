@@ -45,10 +45,12 @@ function makeValue(
 function Wrapper({
   initial,
   canBuildKymograph = true,
+  partialTrackedVideoNames,
   onChange,
 }: {
   initial: MicrotubuleKymographsOptions;
   canBuildKymograph?: boolean;
+  partialTrackedVideoNames?: readonly string[];
   onChange?: MicrotubuleKymographsSectionProps['onChange'];
 }) {
   const [value, setValue] = useState(initial);
@@ -56,6 +58,7 @@ function Wrapper({
     <MicrotubuleKymographsSection
       value={value}
       canBuildKymograph={canBuildKymograph}
+      partialTrackedVideoNames={partialTrackedVideoNames}
       onChange={next => {
         setValue(next);
         onChange?.(next);
@@ -66,13 +69,15 @@ function Wrapper({
 
 function setup(
   initial: MicrotubuleKymographsOptions = makeValue(),
-  canBuildKymograph = true
+  canBuildKymograph = true,
+  partialTrackedVideoNames?: readonly string[]
 ) {
   const onChange = vi.fn();
   const utils = render(
     <Wrapper
       initial={initial}
       canBuildKymograph={canBuildKymograph}
+      partialTrackedVideoNames={partialTrackedVideoNames}
       onChange={onChange}
     />
   );
@@ -159,5 +164,48 @@ describe('MicrotubuleKymographsSection line width', () => {
         screen.queryByLabelText(/Min\. trajectory intensity/i)
       ).not.toBeInTheDocument();
     });
+  });
+});
+
+describe('MicrotubuleKymographsSection tracked-video selection notice', () => {
+  const notice = () => screen.queryByTestId('mt-kymo-partial-tracked');
+
+  it('says the kymograph uses every frame of a partly selected tracked video', () => {
+    setup(makeValue(), true, ['A.nd2', 'B.nd2']);
+    expect(notice()).not.toBeNull();
+    expect(notice()!.textContent).toBe(
+      'For tracked videos the selection only decides which videos are exported; their kymographs always use every frame. Partly selected: A.nd2, B.nd2.'
+    );
+    expect(notice()).toHaveAttribute('role', 'note');
+  });
+
+  it('shows no notice in profiles mode: profiles keep the selection', () => {
+    setup(makeValue({ mode: 'profiles' }), true, ['A.nd2', 'B.nd2']);
+    expect(notice()).toBeNull();
+  });
+
+  it('shows no notice when a kymograph cannot be built', () => {
+    setup(makeValue(), false, ['A.nd2']);
+    expect(notice()).toBeNull();
+  });
+
+  it('says nothing while the stage is off or nothing is partial', () => {
+    const off = setup(makeValue({ enabled: false }), true, ['A.nd2']);
+    expect(notice()).toBeNull();
+    off.unmount();
+    const none = setup(makeValue(), true, []);
+    expect(notice()).toBeNull();
+    none.unmount();
+    setup(makeValue(), true, undefined);
+    expect(notice()).toBeNull();
+  });
+
+  it('tells that saved edits skip the intensity floor', () => {
+    setup();
+    const label = screen.getByText('Min. trajectory intensity');
+    const help = label.parentElement!.querySelector('p');
+    expect(help?.textContent).toContain(
+      'saved kymograph edits are exported as saved'
+    );
   });
 });

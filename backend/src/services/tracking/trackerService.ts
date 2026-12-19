@@ -14,14 +14,27 @@
  *
  * Tracking is best-effort — failures are logged but do not surface as
  * user-visible errors; kymograph then falls back to the static-line path.
+ *
+ * MEDUSA (`filopodia` projects) shares the trigger, the in-flight slot, the
+ * re-run logic and the compare-and-set write-back, and differs only in the ML
+ * call: its closed filopodium polygons (filopodiaPolygons.ts) go to
+ * `/api/v1/filopodia/track`, which answers per frame. The branch is on the
+ * container's project type, read with the frames.
  */
 
 import { previewService } from '../previews/previewService';
+import { kymographStoreService } from '../kymographs/kymographStoreService';
 import axios from 'axios';
 import { prisma } from '../../db/prismaClient';
 import { config } from '../../utils/config';
 import { logger } from '../../utils/logger';
 import { runTemporalVote } from './temporalVote';
+import { isWriteConflict, nextVersion } from '../segmentationVersion';
+import {
+  FILOPODIA_PROJECT_TYPE,
+  selectFilopodia,
+  type StoredFilopodiaPolygon,
+} from './filopodiaPolygons';
 
 interface PolygonRecord {
   id: string;
@@ -39,6 +52,9 @@ interface SegmentationRecord {
   id: string;
   imageId: string;
   polygons: string;
+  /** What the write-back compares against: the pass only writes a frame that
+   *  is still exactly as it read it. */
+  updatedAt?: Date;
 }
 
 /** Convert one frame's polygons JSON into the shape the ML tracker expects.
@@ -107,26 +123,30 @@ const FINAL_SEGMENTATION_STATUSES = new Set([
   'no_segmentation',
   'failed',
 ]);
-async function isBatchComplete(containerId: string): Promise<boolean> {
+type BatchState = 'complete' | 'pending' | 'no-frames';
+
+async function batchState(containerId: string): Promise<BatchState> {
   const frames = await prisma.image.findMany({
     where: { parentVideoId: containerId },
     select: { segmentationStatus: true },
   });
   if (frames.length === 0) {
-    return false;
+    return 'no-frames';
   }
   return frames.every(
     f =>
       f.segmentationStatus != null &&
       FINAL_SEGMENTATION_STATUSES.has(f.segmentationStatus)
-  );
+  )
+    ? 'complete'
+    : 'pending';
 }
 
 /**
  * In-flight guard against the race that round 2 found: each `'segmented'`
  * webhook for a frame in the same container fires
  * scheduleTrackingForContainer; with a 200-frame video, the last few
- * `'segmented'` events all observe isBatchComplete()==true concurrently
+ * `'segmented'` events all observe batchState()=='complete' concurrently
  * and overlap. Two concurrent runTrackingForContainer passes write
  * different trackIds to the same Segmentation rows ("last writer wins"
  * looks like flapping trackIds to the editor). A module-scope Set keeps
@@ -135,14 +155,112 @@ async function isBatchComplete(containerId: string): Promise<boolean> {
  */
 const _inFlightTrackers = new Set<string>();
 
+/** Containers whose pass skipped a frame that changed under it (a user save
+ *  during the ~95 s ML call). They are tracked once more after the slot is
+ *  released, so the skipped frame gets trackIds consistent with the rest. */
+const _rerunRequested = new Set<string>();
+
+/** Consecutive re-runs per container. Bounded because a re-run converges only
+ *  if the frames hold still for one pass; something that kept rewriting a frame
+ *  during every pass would otherwise keep the ML busy for ever. Reset by any
+ *  pass that skips nothing. */
+const _consecutiveReruns = new Map<string, number>();
+export const MAX_CONSECUTIVE_TRACKER_RERUNS = 3;
+
+/** Back-off before retrying a recovery pass whose ML call FAILED. A skip is
+ *  retried at once (the frames simply moved); a failure usually means the ML
+ *  service is restarting or saturated, and an immediate retry would burn the
+ *  whole cap in under a second. */
+export const TRACKER_RECOVERY_RETRY_DELAY_MS = 30_000;
+
+/** Re-runs that wait for the back-off (see above). */
+const _rerunDelayed = new Set<string>();
+
+/** How often a re-run the batch gate turned away looks again (every
+ *  `TRACKER_RECOVERY_RETRY_DELAY_MS`) before it gives up: an hour. */
+export const MAX_TRACKER_BATCH_WAITS = 120;
+const _batchWaits = new Map<string, number>();
+
+/** The pending retry timer per container: a re-run that waits for the back-off
+ *  or for the batch. It is already counted in `_consecutiveReruns`. Any pass
+ *  that runs to the end settles it: a converging one needs no retry (it would
+ *  only re-mint every trackId of a settled video), an unconverged one takes
+ *  over its place. */
+const _rerunTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+/** Returns whether a retry was pending. */
+function cancelPendingRerun(containerId: string): boolean {
+  const timer = _rerunTimers.get(containerId);
+  if (timer === undefined) {
+    return false;
+  }
+  clearTimeout(timer);
+  _rerunTimers.delete(containerId);
+  return true;
+}
+
+function armPendingRerun(containerId: string): void {
+  cancelPendingRerun(containerId);
+  const timer = setTimeout(() => {
+    // A pass is running (they take longer than the back-off): the in-flight
+    // guard would turn this one away. Stay pending; that pass settles it.
+    if (_inFlightTrackers.has(containerId)) {
+      armPendingRerun(containerId);
+      return;
+    }
+    _rerunTimers.delete(containerId);
+    scheduleTrackingForContainer(containerId, true);
+  }, TRACKER_RECOVERY_RETRY_DELAY_MS);
+  timer.unref?.();
+  _rerunTimers.set(containerId, timer);
+}
+
+/** The batch gate turned a pass away. For an ordinary trigger that is the end:
+ *  the frames still pending trigger again when they are segmented. A RE-RUN has
+ *  no such promise — a frame that ends with no polygons, fails, or is taken off
+ *  the queue triggers nothing, and the video would keep the mixed trackIds the
+ *  re-run was to repair — so it waits for the batch itself. */
+function waitForBatch(
+  containerId: string,
+  state: BatchState,
+  isCheck: boolean
+): void {
+  if (!_consecutiveReruns.has(containerId)) {
+    return;
+  }
+  // Every frame the queue segments triggers tracking and is turned away while
+  // others are queued. Only the check itself counts towards the hour, and none
+  // of those may push the next one back.
+  if (!isCheck && state === 'pending' && _rerunTimers.has(containerId)) {
+    return;
+  }
+  const waits = (_batchWaits.get(containerId) ?? 0) + (isCheck ? 1 : 0);
+  if (state === 'no-frames' || waits > MAX_TRACKER_BATCH_WAITS) {
+    if (state !== 'no-frames') {
+      logger.warn(
+        `Tracker: ${containerId} still had frames queued after ${MAX_TRACKER_BATCH_WAITS} checks; its frames keep mixed trackIds until the next tracking trigger`,
+        'TrackerService'
+      );
+    }
+    cancelPendingRerun(containerId);
+    _batchWaits.delete(containerId);
+    _consecutiveReruns.delete(containerId);
+    return;
+  }
+  _batchWaits.set(containerId, waits);
+  armPendingRerun(containerId);
+}
+
 export async function runTrackingForContainer(
-  containerId: string
+  containerId: string,
+  /** The pending re-run looking again, as opposed to a trigger. */
+  isCheck = false
 ): Promise<void> {
   // Claim the in-flight slot **synchronously** before any await.
   // Round-3 review caught: doing `has()` then `await ...` then `add()`
   // creates a check-then-act race in Node's single-threaded async model
   // — two near-simultaneous triggers both see `has() === false`, both
-  // await isBatchComplete (which yields the microtask), both reach add,
+  // await batchState (which yields the microtask), both reach add,
   // and both proceed. Set.add is idempotent for membership but the two
   // coroutines have already passed the gate. Claiming the slot before
   // the first await closes the window: the second caller observes the
@@ -156,13 +274,24 @@ export async function runTrackingForContainer(
   }
   _inFlightTrackers.add(containerId);
   try {
-    if (!(await isBatchComplete(containerId))) {
+    let batch: BatchState;
+    try {
+      batch = await batchState(containerId);
+    } catch (err) {
+      // A re-run that is waiting keeps waiting: one failed read in an hour of
+      // them (a database restart) must not end it.
+      waitForBatch(containerId, 'pending', isCheck);
+      throw err;
+    }
+    if (batch !== 'complete') {
       logger.debug(
         `Tracker: batch ${containerId} not yet complete, skipping`,
         'TrackerService'
       );
+      waitForBatch(containerId, batch, isCheck);
       return;
     }
+    _batchWaits.delete(containerId);
     // The vote first, inside the same in-flight slot: it replaces geometry, and
     // the write-back below rewrites the polygons it read, so a vote running
     // beside a tracker pass could have its curves overwritten. It only acts on
@@ -177,9 +306,79 @@ export async function runTrackingForContainer(
         'TrackerService'
       );
     }
-    await _runTrackingForContainerInner(containerId);
+    let outcome: { skippedFrames: number; failed?: boolean };
+    try {
+      outcome = await _runTrackingForContainerInner(containerId);
+    } catch (err) {
+      // A first pass fails as it always did. A RECOVERY pass that threw (a read,
+      // a write-back chunk) has repaired nothing: the video still has the mixed
+      // trackIds it was to settle, so it counts as a failed one below.
+      if ((_consecutiveReruns.get(containerId) ?? 0) === 0) {
+        throw err;
+      }
+      logger.error(
+        `Tracker: a recovery pass for ${containerId} threw`,
+        err as Error,
+        'TrackerService'
+      );
+      outcome = { skippedFrames: 0, failed: true };
+    }
+    const { skippedFrames, failed } = outcome;
+    // A RECOVERY pass (one a previous pass's skip requested) that failed has
+    // not converged anything: the video still has mixed trackIds, so the
+    // request stands, retried within the same cap. A failed FIRST pass keeps
+    // today's behaviour — logged, and the next trigger tracks again.
+    const inRecovery = (_consecutiveReruns.get(containerId) ?? 0) > 0;
+    if (skippedFrames === 0 && !(failed && inRecovery)) {
+      _consecutiveReruns.delete(containerId);
+      if (!failed) {
+        cancelPendingRerun(containerId);
+      }
+    } else {
+      // This outcome decides what comes next, so a retry armed earlier (this
+      // pass came from another trigger) is settled here. Left pending it would
+      // fire after a give-up and start a fresh chain with a full budget, so
+      // the cap would never hold. But it WAS counted and never ran: this pass
+      // is not charged for it, or the chain gives up one re-run early.
+      const pendingNeverRan = cancelPendingRerun(containerId);
+      const requested = _consecutiveReruns.get(containerId) ?? 0;
+      const done = pendingNeverRan ? Math.max(0, requested - 1) : requested;
+      if (done < MAX_CONSECUTIVE_TRACKER_RERUNS) {
+        _consecutiveReruns.set(containerId, done + 1);
+        _rerunRequested.add(containerId);
+        if (failed) {
+          _rerunDelayed.add(containerId);
+        }
+      } else {
+        _consecutiveReruns.delete(containerId);
+        logger.warn(
+          failed
+            ? `Tracker: ${containerId} recovery still failing at the ML after ${MAX_CONSECUTIVE_TRACKER_RERUNS} re-runs; its frames keep mixed trackIds until the next tracking trigger`
+            : `Tracker: ${containerId} still had ${skippedFrames} frame(s) changing under it after ${MAX_CONSECUTIVE_TRACKER_RERUNS} re-runs; leaving them with their previous trackIds until the next tracking trigger`,
+          'TrackerService'
+        );
+      }
+    }
   } finally {
     _inFlightTrackers.delete(containerId);
+  }
+  // Outside the slot, or the in-flight guard would drop the re-run. A pass
+  // re-mints every trackId anyway, so re-running costs time, not identity; it
+  // converges because a pass that skips nothing requests nothing.
+  if (_rerunRequested.delete(containerId)) {
+    if (_rerunDelayed.delete(containerId)) {
+      logger.info(
+        `Tracker: recovery pass for ${containerId} failed; retrying in ${TRACKER_RECOVERY_RETRY_DELAY_MS / 1000} s`,
+        'TrackerService'
+      );
+      armPendingRerun(containerId);
+    } else {
+      logger.info(
+        `Tracker: re-running ${containerId} — a frame changed during the pass`,
+        'TrackerService'
+      );
+      scheduleTrackingForContainer(containerId);
+    }
   }
 }
 
@@ -221,9 +420,156 @@ export function trackerTimeoutMs(
 }
 
 
+interface FilopodiaTrackFrameRow {
+  frameIndex: number | null;
+  width?: number | null;
+  height?: number | null;
+  segmentation: {
+    id: string;
+    polygons: string;
+    imageWidth?: number | null;
+    imageHeight?: number | null;
+  } | null;
+}
+
+type FilopodiaAssignments =
+  | { kind: 'ok'; assignments: Record<string, string> }
+  | { kind: 'empty' }
+  | { kind: 'failed' };
+
+/** The MEDUSA half of a pass: the ML call only. Returns the assignments keyed
+ *  `${frameIndex}::${polygonId}` — the key the shared write-back rebuilds — so
+ *  everything after the call is the microtubule code path unchanged. Polygon
+ *  ids restart per frame (`polygon_1..n`), which is why the ML answers per
+ *  frame and why the key is frame-scoped. Points travel as [x, y]: unlike
+ *  `/track`, this route takes image coordinates as stored. */
+async function filopodiaAssignments(
+  containerId: string,
+  frames: ReadonlyArray<FilopodiaTrackFrameRow>
+): Promise<FilopodiaAssignments> {
+  const requestFrames: Array<{
+    frame_index: number;
+    polygons: Array<{ id: string; points: Array<[number, number]> }>;
+  }> = [];
+  let width = 0;
+  let height = 0;
+  for (const f of frames) {
+    if (f.frameIndex == null || !f.segmentation) {
+      continue;
+    }
+    if (!width && f.width && f.height) {
+      width = f.width;
+      height = f.height;
+    } else if (
+      !width &&
+      f.segmentation.imageWidth &&
+      f.segmentation.imageHeight
+    ) {
+      width = f.segmentation.imageWidth;
+      height = f.segmentation.imageHeight;
+    }
+    let polygons: StoredFilopodiaPolygon[];
+    try {
+      const parsed: unknown = JSON.parse(f.segmentation.polygons);
+      polygons = Array.isArray(parsed)
+        ? (parsed as StoredFilopodiaPolygon[])
+        : [];
+    } catch (err) {
+      // Same stance as asTrackerPolylines: corruption, logged loudly; the
+      // frame is left out of the request and so gets no trackIds written.
+      logger.error(
+        `Polygons JSON malformed for segmentation ${f.segmentation.id}; filopodia tracker will skip this frame`,
+        err as Error,
+        'TrackerService',
+        { containerId, frameIndex: f.frameIndex }
+      );
+      continue;
+    }
+    requestFrames.push({
+      frame_index: f.frameIndex,
+      polygons: selectFilopodia(polygons).map(s => ({
+        id: s.id,
+        points: s.points,
+      })),
+    });
+  }
+
+  if (requestFrames.every(fr => fr.polygons.length === 0)) {
+    logger.info(
+      `Tracker: no filopodia to track in container ${containerId}`,
+      'TrackerService'
+    );
+    return { kind: 'empty' };
+  }
+  if (!width || !height) {
+    logger.error(
+      `Tracker: frame dimensions unknown for filopodia container ${containerId}; not tracking`,
+      undefined,
+      'TrackerService',
+      { containerId }
+    );
+    return { kind: 'failed' };
+  }
+
+  // Cheap CPU work on the ML side: no inference slot, plain axios, the same
+  // polygon-scaled timeout as `/track`.
+  const mlUrl = `${config.SEGMENTATION_SERVICE_URL}/api/v1/filopodia/track`;
+  const timeoutMs = trackerTimeoutMs(
+    requestFrames.map(fr => ({ polylines: fr.polygons }))
+  );
+  try {
+    const res = await axios.post(
+      mlUrl,
+      { width, height, frames: requestFrames },
+      { timeout: timeoutMs }
+    );
+    const payload = res.data?.data ?? res.data ?? {};
+    const answered: unknown = payload.frames;
+    if (!Array.isArray(answered)) {
+      throw new Error('filopodia/track: response.frames was not an array');
+    }
+    const assignments: Record<string, string> = {};
+    for (const fr of answered) {
+      const frameIndex = (fr as { frame_index?: unknown } | null)
+        ?.frame_index;
+      const trackIds = (fr as { track_ids?: unknown } | null)?.track_ids;
+      if (
+        typeof frameIndex !== 'number' ||
+        trackIds == null ||
+        typeof trackIds !== 'object'
+      ) {
+        continue;
+      }
+      for (const [polygonId, tid] of Object.entries(
+        trackIds as Record<string, unknown>
+      )) {
+        if (typeof tid === 'string' && tid.length > 0) {
+          assignments[`${frameIndex}::${polygonId}`] = tid;
+        } else if (typeof tid === 'number' && Number.isFinite(tid)) {
+          assignments[`${frameIndex}::${polygonId}`] = String(tid);
+        }
+      }
+    }
+    return { kind: 'ok', assignments };
+  } catch (err) {
+    logger.error(
+      `Filopodia tracker ML call failed: ${(err as Error).message}`,
+      err as Error,
+      'TrackerService',
+      {
+        containerId,
+        frames: requestFrames.length,
+        polygons: requestFrames.reduce((n, fr) => n + fr.polygons.length, 0),
+        timeoutMs,
+      }
+    );
+    return { kind: 'failed' };
+  }
+}
+
 async function _runTrackingForContainerInner(
   containerId: string
-): Promise<void> {
+): Promise<{ skippedFrames: number; failed?: boolean }> {
 
   const frames = await prisma.image.findMany({
     where: { parentVideoId: containerId },
@@ -231,62 +577,88 @@ async function _runTrackingForContainerInner(
     select: {
       id: true,
       frameIndex: true,
+      // Read by the MEDUSA branch only (the route needs the frame size, and
+      // the project type picks the branch); the microtubule path ignores them.
+      width: true,
+      height: true,
+      project: { select: { type: true } },
       segmentation: {
-        select: { id: true, imageId: true, polygons: true },
+        select: {
+          id: true,
+          imageId: true,
+          polygons: true,
+          updatedAt: true,
+          // MEDUSA fallback when the frame row has no size.
+          imageWidth: true,
+          imageHeight: true,
+        },
       },
     },
   });
 
-  const trackPayload = {
-    frames: frames
-      .filter(f => f.segmentation != null && f.frameIndex != null)
-      .map(f =>
-        asTrackerPolylines(
-          f.frameIndex as number,
-          f.segmentation as SegmentationRecord
-        )
-      ),
-    // Max accepted filament-match cost for the two-step LAP tracker. The ML
-    // side's filament-aware cost is a weighted sum of four [0,1] terms
-    // (curve distance + endpoint + orientation + length), so 0.6 accepts
-    // moderately-confident links. The remaining tracker params (motion_model,
-    // max_gap=3, gap_penalty, term weights, image_hw fallback) use the ML
-    // defaults.
-    cost_threshold: 0.6,
-  };
-
-  if (trackPayload.frames.every(f => f.polylines.length === 0)) {
-    logger.info(
-      `Tracker: no polylines to track in container ${containerId}`,
-      'TrackerService'
-    );
-    return;
-  }
-
-  const mlUrl = `${config.SEGMENTATION_SERVICE_URL}/api/v1/track`;
   let assignments: Record<string, string> = {};
-  const timeoutMs = trackerTimeoutMs(trackPayload.frames);
-  try {
-    const res = await axios.post(mlUrl, trackPayload, { timeout: timeoutMs });
-    const payload = res.data?.data ?? res.data ?? {};
-    assignments = payload.assignments ?? {};
-  } catch (err) {
-    const polylines = trackPayload.frames.reduce(
-      (n, f) => n + f.polylines.length,
-      0
-    );
-    logger.error(
-      `Tracker ML call failed: ${(err as Error).message}`,
-      err as Error,
-      'TrackerService',
-      {
-        containerId,
-        frames: trackPayload.frames.length,
-        polylines,
-        timeoutMs,
-      }
-    );
-    return;
+  if (frames[0]?.project?.type === FILOPODIA_PROJECT_TYPE) {
+    const got = await filopodiaAssignments(containerId, frames);
+    if (got.kind === 'empty') {
+      return { skippedFrames: 0 };
+    }
+    if (got.kind === 'failed') {
+      return { skippedFrames: 0, failed: true };
+    }
+    assignments = got.assignments;
+  } else {
+    const trackPayload = {
+      frames: frames
+        .filter(f => f.segmentation != null && f.frameIndex != null)
+        .map(f =>
+          asTrackerPolylines(
+            f.frameIndex as number,
+            f.segmentation as SegmentationRecord
+          )
+        ),
+      // Max accepted filament-match cost for the two-step LAP tracker. The ML
+      // side's filament-aware cost is a weighted sum of four [0,1] terms
+      // (curve distance + endpoint + orientation + length), so 0.6 accepts
+      // moderately-confident links. The remaining tracker params (motion_model,
+      // max_gap=3, gap_penalty, term weights, image_hw fallback) use the ML
+      // defaults.
+      cost_threshold: 0.6,
+    };
+
+    if (trackPayload.frames.every(f => f.polylines.length === 0)) {
+      logger.info(
+        `Tracker: no polylines to track in container ${containerId}`,
+        'TrackerService'
+      );
+      return { skippedFrames: 0 };
+    }
+
+    const mlUrl = `${config.SEGMENTATION_SERVICE_URL}/api/v1/track`;
+    const timeoutMs = trackerTimeoutMs(trackPayload.frames);
+    try {
+      const res = await axios.post(mlUrl, trackPayload, { timeout: timeoutMs });
+      const payload = res.data?.data ?? res.data ?? {};
+      assignments = payload.assignments ?? {};
+    } catch (err) {
+      const polylines = trackPayload.frames.reduce(
+        (n, f) => n + f.polylines.length,
+        0
+      );
+      logger.error(
+        `Tracker ML call failed: ${(err as Error).message}`,
+        err as Error,
+        'TrackerService',
+        {
+          containerId,
+          frames: trackPayload.frames.length,
+          polylines,
+          timeoutMs,
+        }
+      );
+      // Not "nothing skipped": nothing was written. The caller must not take
+      // this for convergence when it was a recovery pass.
+      return { skippedFrames: 0, failed: true };
+    }
   }
 
   // Write back trackIds in chunked transactions. A single $transaction
@@ -297,7 +669,13 @@ async function _runTrackingForContainerInner(
   const TX_CHUNK_SIZE = 25;
   const TX_TIMEOUT_MS = 60_000;
 
-  const updates: Array<{ segmentationId: string; polygonsJson: string }> = [];
+  const updates: Array<{
+    segmentationId: string;
+    // Required: Prisma DROPS an `undefined` filter, which would silently turn
+    // the compare-and-set below into an unconditional write.
+    readUpdatedAt: Date;
+    polygonsJson: string;
+  }> = [];
   for (const f of frames) {
     if (!f.segmentation || f.frameIndex == null) {
       continue;
@@ -330,8 +708,18 @@ async function _runTrackingForContainerInner(
       }
     }
     if (mutated) {
+      if (!seg.updatedAt) {
+        logger.error(
+          'Tracker: frame read without updatedAt; refusing an unconditional write',
+          undefined,
+          'TrackerService',
+          { containerId, segmentationId: seg.id }
+        );
+        continue;
+      }
       updates.push({
         segmentationId: seg.id,
+        readUpdatedAt: seg.updatedAt,
         polygonsJson: JSON.stringify(polygons),
       });
     }
@@ -347,10 +735,17 @@ async function _runTrackingForContainerInner(
   // (Prisma doesn't expose nested savepoints across separate
   // transactions in this overload), so the contract is: log the partial
   // commit count loudly and re-throw so the caller's error path runs.
-  // Ops can then re-trigger tracking; the next pass overwrites trackIds
-  // idempotently, because the same centerlines produce the same geometric
-  // cost matrix and therefore the same Hungarian output.
+  // Ops can then re-trigger tracking; the next pass produces the same
+  // PARTITION (the same centerlines give the same geometric cost matrix and
+  // the same Hungarian output), though under freshly minted trackId strings.
+  //
+  // Each write is compare-and-set against the `updatedAt` this pass READ the
+  // frame at. The ML call in between takes ~95 s on a 300-frame container, and
+  // a user save landing in that window used to be overwritten with polygons
+  // derived from the older state. A frame that moved is skipped, logged, and
+  // counted; the caller tracks the container once more.
   let chunksCommitted = 0;
+  let skippedFrames = 0;
   const totalChunks = Math.ceil(updates.length / TX_CHUNK_SIZE);
   try {
     for (let i = 0; i < updates.length; i += TX_CHUNK_SIZE) {
@@ -358,10 +753,23 @@ async function _runTrackingForContainerInner(
       await prisma.$transaction(
         async tx => {
           for (const u of chunk) {
-            await tx.segmentation.update({
-              where: { id: u.segmentationId },
-              data: { polygons: u.polygonsJson },
+            const written = await tx.segmentation.updateMany({
+              where: { id: u.segmentationId, updatedAt: u.readUpdatedAt },
+              // Explicit, like every other compare-and-set writer: the save's
+              // precondition depends on this bump.
+              data: {
+                polygons: u.polygonsJson,
+                updatedAt: nextVersion(u.readUpdatedAt),
+              },
             });
+            if (written.count === 0) {
+              skippedFrames++;
+              logger.info(
+                'Tracker: frame changed during the pass; leaving it alone',
+                'TrackerService',
+                { containerId, segmentationId: u.segmentationId }
+              );
+            }
           }
         },
         { timeout: TX_TIMEOUT_MS, maxWait: 10_000 }
@@ -373,6 +781,18 @@ async function _runTrackingForContainerInner(
     if (chunksCommitted > 0) {previewService.notifyContainerChanged(containerId);}
     const rowsCommitted = chunksCommitted * TX_CHUNK_SIZE;
     const rowsTotal = updates.length;
+    // A chunk that lost a write conflict / deadlock against a concurrent save
+    // is the same situation as a frame that moved: hand the rest back
+    // as skipped so the container is tracked again, rather than leaving it
+    // half-tracked with nothing scheduled to converge it.
+    if (isWriteConflict(err)) {
+      logger.warn(
+        `Tracker write-back chunk ${chunksCommitted + 1}/${totalChunks} lost a write conflict; re-running ${containerId}`,
+        'TrackerService',
+        { containerId, rowsCommitted, rowsTotal }
+      );
+      return { skippedFrames: Math.max(1, rowsTotal - rowsCommitted) };
+    }
     logger.error(
       `Tracker write-back aborted after chunk ${chunksCommitted}/${totalChunks}; ` +
         `${rowsCommitted}/${rowsTotal} rows committed, remainder skipped — ` +
@@ -391,17 +811,45 @@ async function _runTrackingForContainerInner(
   }
 
   if (updates.length > 0) {previewService.notifyContainerChanged(containerId);}
+  // A pass that skipped nothing has settled every trackId: compute the
+  // kymographs the editor opens next. One that skipped runs again, and that
+  // run queues them.
+  if (skippedFrames === 0) {
+    requestKymographStore(containerId);
+  }
 
   const uniqueTracks = new Set(Object.values(assignments)).size;
   logger.info(
-    `Tracker: container ${containerId} → ${uniqueTracks} unique tracks across ${frames.length} frames (${updates.length} rows updated in ${Math.ceil(updates.length / TX_CHUNK_SIZE)} chunks)`,
+    `Tracker: container ${containerId} → ${uniqueTracks} unique tracks across ${frames.length} frames (${updates.length - skippedFrames} rows updated, ${skippedFrames} skipped, in ${Math.ceil(updates.length / TX_CHUNK_SIZE)} chunks)`,
     'TrackerService'
   );
+  return { skippedFrames };
+}
+
+/**
+ * Queue the kymograph store of every channel of a tracked video
+ * (`kymographs/kymographStoreService.ts`). Never throws; a failure costs only
+ * the head start, and the first page that lists the video's thumbnails
+ * queues it again.
+ */
+function requestKymographStore(containerId: string): void {
+  void kymographStoreService
+    .requestContainer(containerId)
+    .catch(err => {
+      logger.warn(
+        `Tracker: could not queue the kymograph store of ${containerId}`,
+        'TrackerService',
+        { error: err instanceof Error ? err.message : String(err) }
+      );
+    });
 }
 
 /** Fire-and-forget version used by post-segmentation hooks. */
-export function scheduleTrackingForContainer(containerId: string): void {
-  runTrackingForContainer(containerId).catch(err => {
+export function scheduleTrackingForContainer(
+  containerId: string,
+  isCheck = false
+): void {
+  runTrackingForContainer(containerId, isCheck).catch(err => {
     logger.error(
       `Background tracking failed: ${err.message}`,
       err,

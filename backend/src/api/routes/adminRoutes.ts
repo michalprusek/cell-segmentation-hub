@@ -50,6 +50,12 @@ router.use(requireAdmin);
 
 router.get('/users', adminController.listUsers);
 
+router.post('/users/:userId/modules/:module', adminController.grantUserModule);
+router.delete(
+  '/users/:userId/modules/:module',
+  adminController.revokeUserModule
+);
+
 router.post('/impersonate/:userId', adminController.impersonate);
 
 export default router;

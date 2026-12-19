@@ -55,6 +55,9 @@ export enum WebSocketEvent {
   // Images of a project whose preview changed. Sent to the project room.
   // Payload: ImagePreviewsUpdatedData.
   IMAGE_PREVIEWS_UPDATED = 'imagePreviewsUpdated',
+  // Kymograph thumbnails of one finished (container, channel) render job.
+  // Sent to the project room. Payload: KymographPreviewsUpdatedData.
+  KYMOGRAPH_PREVIEWS_UPDATED = 'kymographPreviewsUpdated',
 
   // Dashboard events
   DASHBOARD_UPDATE = 'dashboardUpdate',
@@ -138,6 +141,9 @@ export interface SegmentationUpdateData {
   progress?: number;
   polygonCount?: number;
   processingTime?: number;
+  /** The stored result changed again after it was announced (neurites were
+   *  assigned). Not another finished image: batch counters ignore it. */
+  refresh?: boolean;
 }
 
 /**
@@ -303,6 +309,8 @@ export interface ImagePreviewsUpdatedData {
   projectId: string;
   previews: Array<{ imageId: string; previewUrl: string }>;
 }
+
+export type { KymographPreviewsUpdatedData } from './kymograph';
 
 export interface ProjectUpdateData {
   projectId: string;

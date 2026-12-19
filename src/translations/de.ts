@@ -186,6 +186,9 @@ export default {
       lukasContribution:
         'für den Beitrag des kompletten Wundheilungs-Segmentierungsmoduls zu dieser Plattform.',
       visitPage: 'Seite besuchen',
+      // Heading only: the e-INFRA CZ formula itself is shown in English
+      // in every locale (src/lib/einfraAcknowledgement.ts).
+      computeLabel: 'Rechenressourcen',
     },
     cta: {
       title: 'Bringen Sie Ihre eigenen Bilder mit.',
@@ -265,8 +268,9 @@ export default {
       uploadedTodayDesc: 'Mikroskopiebilder',
       storageUsed: 'Genutzter Speicher',
       totalSpaceUsed: 'Gesamt genutzter Speicher',
-      incompleteWarning:
-        'Statistiken möglicherweise unvollständig — {{count}} Projekt(e) konnten nicht geladen werden',
+      averagePerImage: '~{{size}} MB pro Bild',
+      loadFailed:
+        'Die Statistiken konnten nicht geladen werden. Laden Sie die Seite neu, um es erneut zu versuchen.',
     },
     completed: 'Abgeschlossen',
     processing: 'Verarbeitung',
@@ -290,6 +294,8 @@ export default {
     pixelSizeUnset: 'nicht gesetzt',
     pixelSizeHint:
       'Bilder zwischen 0,64 und 2,56 µm/px werden auf die 1,28 µm/px umgerechnet, bei denen das Sphäroid-Zerfallsmodell validiert wurde; andere werden so segmentiert, wie sie hochgeladen wurden, und 2048 × 2048-Bilder mit 1,28 µm/px brauchen nichts. Gilt für neue Segmentierungen.',
+    pixelSizeHintFilopodia:
+      'MEDUSA skaliert jedes Bild auf 0,0968 µm/px, die Auflösung des Trainings. Ein Film, dessen TIFF die Pixelgröße enthält, nutzt sie pro Bild; dieser Wert ist der Ersatz. Bilder ohne Pixelgröße werden nicht segmentiert.',
     pixelSizeInvalid:
       'Geben Sie eine Pixelgröße zwischen {{min}} und {{max}} µm/px ein oder lassen Sie das Feld leer.',
     pixelSizeUpdated:
@@ -311,6 +317,7 @@ export default {
       microtubules: 'Mikrotubuli',
       microcapsule: 'Mikrokapseln',
       neurite: 'Neuriten und Somata',
+      filopodia: 'MEDUSA',
     },
     projectNamePlaceholder: 'z.B. HeLa-Zellen, Platte 3',
     projectDescPlaceholder: 'z.B. Resistenz-Screening, 48-h-Zeitreihe',
@@ -474,6 +481,52 @@ export default {
       confirm: 'Registrieren & hochladen',
       decline: 'Ohne Registrierung hochladen',
     },
+    flatField: {
+      label: 'Ungleichmäßige Ausleuchtung korrigieren (Flat Field)',
+      help: 'Die TIRF-Ausleuchtung ist in der Mitte des Bildfelds stärker als am Rand, sodass derselbe Mikrotubulus in der Mitte heller erscheint. Wählen Sie eine Aufnahme einer fluoreszierenden Lösung mit denselben Einstellungen: Die hintergrundbereinigten Intensitäten in den exportierten Tabellen werden dann durch ihr Ausleuchtungsprofil geteilt. Rohspalten, angezeigte Bilder und Segmentierung bleiben unverändert. Das Video selbst taugt nicht als Referenz: Ein rohes TIRF-Bild besteht größtenteils aus dem Kamera-Offset und wirkt deshalb gleichmäßig, auch wenn die Ausleuchtung es nicht ist.',
+      pick: 'Referenzdateien auswählen',
+      pickHint:
+        'Eine .nd2- oder .tif-Datei einer fluoreszierenden Lösung pro Fluoreszenzkanal, zugeordnet über die Laserlinie (z. B. 488) oder die Wellenlänge. Eine einkanalige .tif nennt ihre Linie im Dateinamen (InSol 488.tif). IRM wird nie korrigiert.',
+      remove: '{{name}} entfernen',
+      needReference:
+        'Wählen Sie eine Referenzdatei oder schalten Sie die Korrektur aus.',
+      stillImages:
+        'Korrigiert werden nur Videos und Stapel (.nd2, mehrseitige .tif); Einzelbilder werden unverändert hochgeladen.',
+      tooLarge:
+        '{{name}} ist größer als 1 GB; eine Lösungsreferenz besteht aus wenigen Bildern.',
+      tooMany: 'Höchstens {{max}} Referenzdateien.',
+      wrongType:
+        '{{name}}: Eine Referenz muss eine .nd2- oder .tif-Datei sein.',
+      applied:
+        '{{file}}: Die Intensitäten von {{channels}} werden auf ungleichmäßige Ausleuchtung korrigiert.',
+      notApplied:
+        '{{file}}: {{channel}} wird nicht auf ungleichmäßige Ausleuchtung korrigiert, {{reason}}.',
+      reason: {
+        noReference: 'keine Referenzdatei passt dazu',
+        ambiguous:
+          'mehrere Referenzen passen dazu: laden Sie für seine Laserlinie ein einziges Bild der Lösung hoch',
+        unreadable: 'die Referenzdatei konnte nicht gelesen werden',
+        sizeMismatch: 'die Referenz hat eine andere Bildgröße',
+        unsupportedData: 'seine Bilder sind keine rohen Kamerawerte',
+        noPlanes:
+          'es gibt kein Bild, aus dem sich der Kamera-Offset schätzen lässt',
+        weakReference:
+          'die Referenz ist für ein verlässliches Profil zu dunkel: ein kleiner Fehler im Kamera-Offset würde es verzerren',
+        badFit: 'die Referenz ergibt kein brauchbares Ausleuchtungsprofil',
+        otherLine: 'die Referenz gehört zu einer anderen Laserlinie',
+        irmChannel: 'die Datei zeichnet ihn auf dem IRM-Lichtweg auf',
+        lineConflict:
+          'ein Kanalname und die in der Datei gespeicherte Laserlinie widersprechen sich',
+        notSmooth:
+          'die Referenz ist nicht glatt (eine Blase, ein Rand oder Schmutz)',
+        saturated: 'die Referenz ist gesättigt (überbelichtet)',
+        offsetMismatch:
+          'die Referenz wurde mit einer anderen Kameraeinstellung aufgenommen',
+        other: 'das Profil konnte nicht erstellt werden',
+      },
+      timeApart:
+        '{{file}}: Die Referenz für {{channel}} wurde {{hours}} h vom Video entfernt aufgenommen. Wurde das Mikroskop dazwischen neu justiert, nehmen Sie eine neue auf.',
+    },
     projectRequired:
       'Sie müssen ein Projekt auswählen, bevor Sie Bilder hochladen können',
     pending: 'Ausstehend',
@@ -530,6 +583,7 @@ export default {
           'Bilddrift wird korrigiert (Position {{index}}/{{total}})',
         position: 'Position {{index}}/{{total}}',
         generatingThumbnail: 'Vorschaubild wird erzeugt',
+        flatField: 'Ausleuchtungsprofil wird erstellt',
         persistingPositions: 'Positionen werden gespeichert',
         videoReady: 'Video bereit',
       },
@@ -708,6 +762,11 @@ export default {
           description:
             'Klassische, trainingsfreie Segmentierung von Neuriten und Somata für Fluoreszenzbilder, in denen die Zelle erst sichtbar wird, wenn mehrere Kanäle zusammengenommen werden. Sie haken die Kanäle vor dem Segmentieren an; jeder wird auf sein eigenes Rauschen normiert, und sie werden zu einem Graustufenbild zusammengeführt. Neuriten stammen aus einem Meijering-Gratfilter, Somata aus einem Breiten- und Formtest. Läuft auf der CPU in etwa einer Sekunde pro Bild von 1024 × 1024. Schwache, diffuse Somata werden nur manchmal gefunden — prüfen Sie sie im Editor.',
         },
+        medusa: {
+          name: 'MEDUSA (filopodia)',
+          description:
+            'Segmentierung und Tracking von Filopodien (eingeschränkter Zugang)',
+        },
       },
     },
     detectHoles: 'Löcher Erkennen',
@@ -749,6 +808,8 @@ export default {
         'nnU-Net v2 ResEnc-M (2D, 4-Fold-Ensemble) zur Segmentierung von Neuriten und Somata auf Fluoreszenzbildern, die aus mehreren Kanälen zusammengeführt werden: Sie haken die Kanäle an, jeder wird auf sein eigenes Hintergrundrauschen normiert und sie werden zu einem Graustufenbild zusammengeführt. Dice auf zurückgehaltenen Bildern 0,843 Neurit / 0,879 Soma, auf 15 von Hand korrigierten Bildern aus vier Wells bei etwa 0,18 µm/px. Bei schwacher Färbung findet es nur einen Teil der Neuriten und oft keine Somata, prüfen Sie solche Bilder daher im Editor.',
       neurite_soma_classical:
         'Klassische Segmentierung von Neuriten und Somata ohne neuronales Netz und ohne Gewichte (Meijering-Gratfilter plus Formregeln; nur CPU, etwa 1,3 s pro Bild von 1024 × 1024). Für Fluoreszenzbilder, in denen eine Zelle erst sichtbar wird, wenn mehrere Kanäle zusammengenommen werden: Sie haken die Kanäle an, jeder wird auf sein eigenes Hintergrundrauschen normiert, und sie werden zu einem Graustufenbild zusammengeführt. Schwache, diffuse Somata werden nur manchmal gefunden — prüfen Sie sie im Editor.',
+      medusa:
+        'Segmentierung und Tracking von Filopodien (eingeschränkter Zugang)',
     },
     dataUsageTitle: 'Datennutzung und Datenschutz',
     dataUsageDescription:
@@ -997,6 +1058,39 @@ export default {
       selected: '{{count}} ausgewählt',
     },
     resizeSidebar: 'Panelbreite ändern',
+    // Shown when the server refuses a save as built on a stale read
+    // (409 SEGMENTATION_STALE); see StaleSaveDialog.
+    staleSave: {
+      title: 'Dieses Bild wurde auf dem Server geändert',
+      body: 'Es wurde nach dem Öffnen aktualisiert – zum Beispiel ist ein Tracking-Lauf abgeschlossen oder jemand anderes hat es gespeichert. Ihre ungespeicherten Änderungen beruhen auf der vorherigen Version und können nicht über die neue gespeichert werden. Laden Sie das Bild neu, um mit dem aktuellen Stand fortzufahren; Ihre ungespeicherten Änderungen an diesem Bild werden verworfen.',
+      reload: 'Bild neu laden',
+      keepEditing: 'Weiter bearbeiten',
+      leftBehind:
+        'Eine Änderung an einem Bild, das Sie bereits verlassen hatten, wurde abgelehnt: Das Bild wurde inzwischen auf dem Server geändert, daher wurde die Änderung nicht gespeichert.',
+      reloadedSince:
+        'Eine Änderung wurde abgelehnt, weil sich dieses Bild auf dem Server geändert hatte. Es wurde inzwischen neu geladen; bitte nehmen Sie die Änderung erneut vor.',
+    },
+    propagateToImages: {
+      title: 'Auf andere Bilder übertragen: {{count}} Mikrotubuli',
+      description:
+        'Die gewählten Bilder erhalten eine Kopie an denselben Koordinaten, zusätzlich zu dem, was sie bereits enthalten; eine frühere Kopie desselben Mikrotubulus wird ersetzt, das Original nie. Nur für Bilder desselben Feldes verwenden, die räumlich ausgerichtet (registriert) sind; die Anwendung richtet sie nicht aus. Ein Video erhält die Kopie auf jedem Frame. Dies kann nicht rückgängig gemacht werden.',
+      empty: 'Dieses Projekt enthält keine weiteren Bilder.',
+      chosen: '{{count}} von {{total}} gewählt',
+      selectAll: 'Alle auswählen',
+      selectNone: 'Auswahl aufheben',
+      otherSize: 'andere Größe',
+      busy: 'wird segmentiert',
+      segmented: 'bereits segmentiert',
+      frames: '{{count}} Frames',
+      confirm: 'Auf {{count}} Bild(er) übertragen',
+      failed: 'Übertragung auf andere Bilder fehlgeschlagen',
+      partial:
+        '{{done}} von {{total}} Bildern enthalten die Mikrotubuli jetzt. Nicht oder nicht vollständig: {{names}}',
+      origin: 'Unverändert, weil die Mikrotubuli von dort stammen: {{names}}',
+      noChange:
+        'Nichts zu ändern – die gewählten Bilder haben diese Formen bereits',
+      success: 'Auf {{count}} Bild(er) übertragen',
+    },
     trackOps: {
       propagateSelectedSuccess:
         'In die folgenden Frames übertragene Mikrotubuli: {{count}}',
@@ -1044,6 +1138,7 @@ export default {
       slice: 'Schneiden',
       delete: 'Löschen',
       deletePolygon: 'Polygon löschen',
+      erasePolyline: 'Radierer',
       assignNeurite: 'Soma zuordnen',
       unknown: 'Unbekannt',
     },
@@ -1071,6 +1166,9 @@ export default {
         'Das Ausführen des Modells überschreibt die aktuelle Segmentierung. Manuelle Bearbeitungen der Polygone in diesem Frame gehen verloren.',
       select: 'Auswählen',
       undoTooltip: 'Rückgängig (Strg+Z)',
+      eraserRadius: 'Radierer-Radius',
+      eraserRadiusHint:
+        'Radius des Radierers in Bildpixeln. [ und ] ändern ihn ebenfalls.',
       undo: 'Rückgängig',
       redoTooltip: 'Wiederholen (Strg+Y)',
       redo: 'Wiederholen',
@@ -1142,6 +1240,8 @@ export default {
       createPolygon: 'Neues Polygon erstellen',
       sliceMode: 'Schnitt-Modus',
       deleteMode: 'Lösch-Modus',
+      eraserMode: 'Radierer (Mikrotubuli)',
+      eraserRadius: 'Radierer-Radius: kleiner / größer',
 
       // Action shortcuts
       save: 'Speichern',
@@ -1275,6 +1375,12 @@ export default {
         rigid:
           'Die gesamte Form bewegt sich — die Eckpunkte behalten ihre Lage zueinander',
       },
+      erasePolyline: {
+        dragToErase:
+          'Über Mikrotubuli ziehen – der Teil unter dem Radierer wird entfernt; wird die Mitte radiert, teilt sich ein Mikrotubulus in zwei',
+        radius: 'Radius: der Schieberegler in der oberen Leiste oder [ und ]',
+        escCancels: 'Esc bricht den Strich ab',
+      },
       deletePolygon: {
         scribbleToDelete:
           'Klicken oder zeichnen Sie über Formen – alles, was der Strich berührt, wird beim Loslassen gelöscht',
@@ -1299,6 +1405,7 @@ export default {
         editVertices: 'Eckpunkt-Bearbeitungs-Modus',
         moveShape: 'Verschiebe-Modus',
         deletePolygon: 'Polygon-Lösch-Modus',
+        erasePolyline: 'Radierer-Modus',
         view: 'Ansichts-Modus',
       },
       shiftIndicator: '⚡ SHIFT: Automatisches Hinzufügen von Punkten',
@@ -1571,7 +1678,9 @@ export default {
       lineReduceMax: 'Maximum',
       minIntensityLabel: 'Min. Trajektorienintensität',
       minIntensityHelp:
-        'Trajektorien verwerfen, die schwächer sind als so viele rohe Intensitätseinheiten über ihrem eigenen Hintergrund. Absolut, also unabhängig von der Bildskalierung — aber nicht zwischen Kanälen vergleichbar. Leer behält alle.',
+        'Trajektorien verwerfen, die schwächer sind als so viele rohe Intensitätseinheiten über ihrem eigenen Hintergrund. Absolut, also unabhängig von der Bildskalierung — aber nicht zwischen Kanälen vergleichbar. Leer behält alle. Gilt nur für automatisch erkannte Trajektorien: gespeicherte Kymograph-Bearbeitungen werden so exportiert, wie sie gespeichert wurden.',
+      trackedSelectionNotice:
+        'Bei verfolgten Videos entscheidet die Auswahl nur, welche Videos exportiert werden; ihre Kymographen verwenden immer alle Frames. Teilweise ausgewählt: {{videos}}.',
     },
     mt: {
       sectionTitle: 'Mikrotubuli-Metriken',
@@ -1634,6 +1743,8 @@ export default {
     pixelToMicrometerScale: 'Pixelgröße',
     scaleDescription:
       'Geben Sie an, wie viele Mikrometer ein Pixel repräsentiert, um Messungen umzurechnen',
+    scaleMicrotubuleHint:
+      'Bei Mikrotubuli-Videos verwendet jedes Video die in seiner eigenen Datei gespeicherte Pixelgröße; dieser Wert gilt nur für Videos ohne eigene. Ein hier eingegebener Wert ersetzt sie in den Metrik-Tabellen für alle Videos; die Kymographen behalten die eigene Pixelgröße jedes Videos.',
     scalePlaceholder: 'z.B. 0.5 (1 Pixel = 0.5 µm)',
     scaleUnit: 'µm/Pixel',
     scaleWarning:
@@ -1735,6 +1846,7 @@ export default {
       modelSelection: 'Modelle',
       segmentationProcess: 'Segmentierung',
       segmentationEditor: 'Editor',
+      kymographs: 'Kymograph-Editor',
       exportFeatures: 'Export',
       automatedEssays: 'Automatisierte Assays',
       segmenter: 'Segmenter',
@@ -1882,7 +1994,7 @@ export default {
       containers: 'Container und Einzelbilder',
       containerFacts: {
         frames:
-          'Ein Upload wird zu einem Container plus einem Eintrag je Einzelbild; in der Oberfläche werden Einzelbilder ab 1 gezählt.',
+          'Ein Upload wird zu einem Container plus einem Eintrag je Einzelbild; in der Oberfläche werden Einzelbilder ab 1 gezählt. Auch der Kymograph-Editor zählt Einzelbilder ab 1, wie der Bildzähler des Video-Editors, während die Spalten start_frame und end_frame des Kymograph-Exports Einzelbild-Indizes ab 0 sind; das Löschen eines Einzelbilds verschiebt die Nummern der späteren Einzelbilder im Editor, diese Indizes aber nicht.',
         hidden:
           'Der Container selbst erscheint nie in der Galerie und wird nie segmentiert — nur die Einzelbilder.',
         positions:
@@ -1906,7 +2018,7 @@ export default {
         'Ist kein Kanalname erkennbar, wird keine Quelle markiert und der erste Kanal verwendet. Bei Mikrotubuli hat das Folgen: Das Modell arbeitet nur mit IRM, auf einem Fluoreszenzkanal erzeugt es überzeugend aussehende Polylinien, unter denen nichts liegt.',
       windowLevel: '16-Bit-Daten darstellen',
       windowLevelDescription:
-        'Bilder mit hoher Bittiefe werden über die Regler Min und Max dargestellt, ergänzt um Helligkeit und Kontrast. Darüber zeigt ein Histogramm des aktiven Kanals die Daten auf derselben Achse wie die Regler, mit dem Fenster darüber, und Auto passt Min und Max wie Auto in ImageJ an das aktuelle Bild an; jedes weitere Drücken sättigt stärker. Das Fenster gilt je Kanal und nicht gemeinsam: Ein Kanal wird beim ersten Anzeigen automatisch an seine eigenen Daten angepasst, behält danach Ihre Grenzen und erweitert seinen Bereich nur, wenn hellere Bilder auftauchen. Diese Einstellungen gelten für die Sitzung; Kanalfarben und Deckkraft werden gespeichert. Bild glätten, oben in der Karte Anzeige, mischt beim Vergrößern benachbarte Pixel; ausgeschaltet erscheint jedes Bildpixel als scharfes Quadrat. Dieser Schalter wird in diesem Browser gespeichert, und Zurücksetzen ändert ihn nicht.',
+        'Bilder mit hoher Bittiefe werden über die Regler Min und Max dargestellt, ergänzt um Helligkeit und Kontrast. Darüber zeigt ein Histogramm des aktiven Kanals die Daten auf derselben Achse wie die Regler, mit dem Fenster darüber, und Auto passt Min und Max wie Auto in ImageJ an das aktuelle Bild an; jedes weitere Drücken sättigt stärker. Das Fenster gilt je Kanal und nicht gemeinsam: Ein Kanal wird beim ersten Anzeigen automatisch an seine eigenen Daten angepasst, behält danach Ihre Grenzen und erweitert seinen Bereich nur, wenn hellere Bilder auftauchen. Min, Max, Helligkeit und Kontrast werden für jedes Bild (ein Video zählt als ein Bild) und für Ihr Konto gespeichert, ohne dass Sie speichern müssen: Das Bild öffnet sich so, wie Sie es zuletzt verlassen haben, auch nach dem Neuladen oder an einem anderen Computer. Kanäle, die Sie nie angepasst haben, werden weiterhin automatisch angepasst, und Zurücksetzen stellt für das Bild die automatische Anpassung wieder her. Kanalfarben und Deckkraft werden ebenfalls gespeichert. Bild glätten, oben in der Karte Anzeige, mischt beim Vergrößern benachbarte Pixel; ausgeschaltet erscheint jedes Bildpixel als scharfes Quadrat. Dieser Schalter wird in diesem Browser gespeichert, und Zurücksetzen ändert ihn nicht.',
       navigation: 'Durch Einzelbilder navigieren',
       keys: {
         step: 'Vorheriges / nächstes Einzelbild',
@@ -1920,6 +2032,10 @@ export default {
           'Kanal hinzufügen: hängt nachträglich einen weiteren Kanal an ausgewählte Einzelbilder an — entweder ein Bild auf alle geprägt oder ein Video Bild für Bild zugeordnet.',
         tracking:
           'Bildübergreifendes Tracking läuft automatisch, sobald alle Einzelbilder fertig sind, und gibt jedem Filament eine stabile Identität und Farbe. Vorher wird jedes von der Projektseite aus segmentierte Einzelbild noch einmal mit den Kurven seiner beiden Nachbarbilder dekodiert, damit ein Filament von Bild zu Bild gleich geteilt wird; ein Einzelbild, das Sie bearbeitet oder im Editor neu segmentiert haben, bleibt, wie es ist.',
+        kymographs:
+          'Sobald ein Video verfolgte Mikrotubuli hat, bietet die Projektseite eine Ansicht Kymographen und der Video-Editor eine Schaltfläche Kymographen, die den Kymograph-Editor öffnet.',
+        flatField:
+          'Flat-Field-Korrektur beim Hochladen, optional: Aktivieren Sie im Upload-Dialog „Ungleichmäßige Ausleuchtung korrigieren“ und fügen Sie für jeden Fluoreszenzkanal eine Aufnahme einer fluoreszierenden Lösung hinzu. Die daraus gemessene Ausleuchtung teilt die hintergrundkorrigierten Intensitäten des Mikrotubuli-Exports und der Kymographen, sodass ein Filament in einer Ecke so hell erscheint wie dasselbe Filament in der Mitte (unkorrigiert sind die Ecken bis zu etwa 40 % dunkler). Die Lösungsaufnahme ist nötig, weil ein rohes TIRF-Bild gleichmäßig ausgeleuchtet aussieht: Etwa 90 % jedes Pixelwerts sind der Kamera-Offset, und die Ungleichmäßigkeit steckt in den wenigen Zählwerten darüber. Ohne Referenz wird nichts korrigiert; IRM, hinzugefügte Kanäle, Einzelbilder und als .mp4 oder .avi hochgeladene Filme (kodierte Bilder, keine Kamerawerte) werden nie korrigiert. Eine Referenz einer anderen Laserlinie, eine für ein verlässliches Profil zu dunkle, eine mit Luftblase oder Kammerrand und eine übersteuerte werden nicht verwendet, und die Upload-Karte sagt warum.',
       },
     },
 
@@ -2108,7 +2224,7 @@ export default {
     segmentationEditor: {
       title: 'Der Segmentierungseditor',
       description:
-        'Hier prüfen und korrigieren Sie Ergebnisse. Sieben Bearbeitungsmodi, vollständige Tastatursteuerung und Panels, die sich mit dem Projekttyp ändern.',
+        'Hier prüfen und korrigieren Sie Ergebnisse. Bearbeitungsmodi (manche nur in den Projekttypen, für die sie gedacht sind), vollständige Tastatursteuerung und Panels, die sich mit dem Projekttyp ändern.',
       editingModes: 'Bearbeitungsmodi',
       modes: {
         view: {
@@ -2139,7 +2255,12 @@ export default {
         sliceMode: {
           title: 'Schneiden (S)',
           description:
-            'Teilt eine Form mit einer Linie aus zwei Klicks. Funktioniert bei geschlossenen Polygonen und bei Polylinien.',
+            'Teilt eine Form mit einer Linie aus zwei Klicks. Funktioniert bei geschlossenen Polygonen und bei Polylinien. Die größere Hälfte bleibt die ursprüngliche Form (mit ihrem Track, falls vorhanden); beide Hälften behalten, ob es ein Umriss oder ein Loch ist, ihre Klasse und ihr Typ-Label.',
+        },
+        erasePolyline: {
+          title: 'Radierer (X)',
+          description:
+            'Nur in Mikrotubuli-Projekten. Über Mikrotubuli ziehen: Der Teil unter dem Radierer verschwindet schon beim Zeichnen, und wird die Mitte eines Mikrotubulus radiert, teilt er sich in zwei – ohne vorherige Auswahl. Den Radius (in Bildpixeln) stellen Sie mit dem Schieberegler in der oberen Leiste oder mit [ und ] ein. Das längste Stück behält Track, Namen und Farbe des Mikrotubulus; die übrigen Stücke werden neue Mikrotubuli in diesem Frame. Alle Stücke behalten ihr Typ-Label. Ein verfolgter Mikrotubulus, der vollständig radiert wird, wird nur aus diesem Frame entfernt, auf dem Server, und lässt sich nicht rückgängig machen. Ist die Segmentierungsquelle des Videos ein Kanal, der als ein einzelnes, auf seine Frames angewendetes Bild hinzugefügt wurde, kopiert das Speichern den Frame auch in die übrigen Frames, die dieses Bild abdeckt; der Schnitt erreicht also auch sie. Esc bricht den Strich ab; alles andere, was ein Strich bewirkt, ist ein Rückgängig-Schritt.',
         },
         deletePolygon: {
           title: 'Polygon löschen (D)',
@@ -2152,7 +2273,7 @@ export default {
         undoRedo:
           'Rückgängig und Wiederholen für Geometrie und Eigenschaften. Die Historie gilt je Einzelbild und wird beim Bildwechsel zurückgesetzt.',
         saving:
-          'Speichern auf Zuruf: Schaltfläche Speichern, Strg+S, oder automatisch beim Wechsel zu einem anderen Bild.',
+          'Gespeichert wird ausdrücklich: mit der Schaltfläche Speichern oder Strg+S. Wer den Editor mit ungespeicherten Änderungen über die Brotkrümelnavigation, die Schaltfläche Kymographen oder Kymograph anzeigen verlässt, wird gefragt, ob zuerst gespeichert werden soll.',
         zoomPan:
           'Zoom am Mauszeiger, Verschieben per Ziehen und Einpassen mit R oder 0. Konturen, Punkte und ihre Hervorhebung behalten ab Zoom 0,7× dieselbe Größe auf dem Bildschirm; weiter herausgezoomt werden die Konturen dünner, damit sie ein verkleinert dargestelltes großes Bild nicht verdecken. Bei jedem Zoom lässt sich das Bild verschieben, bis jeder seiner Ränder die Mitte der Ansicht erreicht.',
         polygonManagement:
@@ -2176,6 +2297,8 @@ export default {
         p: 'Polylinie erstellen',
         s: 'Schneiden',
         d: 'Polygon löschen',
+        x: 'Radierer (Mikrotubuli-Projekte)',
+        brackets: 'Radierer-Radius kleiner / größer',
         tab: 'Durch die Modi blättern',
         ctrlZ: 'Rückgängig',
         ctrlY: 'Wiederholen',
@@ -2199,15 +2322,117 @@ export default {
       },
       saveNote: 'Es gibt kein fortlaufendes automatisches Speichern.',
       saveNoteText:
-        'Gespeichert wird beim Klick auf Speichern oder mit Strg+S sowie im Hintergrund beim Wechsel zu einem anderen Bild. Ein Klick in der Brotkrumennavigation wechselt sofort und speichert im Hintergrund — drücken Sie bei umfangreichen Änderungen also zuerst Strg+S. Bei einem Video entfernt das Löschen einer getrackten Form samt Speichern sie aus allen Einzelbildern.',
+        'Ihre Arbeit wird nur gespeichert, wenn Sie Speichern oder Strg+S drücken oder „Speichern und verlassen“ wählen, wenn die Brotkrümelnavigation, die Schaltfläche Kymographen oder Kymograph anzeigen nachfragt. Der Wechsel zu einem anderen Bild oder Frame speichert nicht — ungespeicherte Änderungen am aktuellen Bild werden verworfen. Wurde das Bild nach dem Öffnen auf dem Server geändert (ein Tracking-Lauf wurde abgeschlossen oder jemand anderes hat gespeichert), wird das Speichern abgelehnt und ein Neuladen angeboten: Überschreiben könnte getrackte Mikrotubuli auf den anderen Bildern löschen. In einem Video entfernt das Löschen einer getrackten Form und Speichern sie aus allen Bildern.',
       typeSpecific: 'Was sich je nach Projekttyp ändert',
       typeSpecificList: {
         microtubules:
-          'Mikrotubuli: ein Instanz-Panel mit stabilen Farben je Track, eigene Typbezeichnungen, Zuweisung für den ganzen Track, Fortschreiben und Löschen eines Tracks sowie eine Kymograf-Ansicht.',
+          'Mikrotubuli: ein Instanz-Panel mit stabilen Farben je Track, eigene Typbezeichnungen, Zuweisung für den ganzen Track, Übertragen in die folgenden Frames oder auf andere Bilder des Projekts, Löschen eines Tracks sowie eine Schaltfläche Kymographen, die den Kymograph-Editor öffnet.',
         sperm:
           'Spermien: ein Instanz-Panel, in dem Sie vor dem Zeichnen aktive Zelle und Teil wählen, sowie Neuzuordnung über das Kontextmenü.',
         disintegration:
           'Zerfallende Sphäroide: Der dichte Kern wird grün gezeichnet. Der Anteil außerhalb des Kerns und der Zerfallsindex werden erst beim Export berechnet.',
+      },
+    },
+
+    kymographs: {
+      title: 'Kymograph-Editor',
+      description:
+        'Jeder verfolgte Mikrotubulus (eine trackId) hat einen Kymographen: eine Zeile für jeden Frame des Videos, entlang des Mikrotubulus abgetastet. Im Kymograph-Editor korrigieren Sie, was KymoButler erkannt hat, zeichnen, was es übersehen hat, und speichern das Ergebnis; der Export misst dann, was Sie gespeichert haben.',
+      opening: 'So öffnen Sie ihn',
+      openingList: {
+        projectPage:
+          'Von der Projektseite: auf Kymographen umschalten und eine Karte anklicken.',
+        videoEditor:
+          'Aus dem Video-Editor (Videomodus, Mikrotubuli-Projekt): Die Schaltfläche Kymographen öffnet den ausgewählten Mikrotubulus, wenn er verfolgt ist, sonst den ersten. Video-Editor im Kymograph-Editor führt zurück zum Frame der Zeile, auf die Sie zuletzt gezeigt haben, sonst zum ersten Frame des Mikrotubulus.',
+        contextMenu:
+          'Klicken Sie mit der rechten Maustaste auf eine Polylinie und wählen Sie Kymograph anzeigen.',
+        untracked:
+          'Eine Polylinie ohne Track öffnet sich schreibgeschützt: Sie sehen ihren Kymographen und ihre Erkennung, ihre Trajektorien lassen sich aber nicht speichern. Hat sie beim Öffnen des Editors schon einen Track, öffnet der Editor stattdessen diesen Track.',
+        precomputed:
+          'Kymographen werden im Hintergrund berechnet, sobald ein Video getrackt ist; ein Mikrotubulus öffnet sich daher meist sofort mit seinem Kymographen. Ist er noch nicht fertig, zeigt der Editor das Vorschaubild des Mikrotubulus vergrößert mit Kymograph wird berechnet…, bis der vollständige Kymograph da ist. Bei Linienbreite 1, der Voreinstellung, werden die Mikrotubuli direkt vor und nach dem geöffneten vorab geladen, sodass Zurück / Weiter sie sofort zeigt.',
+      },
+      editing: 'Trajektorien bearbeiten',
+      editingList: {
+        tools:
+          'Die Werkzeuge liegen wie im Video-Editor auf der Leiste links vom Kymographen: V wählt aus, P zeichnet (Klick fügt einen Punkt hinzu, Doppelklick oder Enter beendet, Esc bricht ab; ein Beginn an einem Ende der ausgewählten Trajektorie verlängert sie von dort), S teilt eine Trajektorie wie Schneiden im Video-Editor (Trajektorie anklicken, dann zwei Punkte einer Linie quer darüber; Esc geht einen Schritt zurück), J verbindet zwei Trajektorien, D löscht die angeklickte Trajektorie. Tab und Umschalt+Tab wechseln das Werkzeug, wenn der Fokus auf der Seite, dem Kymographen oder der Leiste liegt (sonst verschiebt Tab wie üblich den Fokus), und tun mitten im Zeichnen, Verbinden oder Schneiden nichts; ein erneuter Klick auf das aktive Werkzeug kehrt zu Auswählen zurück. (Bis Dezember 2026 zeichnete D und verband M.)',
+        vertices:
+          'Einen Scheitelpunkt der ausgewählten Trajektorie verschieben Sie durch Ziehen und löschen ihn per Rechtsklick; Umschalt+Klick auf ein Segment der ausgewählten Trajektorie fügt einen ein.',
+        firstEdit:
+          'Die erste Bearbeitung einer erkannten Trajektorie wandelt sie in Ankerpunkte um (Ramer–Douglas–Peucker, Toleranz 0,5 Spalten) und markiert sie als bearbeitet (lange Striche); eine von Ihnen gezeichnete Trajektorie ist manuell (kurze Striche); erkannte Trajektorien bleiben durchgezogen.',
+        rules:
+          'Entlang einer Trajektorie liegt jeder Punkt auf einem späteren Frame als der vorige, Punkte bleiben auf dem Kymographen, und eine Trajektorie behält mindestens 2 Punkte.',
+        splitMerge:
+          'Verbinden fügt zwei Trajektorien an den angeklickten Punkten zusammen, in beliebiger Reihenfolge: die frühere bis zu ihrem Punkt, dann die spätere ab ihrem Punkt, sodass kein Frame je zwei Punkte trägt.',
+        redetect:
+          'Neu erkennen ersetzt nach einer Bestätigung alle Trajektorien, als ein Schritt, den Sie rückgängig machen können. Min. Intensität im Editor gilt nur für Neu erkennen.',
+        metrics:
+          'Die Tabelle misst Ihre Trajektorien mit demselben Code wie erkannte (Glättung über 2,5 Frames, eine Pause ist höchstens 0,10 Spalten pro Frame, ein Lauf dauert mindestens 6 Frames), nachdem jeder Frame zwischen Ihren Punkten linear interpoliert wurde. Sie verwendet Linienbreite, Reduktion über die Breite und Intensitätsbreite des Editors. Geschwindigkeits-CSV lädt diese Zahlen herunter; solange die Tabelle Wird aktualisiert… anzeigt, ist die Schaltfläche deaktiviert, bis Ihre Trajektorien neu gemessen sind. Die Spalte Rand zeigt ← → ↔, wenn eine Trajektorie das linke oder rechte Ende des Kymographen erreicht, und ↑ ↓ ↕, wenn sie den ersten oder letzten Frame erreicht (bis auf 5 Frames): Ihr Lauf ist dann durch das Sichtfeld oder die Aufnahme abgeschnitten.',
+        display:
+          'Anzeige in der Seitenleiste funktioniert wie im Video-Editor: Bild glätten, ein Histogramm mit Auto, Min und Max, Helligkeit, Kontrast und Zurücksetzen. Der Kymograph wird in Ihrem Browser aus seinen Rohintensitäten gezeichnet, in der Farbe des Kanals. Dieser Browser merkt sich Min, Max, Helligkeit und Kontrast pro Benutzer, Video und Kanal, getrennt von denen des Video-Editors, und Bild glätten für alle Kymographen; bis Sie sie ändern, umfassen Min und Max alle Intensitäten des Kymographen, von der dunkelsten bis zur hellsten, wie im Video-Editor. Sendet der Server keine Rohintensitäten, gibt es Min und Max nicht, und Helligkeit, Kontrast und Bild glätten wirken auf das Bild des Servers.',
+        hide: 'Das Auge auf der Leiste und im Abschnitt Trajektorien (Taste T) blendet die Trajektorien aus, damit Sie den Kymographen darunter sehen; die Bänder geänderter Frames bleiben. Die Wahl eines Werkzeugs blendet sie wieder ein; Entf, Rückgängig und Wiederholen warten, solange sie ausgeblendet sind, da sie Linien ändern würden, die Sie nicht sehen. Dieser Browser merkt sich die Wahl.',
+      },
+      shortcutGroups: {
+        tools: 'Werkzeuge',
+        actions: 'Bearbeiten',
+        view: 'Ansicht',
+        navigation: 'Navigation',
+      },
+      shortcutsList: {
+        select: 'Auswählen',
+        draw: 'Trajektorie zeichnen oder verlängern',
+        split: 'Teilen',
+        merge: 'Verbinden',
+        deleteTrajectory: 'Ausgewählte Trajektorie löschen',
+        undo: 'Rückgängig',
+        redo: 'Wiederholen',
+        save: 'Speichern',
+        finish: 'Zeichnen beenden',
+        cancel: 'Zeichnen, Verbinden oder Schneiden abbrechen',
+        deleteTool: 'Löschwerkzeug',
+        cycleTools: 'Nächstes / vorheriges Werkzeug',
+        zoom: 'Vergrößern / verkleinern, einpassen',
+        toggleTrajectories: 'Trajektorien ein- oder ausblenden',
+        help: 'Tastenkürzel',
+        prevNext: 'Vorheriger / nächster Mikrotubulus',
+      },
+      saving: 'Speichern und Teilen',
+      savingList: {
+        perChannel:
+          'Trajektorien werden pro Video, Mikrotubulus und Kanal gespeichert.',
+        shared:
+          'Ein gespeicherter Satz gehört zum Projekt: Der Eigentümer und alle, die die Freigabe angenommen haben, sehen und bearbeiten denselben Satz.',
+        inFlight:
+          'Speichern speichert den Stand, den Sie gespeichert haben. Eine Änderung oder ein Rückgängig während des Speicherns bleibt ungespeichert, und ein zweites Speichern wartet auf das erste.',
+        conflict:
+          'Hat jemand anderes denselben Kymographen nach Ihrem Öffnen gespeichert oder hat sich der Mikrotubulus im Video geändert, werden Ihr Speichern und Übernehmen abgelehnt und ein Neuladen angeboten; nichts wird überschrieben.',
+        unsaved:
+          'Ein Wechsel von Mikrotubulus, Kanal oder Seite mit ungespeicherten Änderungen fragt zuerst: Speichern und fortfahren, Änderungen verwerfen oder Abbrechen; auch das Schließen des Tabs fragt nach, auch solange ein Speichern den Server noch nicht erreicht hat.',
+        revert:
+          'Auf automatisch zurücksetzen löscht den gespeicherten Satz; der Kymograph kehrt zur automatischen Erkennung zurück.',
+      },
+      reviewNote: 'Wenn sich die Segmentierung ändert',
+      reviewNoteText:
+        'Jeder Tracking-Lauf gibt jedem Mikrotubulus eine neue trackId, und ein Lauf kann sich später wiederholen; jedes Mal folgen gespeicherte Bearbeitungen dem Mikrotubulus, dessen Polylinien in mindestens 90 % der Frames identisch sind. Hat sich seine Geometrie auf einigen Frames geändert (Frames, auf denen er fehlte, zählen mit), wird der Satz als Zu prüfen markiert, die geänderten Frames werden hervorgehoben und die Spalten neu skaliert, wenn sich seine Länge geändert hat; Übernehmen (oder Speichern) bestätigt das. Ohne Treffer wandern die Bearbeitungen in die Liste Verwaiste Bearbeitungen, wo Sie sie einem Mikrotubulus anhängen oder löschen. Kehrt ihr Mikrotubulus später zurück (seine Polylinien werden wiederhergestellt), lässt er sich in diesem Kanal erst speichern, wenn Sie sie ihm anhängen oder löschen. Während das Video segmentiert oder verfolgt wird, stehen dort auch Bearbeitungen, deren Mikrotubulus vorübergehend fehlt: Anhängen lassen sie sich erst, wenn das abgeschlossen ist, und meist finden sie ihren Mikrotubulus von selbst wieder. Bearbeitungen in der Liste Verwaiste Bearbeitungen werden nie exportiert.',
+      projectPage: 'Kymographen auf der Projektseite',
+      projectPageText:
+        'Mikrotubuli-Projekte mit mindestens einem verfolgten Video zeigen einen Umschalter Frames / Kymographen. Die Wahl steht in der Adresse und wird pro Projekt in diesem Browser gemerkt. Jedes Video hat einen Abschnitt mit der Zahl seiner Frames, Mikrotubuli, bearbeiteten und zu prüfenden Mikrotubuli und einer Karte je Mikrotubulus, 30 auf einmal (Mehr anzeigen fügt die nächsten 30 hinzu); der Kanal wird einmal für das ganze Projekt gewählt. Die Mikrotubuli eines Videos werden geladen, wenn sein Abschnitt in die Nähe des Bildschirms kommt, ein Video nach dem anderen; bis dahin halten graue Platzhalterkarten seinen Platz frei. Vorschaubilder werden im Hintergrund gerendert, wenn sie zum ersten Mal gebraucht werden, und erscheinen ohne Neuladen; gespeicherte Trajektorien sind darauf eingezeichnet.',
+      export: 'Export',
+      exportList: {
+        allTracks:
+          'Der Export enthält jeden verfolgten Mikrotubulus, bis zu 300 pro Video (nicht verfolgte Videos: die Polylinien des ersten Frames, der welche hat, bis zu 60).',
+        savedSets:
+          'Ein gespeicherter Satz (auch einer, der zu prüfen ist) wird so exportiert, wie er gespeichert ist; die Geschwindigkeitsschwelle von 0,01 µm/s und die Mindestintensität gelten nur für die automatische Erkennung. Verwaiste Bearbeitungen werden nicht exportiert, ebenso wenig Bearbeitungen, deren Mikrotubulus nicht in der aktuellen Segmentierung ist (ein Video, das gerade erneut segmentiert oder verfolgt wird).',
+        retrack:
+          'Wird ein Video während des Exports neu verfolgt, fehlen darin die Mikrotubuli, die ihre Identität geändert haben, gespeicherte Bearbeitungen eingeschlossen: Exportieren Sie erneut.',
+        measurement:
+          'Der Export misst jede Trajektorie, gespeichert oder erkannt, mit Intensitätsbreite 5 und mit Linienbreite und Reduktion aus dem Dialog; die Tabelle im Editor verwendet die Einstellungen des Editors.',
+        setChannels:
+          'Ein Kanal, der nur exportiert wird, weil auf ihm ein Satz gespeichert wurde, listet nur die Mikrotubuli, die dort einen Satz haben.',
+        columns:
+          'Neue Spalten: trackId, source (auto, edited, manual) und set_status (auto, saved, needs_review); start_frame und end_frame sind echte Frame-Nummern ab 0.',
+        frameSelection:
+          'Bei verfolgten Videos entscheidet eine Frame-Auswahl nur, welche Videos exportiert werden; ihre Kymographen verwenden immer alle Frames. Intensitätsprofile behalten die Auswahl.',
+        snr: 'Das SNR wird jetzt entlang jeder Trajektorie in ihrer eigenen Subpixel-Spalte gelesen, für erkannte und gespeicherte Trajektorien gleichermaßen, und ist daher nicht mit Exporten von vor dieser Änderung vergleichbar.',
       },
     },
 
@@ -2262,7 +2487,7 @@ export default {
         sperm:
           'Sperm Metrics — Länge von Kopf, Mittelstück, Schwanz und gesamt, eine Zeile je Zelle. Jedes Bild wird mit seiner eigenen Pixelgröße umgerechnet (Spalte Pixel Size): Bei einem Olympus-cellSens-JPEG oder -TIFF wird sie beim Hochladen gelesen, der beim Export eingegebene Wert gilt für Bilder ohne eigene',
         microtubules:
-          'Microtubule Metrics + Channel Totals — Länge und Intensität je Kanal, eine Zeile je Einzelbild, Filament und Kanal',
+          'Microtubule Metrics + Channel Totals — Länge, Intensität je Kanal und bei Videos die Wachstumsrate seit der vorigen Beobachtung desselben Mikrotubulus (px/Einzelbild und µm/min), eine Zeile je Einzelbild, Filament und Kanal',
         microcapsule:
           'Microcapsule Metrics + Summary — eine Zeile je vollständiger Kapsel; angeschnittene Kapseln entfallen',
         neurite:
@@ -2284,6 +2509,9 @@ export default {
       exportNote: 'Eine fehlgeschlagene Teilstufe bricht den Export nicht ab.',
       exportNoteText:
         'Optionale Stufen enden mit einer Warnung, der Rest des Pakets entsteht trotzdem. Bei der Mikrotubuli-Intensität wird ein eingeschränkter Lauf zusätzlich im Paket selbst festgehalten — in metrics_status.json und am Anfang des Messwert-Leitfadens. Prüfen Sie das, bevor Sie sich auf ein Blatt verlassen.',
+      flatFieldNote: 'Auf ungleichmäßige Ausleuchtung korrigierte Intensitäten',
+      flatFieldNoteText:
+        'Wurde ein Video mit einer Referenzaufnahme einer fluoreszierenden Lösung hochgeladen, werden signalMinusBackground in Microtubule Metrics und intensity_minus_background in den Trajektorien- und Segmenttabellen der Kymographen durch die gemessene Ausleuchtung geteilt. Die Spalte flatFieldProfile (flat_field_profile in den Kymographentabellen) nennt das verwendete Profil und ist leer, wo nichts korrigiert wurde. Rohe Band- und Hintergrundwerte werden nie verändert.',
     },
 
     // Automatisierte Assays
@@ -2297,22 +2525,30 @@ export default {
           'Öffnen Sie Automatisierte Assays über das Menü unter Ihrem Profilbild',
         step2:
           'Ziehen Sie den Ordner mit den .nd2-Dateien auf die Seite oder nutzen Sie die Schaltfläche zur Ordnerauswahl',
+        channels:
+          'Wirft der Ordner Fragen zu seinen Kanälen auf, stellt ein Dialog sie direkt nach dem Hochladen; bis Sie antworten, läuft nichts. Ein Ordner ohne Fragen startet sofort. Kann der Server die Kanäle noch nicht lesen, sagt die Karte des Auftrags das, und der Lauf startet von selbst, oder die Karte bietet seine Fragen an, sobald er es kann',
         step3:
           'Warten Sie — Aufträge laufen nacheinander, und die Liste aktualisiert sich selbst, solange etwas läuft',
         step4:
-          'Laden Sie das ZIP herunter, oder verarbeiten Sie dieselben Dateien mit „Erneut ausführen“ ohne zweites Hochladen',
+          'Laden Sie das ZIP herunter, oder verarbeiten Sie dieselben Dateien mit „Erneut ausführen“ ohne zweites Hochladen. „Erneut ausführen“ liest den Ordner zuerst mit den Antworten, die der Auftrag schon hat; gibt es nichts weiter zu fragen, startet der Lauf sofort, sonst wird auf der Karte des Auftrags gefragt, und wenn die früheren Antworten nicht mehr passen, steht dort, warum',
       },
       results: 'Was Sie zurückbekommen',
       resultsList: {
-        csv: 'results.csv — eine Zeile je Mikrotubulus mit Länge, Intensität entlang des Filaments und dessen Hintergrund. Ist der Fluoreszenzkanal eine kurze Zeitreihe, hat jeder Mikrotubulus eine Zeile je Bild (Spalte tirf_frame)',
+        csv: 'results.csv — eine Zeile je Mikrotubulus des Hauptkanals mit Länge, Intensität entlang des Filaments und dessen Hintergrund. Ist der Fluoreszenzkanal eine kurze Zeitreihe, hat jeder Mikrotubulus eine Zeile je Bild (Spalte tirf_frame). Die Spalten 34–36 nennen den Kanal, aus dem die Intensitäten gelesen wurden, seinen Lösungskanal und dessen Datei',
         failures:
           'failures.csv — jede Vertiefung oder Position, die nicht erzeugt werden konnte, und warum. Sie wird immer geschrieben, auch wenn sie leer ist',
         focus:
           'focus_qc.csv — eine Zeile je Position mit einem Unschärfewert für den segmentierten und den gemessenen Kanal. results.csv trägt dasselbe Urteil je Filament',
         overlays:
-          'Zwei Überlagerungsbilder je Position: eines prüft die Segmentierung gegen ihre eigene Eingabe, das andere das Messband gegen das Signal',
+          'Überlagerungsbilder je Position: eines prüft die Segmentierung gegen ihre eigene Eingabe, und je gemessenem Kanal eines das Messband gegen das Signal',
         annotations:
           'Eine JSON-Datei je Position mit den verfolgten Mittellinien und ihren Längen',
+        perChannel:
+          'results_<KEY>.csv — eine weitere Tabelle für jeden weiteren gemessenen Kanal, etwa results_TIRF_640.csv für TIRF 640, mit denselben Zeilen in derselben Reihenfolge wie results.csv. Jeder Kanal wird entlang derselben verfolgten Filamente gelesen und nimmt den Lösungskanal seiner eigenen Wellenlänge; seine Unschärfewerte stehen in focus_qc_<KEY>.csv',
+        wells:
+          'wells.csv — eine Zeile je Aufnahme eines Wells: seine Dateien, Positionen und Bilder, ein fehlender Kanal und, falls es nicht gemessen wurde, warum',
+        runSettings:
+          'run_settings.json — was den Lauf bestimmt hat: die Rolle jedes Kanals und wer sie festgelegt hat, welche Tabelle welchen Kanal enthält, und jeder Hinweis auf der Karte',
       },
       focusNote:
         'Die Unschärfe-Markierung ist ein Hinweis — nichts wird verworfen.',
@@ -2320,10 +2556,18 @@ export default {
         'Sie misst, wie viel eines Bildes von Struktur eingenommen wird, die deutlich über dem Rauschen liegt; ein dicht bedecktes Feld kann daher auch unscharf bestehen. Sie irrt zugunsten des Behaltens, nicht des Verwerfens. Die Schwellen wurden an einer einzigen Aufnahme angepasst, daher wird eine andere Belichtung oder Kamera in der Spalte reason als out_of_calibration gemeldet — das ist eine Aussage über die Schwelle, nicht über Ihr Bild.',
       channelNote: 'IRM wird segmentiert, Fluoreszenz wird gemessen.',
       channelNoteText:
-        'Das Modell wurde auf IRM trainiert, daher werden die Filamente dort verfolgt und der Fluoreszenzkanal nur entlang dieser Spuren gelesen. Ein Well ohne IRM-Kanal wird als Fehler gemeldet statt aus etwas anderem segmentiert. Ein Well kann eine Datei mit allen drei Kanälen sein oder eine Datei je Kanal — diese werden anhand der Well-Bezeichnung im Dateinamen zusammengeführt.',
+        'Das Modell wurde auf IRM trainiert, daher werden die Filamente dort verfolgt und jeder Fluoreszenzkanal entlang dieser Spuren gelesen. Wofür ein Kanal dient, ergibt sich aus seinem Namen, geprüft gegen die optische Konfiguration und den Lichtweg des Mikroskops; die Reihenfolge von Kanälen und Dateien entscheidet nichts. Klärt das nicht alles, fragt die Seite direkt nach dem Hochladen, bevor etwas läuft: nach der Rolle eines Kanals (ein Name wie New, oder TIRF 488 über den IRM-Lichtweg aufgenommen), welcher Kanal in results.csv kommt, welcher Lösungskanal zu einem gemessenen Kanal gehört, welche Aufnahme eines doppelt aufgenommenen Wells zählt und ob ein Well, dem ein Kanal fehlt, gemessen wird. Hat ein Lauf eine eigene Voreinstellung (die niedrigste Wellenlänge für results.csv, kein Lösungskanal), ist sie vorausgewählt und als Vorschlag markiert. Die Antworten werden mit dem Auftrag gespeichert und bei jedem erneuten Lauf verwendet, solange der Ordner sie noch annimmt; „Später beantworten“ lässt den Auftrag warten. Ein Well ohne IRM-Kanal oder ohne den Hauptkanal kann nur ausgelassen werden, da sich davon nichts messen ließe: Die Seite bietet nur das an, und die Karte des Laufs nennt jedes Well, das eine Antwort ausgelassen hat. Ein Lauf ohne Rückfrage, etwa einer, dessen Upload-Optionen die Kanäle benannt haben, meldet ein solches Well als nicht gemessen, statt es aus etwas anderem zu segmentieren. Ein Well kann eine Datei mit allen Kanälen sein oder eine Datei je Kanal — diese werden anhand der Well-Bezeichnung im Dateinamen zusammengeführt.',
+      mainChannelNote:
+        'Bei mehreren Fluoreszenzkanälen wählen Sie, welcher in results.csv kommt.',
+      mainChannelNoteText:
+        'Jeder Fluoreszenzkanal wird gemessen, jeder in eine eigene Tabelle. results.csv, die Tabelle, die bestehende Skripte lesen, enthält den Kanal, den Sie nach dem Hochladen wählen; vorausgewählt ist die niedrigste Wellenlänge (TIRF 488 vor TIRF 640), und die Karte des Laufs nennt ihn. Einen Lösungskanal einer anderen Wellenlänge bekommt ein gemessener Kanal nur durch Ihre Antwort: Hat der Ordner Lösungskanäle, aber keinen seiner Wellenlänge, fragt die Seite, welcher zu ihm gehört, mit „keiner“ als Vorschlag. Ohne einen bleibt seine Lösungsspalte leer, und die Karte sagt es.',
       retentionNote: 'Uploads werden aufgeräumt, Ergebnisse nicht.',
       retentionNoteText:
-        'Eingabedateien werden entfernt, sobald ein Lauf sauber durchläuft, und eine Woche aufbewahrt, wenn nicht — genau der Lauf, den Sie wiederholen möchten. Das Ergebnis bleibt, bis Sie den Auftrag löschen.',
+        'Eingabedateien werden nach jedem Lauf 30 Tage aufbewahrt, sodass sich jeder Lauf ohne erneutes Hochladen wiederholen lässt. Ein Lauf behält sie, bis Sie ihn löschen, wenn er einen aufgenommenen Kanal nicht gemessen hat, wegen eines Kanals ohne Rolle angehalten wurde oder ein Well nicht gemessen hat, aus welchem Grund auch immer. Das Ergebnis bleibt, bis Sie den Auftrag löschen. Ein Auftrag, der auf Antworten zu seinen Kanälen wartet, behält seine Dateien ebenfalls 30 Tage, gezählt ab dem Hochladen oder der letzten Antwort; bleibt er unbeantwortet, läuft er ab, und der Ordner muss erneut hochgeladen werden.',
+      flatFieldNote:
+        'Ungleichmäßige Ausleuchtung wird standardmäßig korrigiert.',
+      flatFieldNoteText:
+        'Ein TIRF-Feld ist an den Rändern dunkler, daher misst der Lauf die Ausleuchtung aus seinem eigenen Lösungskanal und teilt signal_minus_background und net_mean_intensity dadurch; die Spalte flat_field_profile nennt das Profil, alle anderen Spalten bleiben roh. Ein Kanal ohne verwendbaren Lösungskanal bleibt unkorrigiert, und die Laufkarte sagt das. Schalten Sie „Ungleichmäßige Ausleuchtung korrigieren“ auf der Upload-Seite aus, um einfache Differenzen zu erhalten; „Erneut ausführen“ behält die Wahl bei.',
     },
 
     // Segmenter
@@ -2472,7 +2716,7 @@ export default {
         lostEdits: {
           symptom: 'Änderungen sind verschwunden',
           cause:
-            'Eine erneute Segmentierung ersetzt die Segmentierung des Bildes, und ein Klick in der Brotkrumennavigation wechselt, bevor das Speichern im Hintergrund zwingend abgeschlossen ist. Drücken Sie vor dem Verlassen Strg+S.',
+            'Der Wechsel zu einem anderen Bild speichert nicht, und eine erneute Segmentierung ersetzt die Segmentierung des Bildes. Drücken Sie Strg+S, bevor Sie weitergehen. Wurde ein Speichern abgelehnt, weil sich das Bild auf dem Server geändert hat, laden Sie es neu und wiederholen Sie die Änderung.',
         },
       },
       helpNote: 'Immer noch nicht gelöst?',
@@ -2754,6 +2998,9 @@ export default {
     },
   },
   contextMenu: {
+    propagateToImages: 'Auf andere Bilder übertragen…',
+    propagateSelectedToImages:
+      'Ausgewählte ({{count}}) auf andere Bilder übertragen…',
     propagateSelectedTracks: 'Ausgewählte Mikrotubuli übertragen ({{count}})',
     confirmPropagateSelected: '{{count}} ausgewählte Mikrotubuli übertragen?',
     propagateSelectedDescription:
@@ -3072,25 +3319,15 @@ export default {
     kymograph: {
       title: 'Kymograph',
       sourceChannel: 'Quellkanal',
-      tracked: '🔗 Über Frames hinweg verfolgt',
-      untracked: '⚠ Statische Linie (keine Verfolgung)',
       computing: 'Kymograph wird berechnet…',
       downloadPng: 'PNG',
-      downloadCsv: 'CSV',
       showKymograph: 'Kymograph anzeigen',
       axisTime: 'Zeit (Frames)',
       axisAlong: 'Entlang Mikrotubulus (px) →',
       zoomIn: 'Vergrößern',
       zoomOut: 'Verkleinern',
       fit: 'Einpassen',
-      zoomHint: 'ziehen zum Verschieben · Rad zum Zoomen',
       empty: 'Kymograph konnte nicht berechnet werden.',
-      velocityAnalysis: 'Geschwindigkeitsanalyse',
-      velocityHint:
-        'Findet bewegte Partikel und ihre Geschwindigkeiten. Dabei wird jedes Einzelbild erneut gelesen, was die Wartezeit etwa verdoppelt.',
-      velocityIdle:
-        'Die Geschwindigkeitsanalyse ist aus — ohne sie lädt das Kymograph schneller.',
-      analyseVelocities: 'Geschwindigkeiten analysieren',
       velocityComputing: 'Geschwindigkeiten werden analysiert…',
       widthLabel: 'Intensitätsbreite',
       widthHint:
@@ -3120,6 +3357,13 @@ export default {
         right: 'Erreicht das rechte Ende (läuft über den Mikrotubulus hinaus)',
         both: 'Erreicht beide Enden',
         none: 'Bleibt innerhalb des Mikrotubulus',
+      },
+      timeEdge: {
+        first:
+          'Erreicht das erste Bild (begann möglicherweise vor der Aufnahme)',
+        last: 'Erreicht das letzte Bild (läuft möglicherweise nach der Aufnahme weiter)',
+        both: 'Erreicht das erste und das letzte Bild',
+        none: 'Beginnt und endet innerhalb der Aufnahme',
       },
       noBlobs: 'Keine bewegten Partikel erkannt',
       velocityFailed: 'Geschwindigkeitserkennung fehlgeschlagen.',
@@ -3205,9 +3449,15 @@ export default {
   automatedEssays: {
     rerun: 'Erneut ausführen',
     rerunHint:
-      'Führt diesen Ordner erneut mit den bereits auf dem Server gespeicherten Dateien aus — kein erneutes Hochladen nötig.',
+      'Führt diesen Ordner erneut mit den bereits auf dem Server gespeicherten Dateien aus — kein erneutes Hochladen nötig. Hochgeladene Dateien bleiben nach einem Lauf 30 Tage lang gespeichert, und so lange, wie ein aufgenommener Kanal oder ein Well nicht gemessen wurde oder ein Kanal keine Rolle hat.',
     rerunStarted: 'Der Lauf wurde erneut in die Warteschlange gestellt.',
     rerunFailed: 'Der Lauf konnte nicht erneut gestartet werden.',
+    rerunNotMeasurable:
+      'Dieser Ordner kann nicht gemessen werden, daher wurde nichts gestartet; seine Karte nennt den Grund.',
+    rerunUnavailable:
+      'Der Analysedienst konnte den Ordner gerade nicht lesen; es wurde nichts gestartet und der Lauf bleibt unverändert. Versuchen Sie es später erneut.',
+    rerunInputGone:
+      'Die hochgeladenen Dateien sind nicht mehr gespeichert, daher kann dieser Ordner nicht erneut ausgeführt werden. Laden Sie ihn erneut hoch, um ihn zu messen.',
     rerunConfirm:
       'Diesen Ordner erneut ausführen? Es werden die bereits auf dem Server gespeicherten Dateien verwendet.',
     rerunConfirmReplace:
@@ -3223,6 +3473,9 @@ export default {
     filesSelected: '{{count}} .nd2-Datei(en) ausgewählt',
     clear: 'Leeren',
     uploadAndProcess: 'Hochladen & verarbeiten',
+    flatField: 'Ungleichmäßige Ausleuchtung korrigieren (Flat Field)',
+    flatFieldHint:
+      'Misst aus den Lösungsaufnahmen des Kanals, wie hell jede Stelle des Bildfelds beleuchtet ist, und teilt die hintergrundbereinigten Intensitäten durch dieses Profil, sodass ein Mikrotubulus in einer Ecke denselben Wert ergibt wie in der Mitte. Rohe Intensitätsspalten bleiben unverändert; ein Kanal ohne Lösungsaufnahmen wird nicht korrigiert.',
     uploading: 'Hochladen… {{percent}} %',
     jobStarted: 'Upload abgeschlossen – Verarbeitung gestartet',
     uploadFailed: 'Upload fehlgeschlagen',
@@ -3239,15 +3492,468 @@ export default {
       'Die gemeinsam genutzte GPU war während der gesamten Wartezeit belegt, daher lief dieser Durchlauf auf der CPU und dauerte länger. Es liegt kein Fehler vor, eine Meldung ist nicht nötig.',
     download: 'Herunterladen',
     delete: 'Löschen',
+    deleteConfirm:
+      'Diesen Lauf und seine hochgeladenen Dateien löschen? Das lässt sich nicht rückgängig machen.',
+    deleteConfirmKept:
+      'Der Lauf hat einen aufgenommenen Kanal oder ein Well nicht gemessen, und diese Dateien sind die einzige Kopie davon.',
+    deleteConfirmZip:
+      'Das Ergebnis-ZIP wird ebenfalls gelöscht; laden Sie es vorher herunter, wenn Sie es behalten möchten.',
     deleteFailed: 'Der Lauf konnte nicht gelöscht werden',
     noNd2Found: 'In diesem Ordner wurden keine .nd2-Aufnahmen gefunden',
     someIgnored:
       'Verwende {{kept}} von {{total}} Dateien (nur .nd2 wird verarbeitet)',
+    tooManyFiles:
+      '{{count}} Dateien ausgewählt, aber höchstens {{max}} können auf einmal hochgeladen werden. Laden Sie den Ordner in Teilen hoch.',
+    answerChannels: 'Beantworten',
+    awaitingChannels:
+      'Dieser Ordner braucht Antworten zu seinen Kanälen, bevor er gemessen werden kann. Bis Sie antworten, läuft nichts.',
+    stoppedForChannels:
+      'Dieser Lauf wurde angehalten, weil der Ordner Antworten zu seinen Kanälen braucht. Beantworten Sie die Fragen, um ihn zu starten; die hochgeladenen Dateien sind noch gespeichert.',
+    channelsAsked:
+      'Hochladen abgeschlossen — beantworten Sie die Fragen zu den Kanälen des Ordners, um den Lauf zu starten.',
+    notMeasurable:
+      'Hochladen abgeschlossen, aber dieser Ordner lässt sich nicht messen; seine Karte nennt den Grund.',
+    channelsPending:
+      'Hochladen abgeschlossen — der Server konnte die Kanäle des Ordners noch nicht lesen. Er versucht es weiter und startet den Lauf dann selbst oder fragt Sie auf der Karte des Auftrags.',
+    awaitingChannelsPending:
+      'Wartet, bis der Server die Kanäle des Ordners lesen kann. Der Lauf startet dann von selbst, oder Sie werden hier gefragt.',
+    channelsChanged:
+      'Die Fragen zu diesem Ordner haben sich seit seinem letzten Lauf geändert (die Analyse wurde aktualisiert). Beantworten Sie die neuen Fragen, um ihn erneut auszuführen; bis dahin läuft nichts.',
+    rerunChannelsAsked:
+      'Es wurde nichts gestartet: Der Ordner stellt jetzt Fragen zu seinen Kanälen. Beantworten Sie sie, um ihn erneut auszuführen.',
+    notice: {
+      unmeasured:
+        '{{channel}} wurde aufgenommen, aber nicht gemessen. Die Rohdaten bleiben erhalten, bis Sie den Lauf löschen.',
+      noSolution:
+        'Kein Lösungskanal für {{channel}}: Die Lösungsspalte ist leer, daher können seine Intensitäten nicht auf ungleichmäßige Ausleuchtung korrigiert werden.',
+      focusUncalibrated:
+        '{{channel}}: Die Fokusprüfung ist für diesen Kanal nicht kalibriert, nur Werte.',
+      saturated:
+        '{{channel}}: {{p}} % der Pixel unter Mikrotubuli sind gesättigt.',
+      noMicrotubules: 'Wells ohne Mikrotubuli ({{count}}): {{wells}}.',
+      layoutRefused:
+        'Kanäle ohne Rolle ({{count}}): {{channels}}. Sie brauchen eine, bevor dieser Ordner gemessen werden kann. Es wurde nichts gemessen; die Rohdaten bleiben erhalten.',
+      mainChannel:
+        'results.csv enthält {{channel}} ({{rule}}). Jeder weitere gemessene Kanal hat eine eigene Tabelle.',
+      wellsNotMeasured:
+        'Nicht gemessen, {{reason}}: {{wells}}. Die Rohdaten bleiben erhalten, bis Sie den Lauf löschen.',
+      flatField:
+        '{{channel}}: Intensitäten auf ungleichmäßige Ausleuchtung korrigiert anhand von {{solution}} (Aufnahmen: {{count}}, Ecken bei {{corner}} % der Mitte, Profil {{profile}}).',
+      flatNotApplied:
+        '{{channel}}: Intensitäten nicht auf ungleichmäßige Ausleuchtung korrigiert, {{reason}}.',
+      wellsSkipped:
+        'Wells, die nach Ihrer Antwort ausgelassen wurden ({{count}}): {{wells}}.',
+      answerNoLongerApplies:
+        'Eine frühere Antwort wurde nicht verwendet, weil der Ordner sie nicht mehr erfragt: {{reason}}.',
+    },
+    noticeRule: {
+      lowestWavelength: 'niedrigste Wellenlänge, ohne Nachfrage gewählt',
+      answer: 'Ihre Wahl',
+      memory: 'aus einem früheren Ordner übernommen',
+      onlyMeasurable:
+        'der einzige gemessene Kanal, den die gemessenen Wells haben',
+    },
+    wellReason: {
+      recordedTwice:
+        'zweimal aufgenommen, und niemand hat gewählt, welche Aufnahme zählt',
+      missingPart: 'ohne {{channels}}, das die anderen Wells haben',
+      filesDoNotFit:
+        'die Dateien lassen sich nicht zu einer Aufnahme zusammensetzen oder zeigen andere Positionen oder eine andere Bildgröße',
+      untimed:
+        'mehrfach aufgenommen, und die Dateien lassen sich nicht nach Aufnahmezeit zuordnen (keine verwendbare Zeit in {{files}})',
+      framesDiffer: 'die gemessenen Kanäle haben unterschiedlich viele Bilder',
+      unreadable:
+        'eine Datei ließ sich nicht lesen, oder die Dateien zeigen nicht dieselben Stellen',
+      segmentationFailed:
+        'die Segmentierung ist an jeder Position fehlgeschlagen',
+      other: 'aus einem anderen Grund',
+    },
+    flatReason: {
+      noSolution: 'es gibt keinen Lösungskanal',
+      weakSolution:
+        'die Lösungsaufnahmen sind für ein verlässliches Profil zu dunkel: ein kleiner Fehler im Kamera-Offset würde es verzerren',
+      badFit:
+        'die Lösungsaufnahmen ergeben kein brauchbares Ausleuchtungsprofil',
+      notSmooth:
+        'die Lösungsaufnahmen sind nicht glatt (eine Blase, ein Rand oder Schmutz)',
+      saturated: 'die Lösungsaufnahmen sind gesättigt (überbelichtet)',
+      offsetMismatch:
+        'die Lösungsaufnahmen wurden mit einer anderen Kameraeinstellung aufgenommen',
+      otherLine:
+        'der dafür gewählte Lösungskanal nennt nicht dieselbe Laserlinie',
+      other: 'die Lösungsaufnahmen waren nicht verwendbar',
+    },
+    answerReason: {
+      roleByRule:
+        'die Rolle von {{target}}, Antwort „{{answer}}“; die Regeln legen sie jetzt fest',
+      oneMainChannel:
+        'der Hauptkanal, Antwort „{{answer}}“; {{main}} ist jetzt der einzige gemessene Kanal, den die gemessenen Wells haben',
+      partnerByRule:
+        'der Lösungskanal zu {{target}}, Antwort „{{answer}}“; die Regeln ordnen ihm jetzt {{solution}} zu',
+      noPartner:
+        'der Lösungskanal zu {{target}}, Antwort „{{answer}}“; nach den Regeln hat er jetzt keinen',
+      notMeasured:
+        'der Lösungskanal zu {{target}}, Antwort „{{answer}}“; {{target}} wird nicht mehr gemessen',
+      wellComplete:
+        'Well {{target}}, Antwort „{{answer}}“; ihm fehlt kein Kanal mehr, den der Lauf liest, daher wird es nicht ausgelassen',
+      wellRefused:
+        'Well {{target}}, Antwort „{{answer}}“; das Well kann nicht gemessen werden (siehe die Zeile zu nicht gemessenen Wells)',
+      notAsked: '{{question}} {{target}}, Antwort „{{answer}}“',
+    },
+    channels: {
+      title: 'Kanäle von {{name}}',
+      titleUnnamed: 'Kanäle des hochgeladenen Ordners',
+      intro:
+        'Beantworten Sie diese Fragen zu den Kanälen des Ordners. Der Lauf startet, sobald nichts mehr offen ist; bis dahin wird nichts gemessen.',
+      nextRound:
+        'Ihre Antworten haben die vorigen Fragen geklärt; diese folgen daraus.',
+      loading: 'Ordner wird gelesen…',
+      colChannel: 'Kanal',
+      colRole: 'Rolle',
+      roleOpen: 'noch offen',
+      role: {
+        trace: 'Verfolgung (darauf werden die Mikrotubuli gefunden)',
+        measure: 'Messung (Intensität unter den Mikrotubuli)',
+        solution: 'Lösung (Signal in der Lösung)',
+        skip: 'auslassen (nicht verwendet)',
+      },
+      by: {
+        rule: 'aus dem Namen',
+        user: 'Ihre Antwort',
+        memory: 'gemerkt',
+        default: 'Standard',
+      },
+      reason: {
+        unknown: 'der Name sagt nicht, was er ist',
+        two_roles: 'der Name nennt mehr als eine Rolle',
+        conflict_config: 'Name und optische Konfiguration widersprechen sich',
+        conflict_light: 'Name und Lichtweg widersprechen sich',
+        conflict_wavelength: 'Name und Anregungswellenlänge widersprechen sich',
+        two_trace: 'mehr als ein Kanal sieht wie der Verfolgungskanal aus',
+        no_trace: 'kein Kanal wurde als Verfolgungskanal erkannt',
+        twice_in_file:
+          'er ist in einer Datei zweimal aufgenommen und kann nur ausgelassen werden',
+        only_refused_wells:
+          'nur Wells, deren Dateien nicht lesbar sind oder keine gemeinsame Aufnahme ergeben, enthalten ihn; kein gemessenes Well hat ihn, er kann nur ausgelassen werden',
+        other: 'seine Rolle ist nicht klar',
+      },
+      q1: 'Was ist {{name}}?',
+      q2: 'Welcher Kanal kommt in results.csv? Jeder weitere gemessene Kanal bekommt eine eigene Tabelle.',
+      q3: 'Welcher Lösungskanal gehört zu {{channel}}?',
+      q3None: 'keiner (die Lösungsspalte bleibt leer)',
+      q5: 'Well {{well}} wurde mehrmals aufgenommen. Welche Aufnahme zählt?',
+      q5Recording: 'Aufnahme {{n}}',
+      q5Both: 'beide',
+      q5Detail: '{{time}} · Positionen: {{positions}} · {{files}}',
+      timeUnknown: 'Zeit nicht aufgezeichnet',
+      q6: 'Well {{well}} fehlt {{channels}}.',
+      q6Measure: 'messen, was vorhanden ist',
+      q6Skip: 'das Well nicht messen',
+      q6TraceMissing:
+        'Ohne einen Kanal, auf dem die Mikrotubuli gefunden werden, kann das Well nur ungemessen bleiben.',
+      q6MainMissing:
+        'Ohne {{channel}}, den Hauptkanal (den in results.csv), kann das Well nur ungemessen bleiben.',
+      allWells: 'Alle {{count}} Wells:',
+      suggested: {
+        lowestWavelength: 'Vorschlag: niedrigste Wellenlänge',
+        noSolution: 'Vorschlag: kein Lösungskanal',
+        other: 'Vorschlag',
+      },
+      submit: 'Antworten senden',
+      later: 'Später beantworten',
+      started: 'Antworten gespeichert — der Lauf wurde gestartet.',
+      invalid: 'Diese Antworten passen nicht zu diesem Ordner:',
+      failed:
+        'Die Antworten konnten nicht gespeichert werden. Versuchen Sie es erneut.',
+      unavailable:
+        'Der Ordner kann gerade nicht gelesen werden. Versuchen Sie es später; der Auftrag wartet weiter.',
+      inputGone:
+        'Die hochgeladenen Dateien sind nicht mehr gespeichert, daher lassen sich die Fragen nicht beantworten.',
+      changed:
+        'Dieser Auftrag hat sich inzwischen geändert. Schließen Sie dieses Fenster und öffnen Sie es erneut.',
+      questionsChanged:
+        'Die Fragen zu diesem Ordner haben sich geändert, seit sie gestellt wurden (die Analyse wurde aktualisiert). Bitte beantworten Sie die neuen:',
+      nothingToAsk:
+        'Der Lauf hat wegen Fragen zu den Kanälen angehalten, aber der erneut gelesene Ordner stellt keine. Führen Sie ihn erneut aus: Der Lauf liest den Ordner neu.',
+      answersIgnored:
+        'Der Analysedienst hat den Lauf ohne Ihre Antworten übernommen (er ist älter als die Kanalfragen), daher ist der Auftrag als fehlgeschlagen markiert. Führen Sie ihn erneut aus, sobald der Dienst aktualisiert ist.',
+      startedNoQuestions:
+        'Der Server hat die Kanäle des Ordners gelesen: Es gibt nichts zu beantworten, und der Lauf hat begonnen.',
+    },
+    error: {
+      emptyOutput:
+        'Der Lauf endete, ohne dass in results.csv etwas gemessen wurde, daher wurde nichts verpackt. Führen Sie ihn erneut aus — die hochgeladenen Dateien sind noch gespeichert.',
+      channelsExpired:
+        'Die Fragen zu den Kanälen dieses Ordners wurden nicht beantwortet, bevor seine hochgeladenen Dateien abliefen; sie wurden gelöscht. Laden Sie den Ordner erneut hoch, um ihn zu messen.',
+      channelsUnread:
+        'Der Server konnte die Kanäle dieses Ordners 6 Stunden lang nicht lesen, daher wurde nichts ausgeführt. Versuchen Sie es mit „Erneut ausführen“ noch einmal; die hochgeladenen Dateien sind noch gespeichert.',
+      answersIgnored:
+        'Der Analysedienst hat diesen Lauf ohne Ihre Antworten zu den Kanälen übernommen (er ist älter als die Fragen), daher wird sein Ergebnis nicht verwendet. Führen Sie ihn erneut aus, sobald der Dienst aktualisiert ist.',
+    },
     status: {
       queued: 'In Warteschlange',
       running: 'Verarbeitung',
       completed: 'Abgeschlossen',
       failed: 'Fehlgeschlagen',
+      awaiting_channels: 'Wartet auf Antworten',
+      readingChannels: 'Liest Kanäle',
+    },
+  },
+  kymographEditor: {
+    openFromVideoEditor: 'Kymographen',
+    viewer: {
+      panHint:
+        'Scrollen zum Zoomen · leere Fläche ziehen (Werkzeug Auswählen) oder mit der mittleren Maustaste ziehen zum Verschieben',
+    },
+    source: {
+      auto: 'Automatisch',
+      edited: 'Bearbeitet',
+      manual: 'Manuell',
+    },
+    overlay: {
+      trajectoryTitle: 'Trajektorie {{n}} ({{source}})',
+      changedFrame: 'Der Mikrotubulus hat sich in diesem Frame verändert',
+      extendFromEnd:
+        'Klicken, um die Trajektorie von diesem Ende aus zu verlängern',
+    },
+    metrics: {
+      title: 'Messwerte',
+      colSource: 'Quelle',
+      pending: 'Wird aktualisiert…',
+      unmeasured:
+        'Nicht gemessen: weniger als 2 Punkte liegen auf aktuellen Frames.',
+      empty: 'Keine Trajektorien auf diesem Kymograph.',
+    },
+    trackList: {
+      empty:
+        'Dieses Video hat keine verfolgten Mikrotubuli. Mit „Kymograph anzeigen“ auf einer Polylinie im Video-Editor sehen Sie eine nicht verfolgte.',
+      edited: 'Bearbeitet',
+      needsReview: 'Zu prüfen',
+      frames: 'Frames {{first}}–{{last}}',
+      untracked: 'Nicht verfolgte Polylinie · Frame {{frame}}',
+      untrackedNoFrame: 'Nicht verfolgte Polylinie',
+      orphansTitle: 'Verwaiste Bearbeitungen',
+      orphansHint:
+        'Diese gespeicherten Trajektorien haben ihren Mikrotubulus verloren, als das Video neu verfolgt wurde. Hängen Sie sie an den geöffneten Mikrotubulus an oder löschen Sie sie. Sie werden nicht exportiert.',
+      orphanSummary:
+        '{{channel}} · Trajektorien: {{count}} · ab Frame {{frame}}',
+      orphanSummaryFrameDeleted:
+        '{{channel}} · Trajektorien: {{count}} · ab einem gelöschten Frame',
+      attachHere: 'An {{label}} anhängen',
+      attachBlocked:
+        '{{label}} hat auf {{channel}} bereits gespeicherte Trajektorien',
+      attachDirty:
+        'Speichern Sie Ihre Änderungen zuerst oder machen Sie sie rückgängig',
+      attachPending:
+        'Das Video wird noch segmentiert oder verfolgt. Diese Trajektorien können von selbst zu ihrem Mikrotubulus zurückkehren. Anhängen lassen sie sich, sobald das abgeschlossen ist; laden Sie diese Seite dann neu.',
+      delete: 'Löschen',
+      confirmDeleteTitle: 'Diese verwaisten Trajektorien löschen?',
+      confirmDeleteBody:
+        'Sie werden für alle in diesem Projekt entfernt. Dies kann nicht rückgängig gemacht werden.',
+    },
+    unsaved: {
+      title: 'Änderungen an den Trajektorien speichern?',
+      description:
+        'Die Trajektorien auf diesem Kymograph haben ungespeicherte Änderungen. Wenn Sie ohne Speichern fortfahren, gehen sie verloren.',
+      saveAndContinue: 'Speichern und fortfahren',
+      discard: 'Änderungen verwerfen',
+    },
+    conflict: {
+      title: 'Jemand anderes hat diese Trajektorien geändert',
+      body: 'Ein anderer Benutzer hat diesen Kymograph gespeichert, nachdem Sie ihn geöffnet haben. Laden Sie neu, um seine Version zu sehen; Ihre ungespeicherten Änderungen hier werden verworfen.',
+      geometryTitle: 'Der Mikrotubulus hat sich im Video geändert',
+      geometryBody:
+        'Der Mikrotubulus hat sich im Video geändert, nachdem dieser Kymograph geladen wurde. Laden Sie neu, um den aktuellen Kymograph zu sehen; Ihre ungespeicherten Änderungen hier werden verworfen.',
+      keepEditing: 'Weiter bearbeiten',
+      reload: 'Neu laden',
+      leftBehind:
+        'Die letzte Änderung an Trajektorien, die Sie vor dem Verlassen dieses Kymographen vorgenommen haben, konnte nicht gespeichert werden.',
+      existsTitle: 'Dieser Mikrotubulus hat bereits gespeicherte Trajektorien',
+      existsBody:
+        'Hängen Sie die verwaisten Trajektorien an einen Mikrotubulus an, der auf diesem Kanal keine hat, oder löschen Sie zuerst einen der Sätze.',
+      orphanTitle: 'Diese verwaisten Trajektorien haben sich geändert',
+      orphanBody:
+        'Jemand hat sie geändert oder gelöscht, nachdem diese Seite sie aufgelistet hat, oder sie sind zu ihrem Mikrotubulus zurückgekehrt. Laden Sie die Liste neu, um sie im aktuellen Zustand zu sehen; der hier geöffnete Kymograph behält seine Änderungen.',
+      orphanHoldsTrack:
+        'Frühere Bearbeitungen dieses Mikrotubulus in diesem Kanal stehen unter Verwaiste Bearbeitungen. Hängen Sie sie hier an (machen Sie Ihre Änderungen zuerst rückgängig) oder löschen Sie sie, und versuchen Sie es dann erneut. Ihre ungespeicherten Änderungen bleiben erhalten.',
+      orphanedMeanwhile:
+        'Nicht übernommen: Kein Mikrotubulus im Video passt mehr zu diesen Trajektorien, daher stehen sie jetzt unter Verwaiste Bearbeitungen. Hängen Sie sie dort an einen Mikrotubulus an, oder löschen Sie sie.',
+    },
+    shortcuts: {
+      categories: {
+        tools: 'Werkzeuge',
+        edit: 'Bearbeiten',
+        view: 'Ansicht',
+        navigation: 'Navigation',
+      },
+      select: 'Trajektorien und Stützpunkte auswählen',
+      draw: 'Trajektorie zeichnen: Klicken fügt Punkte hinzu, Doppelklick oder Eingabe beendet sie. Beginnen Sie an einem Ende der ausgewählten Trajektorie, um sie zu verlängern',
+      split:
+        'Teilen: Trajektorie anklicken, dann zwei Punkte einer Linie quer darüber',
+      merge:
+        'Verbinden: einen Punkt auf einer Trajektorie anklicken, dann auf einer anderen',
+      deleteTrajectory: 'Ausgewählte Trajektorie löschen',
+      deleteVertex: 'Stützpunkt löschen',
+      insertVertex: 'Stützpunkt in die ausgewählte Trajektorie einfügen',
+      undo: 'Rückgängig',
+      redo: 'Wiederholen',
+      save: 'Speichern',
+      prevTrack: 'Vorheriger Mikrotubulus',
+      nextTrack: 'Nächster Mikrotubulus',
+      finishDraft: 'Gezeichnete Trajektorie oder Verlängerung abschließen',
+      cancel: 'Zeichnen, Verbinden oder Schneiden abbrechen',
+      rightClickVertex: 'Rechtsklick auf einen Stützpunkt',
+      shiftClickSegment: 'Umschalt+Klick auf ein Segment',
+      deleteTool:
+        'Löschwerkzeug: eine Trajektorie anklicken, um sie zu löschen',
+      cycleTools: 'Nächstes Werkzeug',
+      cycleToolsBack: 'Vorheriges Werkzeug',
+      zoomIn: 'Vergrößern',
+      zoomOut: 'Verkleinern',
+      fit: 'Einpassen',
+      toggleTrajectories: 'Trajektorien ein- oder ausblenden',
+      help: 'Tastenkürzel anzeigen',
+      footerNote:
+        'Diese Tastenkürzel gelten im Kymograph-Editor, solange Sie nicht in ein Feld tippen oder aus einer geöffneten Liste wählen.',
+    },
+    rail: {
+      select: 'Auswählen',
+      draw: 'Trajektorie zeichnen',
+      split: 'Teilen',
+      merge: 'Verbinden',
+      delete: 'Trajektorie löschen',
+    },
+    sidebar: {
+      trajectories: 'Trajektorien',
+    },
+    trajectories: {
+      hide: 'Trajektorien ausblenden',
+      show: 'Trajektorien einblenden',
+      hiddenNote:
+        'Die Trajektorien sind ausgeblendet. Mit {{key}} oder dem Auge blenden Sie sie wieder ein; die Wahl eines Werkzeugs blendet sie ebenfalls ein. Bis dahin warten Entf, Rückgängig und Wiederholen.',
+      historyHidden:
+        'Blenden Sie die Trajektorien ein, um rückgängig zu machen oder zu wiederholen',
+    },
+    display: {
+      autoHint:
+        'Passt Min und Max an diesen Kymographen an, wie Auto in ImageJ. Erneutes Drücken sättigt stärker.',
+      windowUnavailable:
+        'Min und Max brauchen die Rohintensitäten des Kymographen, die dieser Server noch nicht sendet. Helligkeit und Kontrast wirken weiterhin.',
+      windowFailed:
+        'Die Rohintensitäten dieses Kymographen konnten nicht gelesen werden, daher sind Min und Max nicht verfügbar. Helligkeit und Kontrast wirken weiterhin.',
+    },
+    modeInstructions: {
+      select: {
+        select:
+          'Klicken Sie eine Trajektorie an, um sie auszuwählen; ziehen Sie ihre Punkte, um sie zu verschieben',
+        vertices:
+          'Umschalt+Klick auf die ausgewählte Trajektorie fügt einen Punkt hinzu; Rechtsklick auf einen Punkt löscht ihn',
+      },
+      draw: {
+        start: 'Klicken Sie, um den ersten Punkt zu setzen',
+        extend:
+          'Oder klicken Sie auf ein Ende der ausgewählten Trajektorie, um sie von dort zu verlängern',
+        next: 'Klicken Sie, um Punkte hinzuzufügen',
+        finish: 'Doppelklick oder Enter beendet; Esc bricht ab',
+      },
+      split: {
+        select: '1. Klicken Sie eine Trajektorie an, um sie auszuwählen',
+        first: '2. Klicken Sie, wo die Schnittlinie beginnt',
+        second:
+          '3. Klicken Sie, wo sie endet: Die Trajektorie wird geteilt, wo die Linie sie kreuzt',
+        cancel: 'Esc geht einen Schritt zurück',
+      },
+      merge: {
+        first: '1. Klicken Sie auf einen Punkt einer Trajektorie',
+        second:
+          '2. Klicken Sie auf einen Punkt der anderen: Die frühere bleibt bis zu ihrem Punkt, die spätere ab ihrem Punkt',
+        cancel: 'Esc bricht ab',
+      },
+      delete: {
+        click: 'Klicken Sie eine Trajektorie an, um sie zu löschen',
+        undo: 'Strg+Z holt sie zurück',
+      },
+    },
+    statusBar: {
+      trajectories: 'Trajektorien:',
+      points: 'Punkte:',
+      selected: 'Ausgewählt:',
+      hidden: 'Trajektorien ausgeblendet',
+    },
+    header: {
+      backToProject: 'Zurück zum Projekt',
+      videoEditor: 'Video-Editor',
+      previousTrack: 'Vorheriger Mikrotubulus',
+      nextTrack: 'Nächster Mikrotubulus',
+      previous: 'Vorheriger',
+      next: 'Nächster',
+      position: 'Mikrotubulus {{current}} von {{total}}',
+      goToTrack: 'Zu Mikrotubulus springen (1–{{total}})',
+      saved: 'Gespeichert',
+      unsaved: 'Ungespeicherte Änderungen',
+      saving: 'Wird gespeichert…',
+      readOnly: 'Nur lesen: nicht verfolgte Polylinie',
+      save: 'Speichern',
+      undo: 'Rückgängig',
+      redo: 'Wiederholen',
+      revert: 'Auf automatisch zurücksetzen',
+      revertTitle: 'Auf automatische Erkennung zurücksetzen?',
+      revertBody:
+        'Damit werden die gespeicherten Trajektorien dieses Mikrotubulus auf diesem Kanal für alle im Projekt gelöscht und ungespeicherte Änderungen hier verworfen. Der Kymograph kehrt zur automatischen Erkennung zurück.',
+      redetect: 'Neu erkennen',
+      redetectTitle:
+        'Trajektorien durch eine neue automatische Erkennung ersetzen?',
+      redetectBody:
+        'Jede Trajektorie auf diesem Kymograph wird ersetzt. Mit Strg+Z können Sie das rückgängig machen.',
+      redetecting: 'Erkennung läuft…',
+      detection: 'Erkennung',
+      minIntensityRedetect: 'Wirkt beim „Neu erkennen“.',
+      tools: 'Trajektorien-Werkzeuge',
+      downloadMatrix: 'Intensitäts-CSV',
+      downloadTracksMeasuring:
+        'Verfügbar, sobald die Trajektorien neu gemessen sind',
+    },
+    page: {
+      loading: 'Mikrotubuli werden geladen…',
+      loadFailed: 'Die Mikrotubuli dieses Videos konnten nicht geladen werden.',
+      trackGone:
+        'Dieser Mikrotubulus ist nicht mehr im Video (es wurde neu verfolgt).',
+      saved: 'Trajektorien gespeichert',
+      saveFailed: 'Speichern fehlgeschlagen. Ihre Änderungen sind noch da.',
+      transientBanner:
+        'Diese Polylinie wird nicht über Frames hinweg verfolgt. Sie können ihren Kymograph ansehen, ihre Trajektorien aber nicht speichern.',
+      pointsDropped:
+        'Punkte auf gelöschten Frames wurden aus den Trajektorien entfernt (Anzahl Frames: {{count}}).',
+    },
+    review: {
+      banner:
+        'Seit dem Speichern dieser Trajektorien geänderte Frames: {{count}}. Prüfen Sie sie und klicken Sie dann auf Übernehmen. Speichern markiert sie ebenfalls als geprüft.',
+      accept: 'Übernehmen',
+      acceptDisabled:
+        'Speichern Sie Ihre Änderungen zuerst oder machen Sie sie rückgängig',
+      acceptWaitsForImage:
+        'Warten Sie, bis das Kymographenbild aktualisiert ist',
+      accepted: 'Als geprüft markiert',
+    },
+    refusal: {
+      min_vertices: 'Eine Trajektorie braucht mindestens 2 Punkte.',
+      not_increasing: 'Jeder Punkt muss zeitlich nach dem vorherigen liegen.',
+      not_earlier:
+        'Beim Verlängern des Anfangs einer Trajektorie muss jeder Punkt zeitlich vor dem vorherigen liegen.',
+      duplicate_row: 'Auf diesem Frame gibt es bereits einen Punkt.',
+      outside_span:
+        'Klicken Sie mit gedrückter Umschalttaste zwischen zwei Punkte der ausgewählten Trajektorie.',
+      too_many_points:
+        'Diese Trajektorie hat bereits die Höchstzahl an Punkten ({{max}}).',
+      too_many_trajectories:
+        'Dieser Kymograph hat bereits die Höchstzahl an Trajektorien ({{max}}).',
+      same_time_index:
+        'Zwei Punkte auf demselben Frame lassen sich nicht verbinden.',
+      endpoint: 'Eine Trajektorie lässt sich nicht an ihrem Ende teilen.',
+      no_crossing:
+        'Die Linie kreuzt die ausgewählte Trajektorie nicht. Klicken Sie zwei Punkte auf beiden Seiten von ihr.',
+      not_found: 'Diese Trajektorie existiert nicht mehr.',
+      piece_dropped: 'Ein Stück mit weniger als 2 Punkten wurde entfernt.',
     },
   },
   segmenter: {
@@ -3365,6 +4071,31 @@ export default {
       delete: 'Polygon löschen',
     },
   },
+  kymographProject: {
+    view: { label: 'Anzeigen', frames: 'Frames', kymographs: 'Kymographen' },
+    channel: 'Kanal',
+    loading: 'Kymographen werden geladen…',
+    section: {
+      frames: 'Frames: {{count}}',
+      microtubules: 'Mikrotubuli: {{count}}',
+      microtubulesUnknown: 'Mikrotubuli: –',
+      edited: 'Bearbeitet: {{count}}',
+      needsReview: 'Zu prüfen: {{count}}',
+      channelMissing:
+        'Dieses Video hat keinen Kanal {{channel}}; angezeigt wird {{fallback}}.',
+      empty: 'Dieses Video hat keine verfolgten Mikrotubuli.',
+      loadFailed: 'Die Mikrotubuli dieses Videos konnten nicht geladen werden.',
+      retry: 'Erneut versuchen',
+      showMore: 'Mehr anzeigen ({{count}})',
+    },
+    card: {
+      open: '{{label}} im Kymograph-Editor öffnen',
+      pending: 'Wird erstellt…',
+      unavailable: 'Keine Vorschau',
+      edited: 'Bearbeitet',
+      needsReview: 'Zu prüfen',
+    },
+  },
   admin: {
     navLabel: 'Administration',
     usersTitle: 'Registrierte Benutzer',
@@ -3381,6 +4112,7 @@ export default {
       'Administratorkonten können nicht übernommen werden.',
     impersonateFailed: 'Anmeldung als dieser Benutzer nicht möglich.',
     loadUsersFailed: 'Die Benutzerliste konnte nicht geladen werden.',
+    moduleToggleFailed: 'Der Modulzugriff konnte nicht geändert werden.',
     noUsersFound: 'Kein Benutzer entspricht dieser Suche.',
     pageOf: 'Seite {{page}} von {{total}}',
     nextPage: 'Weiter',

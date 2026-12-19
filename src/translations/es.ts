@@ -185,6 +185,9 @@ export default {
       lukasContribution:
         'por contribuir con el módulo completo de segmentación de cicatrización de heridas a esta plataforma.',
       visitPage: 'Visitar página',
+      // Heading only: the e-INFRA CZ formula itself is shown in English
+      // in every locale (src/lib/einfraAcknowledgement.ts).
+      computeLabel: 'Recursos computacionales',
     },
     cta: {
       title: 'Traiga sus propias imágenes.',
@@ -265,8 +268,9 @@ export default {
       uploadedTodayDesc: 'Imágenes de microscopía',
       storageUsed: 'Almacenamiento usado',
       totalSpaceUsed: 'Espacio total usado',
-      incompleteWarning:
-        'Las estadísticas pueden estar incompletas — no se pudo cargar {{count}} proyecto(s)',
+      averagePerImage: '~{{size}} MB por imagen',
+      loadFailed:
+        'No se pudieron cargar las estadísticas. Recarga la página para intentarlo de nuevo.',
     },
     completed: 'Completado',
     processing: 'Procesando',
@@ -290,6 +294,8 @@ export default {
     pixelSizeUnset: 'sin definir',
     pixelSizeHint:
       'Las imágenes de entre 0,64 y 2,56 µm/px se remuestrean a los 1,28 µm/px con los que se validó el modelo de desintegración de esferoides; las demás se segmentan tal como se subieron, y las imágenes de 2048 × 2048 a 1,28 µm/px no necesitan nada. Se aplica a las segmentaciones nuevas.',
+    pixelSizeHintFilopodia:
+      'MEDUSA reescala cada fotograma a 0,0968 µm/px, la escala de entrenamiento. Si el TIFF de la película indica el tamaño de píxel, se usa por fotograma; este valor es el respaldo. Los fotogramas sin tamaño de píxel no se segmentan.',
     pixelSizeInvalid:
       'Introduzca un tamaño de píxel entre {{min}} y {{max}} µm/px, o deje el campo vacío.',
     pixelSizeUpdated:
@@ -310,6 +316,7 @@ export default {
       microtubules: 'Microtúbulos',
       microcapsule: 'Microcápsulas',
       neurite: 'Neuritas y somas',
+      filopodia: 'MEDUSA',
     },
     projectNamePlaceholder: 'ej. Células HeLa, placa 3',
     projectDescPlaceholder: 'ej. Cribado de resistencia, curva de 48 h',
@@ -469,6 +476,50 @@ export default {
       confirm: 'Registrar y subir',
       decline: 'Subir sin registrar',
     },
+    flatField: {
+      label: 'Corregir la iluminación desigual (flat field)',
+      help: 'La iluminación TIRF es más intensa en el centro del campo que en los bordes, así que el mismo microtúbulo se ve más brillante en el centro. Elige una imagen de una solución fluorescente tomada con los mismos ajustes: las intensidades con el fondo restado de las tablas exportadas se dividen entonces por su perfil de iluminación. Las columnas sin procesar, las imágenes mostradas y la segmentación no cambian. El propio vídeo no sirve de referencia: un fotograma TIRF sin procesar es sobre todo offset de la cámara, por lo que parece uniforme aunque la iluminación no lo sea.',
+      pick: 'Elegir archivos de referencia',
+      pickHint:
+        'Un .nd2 o .tif de solución fluorescente por canal fluorescente, emparejado por línea láser (p. ej. 488) o longitud de onda. Un .tif de un solo canal indica su línea en el nombre del archivo (InSol 488.tif). El IRM nunca se corrige.',
+      remove: 'Quitar {{name}}',
+      needReference:
+        'Elige un archivo de referencia o desactiva la corrección.',
+      stillImages:
+        'Solo se corrigen vídeos y pilas (.nd2, .tif de varias páginas); las imágenes sueltas se suben tal cual.',
+      tooLarge:
+        '{{name}} supera 1 GB; una referencia de solución tiene pocos fotogramas.',
+      tooMany: 'Como máximo {{max}} archivos de referencia.',
+      wrongType: '{{name}}: una referencia debe ser un archivo .nd2 o .tif.',
+      applied:
+        '{{file}}: las intensidades de {{channels}} se corregirán por la iluminación desigual.',
+      notApplied:
+        '{{file}}: {{channel}} no se corregirá por la iluminación desigual, {{reason}}.',
+      reason: {
+        noReference: 'ningún archivo de referencia le corresponde',
+        ambiguous:
+          'le corresponde más de una referencia: suba una sola imagen de solución de su línea láser',
+        unreadable: 'no se pudo leer el archivo de referencia',
+        sizeMismatch: 'la referencia tiene otro tamaño de fotograma',
+        unsupportedData: 'sus fotogramas no son valores brutos de la cámara',
+        noPlanes: 'no hay fotograma para estimar el offset de la cámara',
+        weakReference:
+          'la referencia es demasiado tenue para un perfil fiable: un pequeño error en el offset de la cámara lo distorsionaría',
+        badFit: 'la referencia no da un perfil de iluminación utilizable',
+        otherLine: 'la referencia es de otra línea láser',
+        irmChannel: 'su archivo lo registra en la trayectoria de luz IRM',
+        lineConflict:
+          'el nombre de un canal y la línea láser que guarda su archivo no coinciden',
+        notSmooth:
+          'la referencia no es lisa (una burbuja, un borde o suciedad)',
+        saturated: 'la referencia está saturada (sobreexpuesta)',
+        offsetMismatch:
+          'la referencia se adquirió con otro ajuste de la cámara',
+        other: 'no se pudo construir el perfil',
+      },
+      timeApart:
+        '{{file}}: la referencia de {{channel}} se adquirió a {{hours}} h del vídeo. Si el microscopio se realineó entre medias, adquiere una nueva.',
+    },
     projectRequired:
       'Debes seleccionar un proyecto antes de poder subir imágenes',
     pending: 'Pendiente',
@@ -523,6 +574,7 @@ export default {
           'Corrigiendo la deriva (posición {{index}}/{{total}})',
         position: 'Posición {{index}}/{{total}}',
         generatingThumbnail: 'Generando miniatura',
+        flatField: 'Construyendo el perfil de iluminación',
         persistingPositions: 'Guardando posiciones',
         videoReady: 'Vídeo listo',
       },
@@ -685,6 +737,11 @@ export default {
           description:
             'Segmentación clásica, sin entrenamiento, de neuritas y somas para imágenes de fluorescencia en las que la célula solo se ve al tomar varios canales juntos. Usted marca los canales antes de segmentar; cada uno se normaliza a su propio ruido y se fusionan en una sola imagen en escala de grises. Las neuritas salen de un filtro de crestas de Meijering y los somas de una prueba de anchura y forma. Se ejecuta en la CPU en aproximadamente un segundo por fotograma de 1024 × 1024. Los somas tenues y difusos solo se encuentran algunas veces: revíselos en el editor.',
         },
+        medusa: {
+          name: 'MEDUSA (filopodia)',
+          description:
+            'Segmentación y seguimiento de filopodios (acceso restringido)',
+        },
       },
     },
     detectHoles: 'Detectar Agujeros',
@@ -726,6 +783,7 @@ export default {
         'nnU-Net v2 ResEnc-M (2D, conjunto de 4 folds) para segmentar neuritas y somas en imágenes de fluorescencia fusionadas a partir de varios canales: se marcan los canales, cada uno se normaliza a su propio ruido de fondo y se fusionan en una imagen en escala de grises. Dice en fotogramas reservados 0,843 neurita / 0,879 soma, en 15 fotogramas corregidos a mano de cuatro pocillos a unos 0,18 µm/px. Con una tinción débil solo encuentra parte de las neuritas y a menudo ningún soma, así que revise esas imágenes en el editor.',
       neurite_soma_classical:
         'Segmentación clásica de neuritas y somas, sin red neuronal y sin pesos (filtro de crestas de Meijering más reglas de forma; solo CPU, unos 1,3 s por fotograma de 1024 × 1024). Para imágenes de fluorescencia en las que la célula solo se ve al tomar varios canales juntos: usted marca los canales, cada uno se normaliza a su propio ruido de fondo y se fusionan en una sola imagen en escala de grises. Los somas tenues y difusos solo se encuentran algunas veces: revíselos en el editor.',
+      medusa: 'Segmentación y seguimiento de filopodios (acceso restringido)',
     },
     dataUsageTitle: 'Uso de datos y privacidad',
     dataUsageDescription:
@@ -991,6 +1049,39 @@ export default {
       selected: '{{count}} seleccionados',
     },
     resizeSidebar: 'Redimensionar panel',
+    // Shown when the server refuses a save as built on a stale read
+    // (409 SEGMENTATION_STALE); see StaleSaveDialog.
+    staleSave: {
+      title: 'Este fotograma cambió en el servidor',
+      body: 'Se actualizó después de abrirlo; por ejemplo, terminó un seguimiento u otra persona lo guardó. Sus cambios no guardados se hicieron sobre la versión anterior y no se pueden guardar sobre la nueva. Vuelva a cargar el fotograma para continuar desde su estado actual; se descartarán sus cambios no guardados en este fotograma.',
+      reload: 'Recargar fotograma',
+      keepEditing: 'Seguir editando',
+      leftBehind:
+        'Se rechazó un cambio en un fotograma que ya había dejado: ese fotograma cambió en el servidor mientras tanto, así que el cambio no se guardó.',
+      reloadedSince:
+        'Se rechazó un cambio porque este fotograma había cambiado en el servidor. Ya se ha vuelto a cargar; vuelva a realizar el cambio.',
+    },
+    propagateToImages: {
+      title: 'Propagar a otras imágenes: {{count}} microtúbulo(s)',
+      description:
+        'Las imágenes elegidas reciben una copia en las mismas coordenadas, junto a lo que ya contienen; una copia anterior del mismo microtúbulo se sustituye, el original nunca. Úselo solo para imágenes del mismo campo que estén alineadas espacialmente (registradas); la aplicación no las alinea. Un vídeo recibe la copia en todos sus fotogramas. Esta acción no se puede deshacer.',
+      empty: 'Este proyecto no tiene otras imágenes.',
+      chosen: '{{count}} de {{total}} elegidas',
+      selectAll: 'Seleccionar todo',
+      selectNone: 'Deseleccionar todo',
+      otherSize: 'tamaño diferente',
+      busy: 'segmentándose',
+      segmented: 'ya segmentada',
+      frames: '{{count}} fotogramas',
+      confirm: 'Propagar a {{count}} imagen(es)',
+      failed: 'No se pudo propagar a las otras imágenes',
+      partial:
+        '{{done}} de {{total}} imágenes contienen ahora los microtúbulos. No, o no por completo: {{names}}',
+      origin: 'Sin cambios, porque los microtúbulos proceden de ahí: {{names}}',
+      noChange:
+        'Nada que cambiar: las imágenes elegidas ya tienen estas formas',
+      success: 'Propagado a {{count}} imagen(es)',
+    },
     trackOps: {
       propagateSelectedSuccess:
         'Microtúbulos propagados a los fotogramas siguientes: {{count}}',
@@ -1038,6 +1129,7 @@ export default {
       slice: 'Cortar',
       delete: 'Eliminar',
       deletePolygon: 'Eliminar polígono',
+      erasePolyline: 'Borrador',
       assignNeurite: 'Asignar al soma',
       unknown: 'Desconocido',
     },
@@ -1065,6 +1157,9 @@ export default {
         'Ejecutar el modelo sobrescribirá la segmentación actual. Las ediciones manuales de polígonos en este fotograma se perderán.',
       select: 'Seleccionar',
       undoTooltip: 'Deshacer (Ctrl+Z)',
+      eraserRadius: 'Radio del borrador',
+      eraserRadiusHint:
+        'Radio del borrador en píxeles de la imagen. [ y ] también lo cambian.',
       undo: 'Deshacer',
       redoTooltip: 'Rehacer (Ctrl+Y)',
       redo: 'Rehacer',
@@ -1136,6 +1231,8 @@ export default {
       createPolygon: 'Crear nuevo polígono',
       sliceMode: 'Modo cortar',
       deleteMode: 'Modo eliminar',
+      eraserMode: 'Borrador (microtúbulos)',
+      eraserRadius: 'Radio del borrador: menor / mayor',
 
       // Action shortcuts
       save: 'Guardar',
@@ -1265,6 +1362,12 @@ export default {
         rigid:
           'Se mueve toda la forma: los vértices mantienen sus posiciones relativas',
       },
+      erasePolyline: {
+        dragToErase:
+          'Arrastre sobre los microtúbulos: se elimina la parte bajo el borrador; al borrar por el medio, uno se divide en dos',
+        radius: 'Radio: el control deslizante de la barra superior, o [ y ]',
+        escCancels: 'Esc cancela el trazo',
+      },
       deletePolygon: {
         scribbleToDelete:
           'Haga clic o trace sobre las formas: todo lo que toque el trazo se elimina al soltar el botón',
@@ -1289,6 +1392,7 @@ export default {
         editVertices: 'Modo editar vértices',
         moveShape: 'Modo mover',
         deletePolygon: 'Modo eliminar polígono',
+        erasePolyline: 'Modo borrador',
         view: 'Modo vista',
       },
       shiftIndicator: '⚡ SHIFT: Agregando puntos automáticamente',
@@ -1559,7 +1663,9 @@ export default {
       lineReduceMax: 'Máximo',
       minIntensityLabel: 'Intensidad mínima de trayectoria',
       minIntensityHelp:
-        'Descartar trayectorias más tenues que este número de unidades de intensidad sobre su propio fondo. Absoluto, no depende del escalado de la imagen, pero no es comparable entre canales. Vacío conserva todas.',
+        'Descartar trayectorias más tenues que este número de unidades de intensidad sobre su propio fondo. Absoluto, no depende del escalado de la imagen, pero no es comparable entre canales. Vacío conserva todas. Solo se aplica a las trayectorias detectadas automáticamente: las ediciones guardadas del kimógrafo se exportan tal como se guardaron.',
+      trackedSelectionNotice:
+        'En los vídeos seguidos, la selección solo decide qué vídeos se exportan; sus kimógrafos siempre usan todos los fotogramas. Seleccionados en parte: {{videos}}.',
     },
     mt: {
       sectionTitle: 'Métricas de microtúbulos',
@@ -1620,6 +1726,8 @@ export default {
     pixelToMicrometerScale: 'Tamaño del Píxel',
     scaleDescription:
       'Especifique cuántos micrómetros representa un píxel para convertir mediciones',
+    scaleMicrotubuleHint:
+      'En los vídeos de microtúbulos, cada vídeo usa el tamaño de píxel guardado en su propio archivo y este valor solo se aplica a los vídeos que no lo tienen. Un valor que escriba aquí lo sustituye en todos los vídeos en las hojas de métricas; los kimógrafos conservan el tamaño propio de cada vídeo.',
     scalePlaceholder: 'ej. 0,5 (1 píxel = 0,5 µm)',
     scaleUnit: 'µm/píxel',
     scaleWarning:
@@ -1721,6 +1829,7 @@ export default {
       modelSelection: 'Modelos',
       segmentationProcess: 'Segmentación',
       segmentationEditor: 'Editor',
+      kymographs: 'Editor de kimógrafos',
       exportFeatures: 'Exportación',
       automatedEssays: 'Ensayos automatizados',
       segmenter: 'Segmenter',
@@ -1867,7 +1976,7 @@ export default {
       containers: 'Contenedores y fotogramas',
       containerFacts: {
         frames:
-          'Una subida produce un contenedor más una entrada por fotograma; en la interfaz los fotogramas se numeran desde 1.',
+          'Una subida produce un contenedor más una entrada por fotograma; en la interfaz los fotogramas se numeran desde 1. El editor de kimógrafos también numera los fotogramas desde 1, como el contador de fotogramas del editor de vídeo, mientras que las columnas start_frame y end_frame de la exportación de kimógrafos son índices de fotograma que empiezan en 0; eliminar un fotograma desplaza los números de los fotogramas posteriores en el editor, pero no estos índices.',
         hidden:
           'El contenedor nunca aparece en la galería y nunca se segmenta: solo se segmentan los fotogramas.',
         positions:
@@ -1890,7 +1999,7 @@ export default {
         'Cuando ningún nombre de canal resulta reconocible no se marca ninguna fuente y se usa el primer canal. Para los microtúbulos eso importa: el modelo solo funciona con IRM, así que apuntarlo a un canal de fluorescencia produce polilíneas convincentes sin nada debajo.',
       windowLevel: 'Mostrar datos de 16 bits',
       windowLevelDescription:
-        'Los fotogramas de alta profundidad de bits se ajustan para su visualización con los deslizadores Mín y Máx, más Brillo y Contraste. Sobre ellos, un histograma del canal activo comparte el eje de los deslizadores y dibuja la ventana sobre los datos, y Auto ajusta Mín y Máx al fotograma actual como el Auto de ImageJ; cada pulsación adicional satura más. La ventana es por canal, no compartida: un canal se ajusta automáticamente a sus propios datos la primera vez que lo ve, después conserva sus límites y solo amplía su rango cuando llegan fotogramas más brillantes. Estos ajustes duran la sesión; los colores y las opacidades de los canales sí se recuerdan. Suavizar imagen, en la parte superior de la tarjeta Visualización, mezcla los píxeles vecinos al ampliar; desactívelo para ver cada píxel de la imagen como un cuadrado nítido. Ese interruptor se recuerda en este navegador y Restablecer no lo cambia.',
+        'Los fotogramas de alta profundidad de bits se ajustan para su visualización con los deslizadores Mín y Máx, más Brillo y Contraste. Sobre ellos, un histograma del canal activo comparte el eje de los deslizadores y dibuja la ventana sobre los datos, y Auto ajusta Mín y Máx al fotograma actual como el Auto de ImageJ; cada pulsación adicional satura más. La ventana es por canal, no compartida: un canal se ajusta automáticamente a sus propios datos la primera vez que lo ve, después conserva sus límites y solo amplía su rango cuando llegan fotogramas más brillantes. Mín, Máx, Brillo y Contraste se recuerdan para cada imagen (un vídeo cuenta como una imagen) y para su cuenta, sin guardar nada: la imagen se abre como la dejó por última vez, incluso tras recargar la página o en otro ordenador. Los canales que nunca ajustó siguen ajustándose automáticamente, y Restablecer devuelve la imagen al ajuste automático. Los colores y las opacidades de los canales también se recuerdan. Suavizar imagen, en la parte superior de la tarjeta Visualización, mezcla los píxeles vecinos al ampliar; desactívelo para ver cada píxel de la imagen como un cuadrado nítido. Ese interruptor se recuerda en este navegador y Restablecer no lo cambia.',
       navigation: 'Moverse por los fotogramas',
       keys: {
         step: 'Fotograma anterior / siguiente',
@@ -1904,6 +2013,10 @@ export default {
           'Añadir canal: adjunta después otro canal a los fotogramas seleccionados, ya sea una imagen estampada en todos ellos o un vídeo emparejado fotograma a fotograma.',
         tracking:
           'El seguimiento entre fotogramas se ejecuta automáticamente cuando todos los fotogramas han terminado, y da a cada filamento una identidad y un color estables. Antes, cada fotograma segmentado desde la página del proyecto se decodifica una vez más con las curvas de sus dos fotogramas vecinos, para que un filamento se divida igual de un fotograma a otro; un fotograma que usted haya editado, o vuelto a segmentar en el editor, se deja como está.',
+        kymographs:
+          'En cuanto un vídeo tiene microtúbulos seguidos, la página del proyecto ofrece una vista Kimógrafos y el editor de vídeo un botón Kimógrafos que abre el editor de kimógrafos.',
+        flatField:
+          'Corrección de campo plano (flat field) al subir, opcional: marca Corregir la iluminación desigual en el diálogo de subida y añade una imagen de una solución fluorescente por cada canal fluorescente. La iluminación medida en ella divide las intensidades con el fondo restado de la exportación de microtúbulos y de los kimógrafos, de modo que un filamento en una esquina se lee tan brillante como el mismo filamento en el centro (sin corregir, las esquinas se leen hasta un 40 % más oscuras). La imagen de la solución es necesaria porque un fotograma TIRF en bruto parece iluminado de forma uniforme: cerca del 90 % de cada píxel es el offset de la cámara, y la desigualdad está en las pocas cuentas por encima de él. Sin referencia no se corrige nada; el IRM, los canales añadidos, las imágenes fijas y los vídeos subidos como .mp4 o .avi (fotogramas codificados, no cuentas de la cámara) nunca se corrigen. Una referencia de otra línea láser, demasiado tenue para un perfil fiable, con una burbuja o un borde de la cámara, o saturada no se usa, y la tarjeta de subida dice por qué.',
       },
     },
 
@@ -2091,7 +2204,7 @@ export default {
     segmentationEditor: {
       title: 'El editor de segmentación',
       description:
-        'Donde se revisan y corrigen los resultados. Siete modos de edición, control completo por teclado y paneles que cambian según el tipo de proyecto.',
+        'Donde se revisan y corrigen los resultados. Modos de edición (algunos solo en los tipos de proyecto a los que sirven), control completo por teclado y paneles que cambian según el tipo de proyecto.',
       editingModes: 'Modos de edición',
       modes: {
         view: {
@@ -2122,7 +2235,12 @@ export default {
         sliceMode: {
           title: 'Cortar (S)',
           description:
-            'Divide una forma con una línea de dos clics. Funciona en polígonos cerrados y en polilíneas.',
+            'Divide una forma con una línea de dos clics. Funciona en polígonos cerrados y en polilíneas. La mitad mayor sigue siendo la forma original (con su pista, si la tiene); ambas mitades conservan si es un contorno o un agujero, su clase y su etiqueta de tipo.',
+        },
+        erasePolyline: {
+          title: 'Borrador (X)',
+          description:
+            'Solo en proyectos de microtúbulos. Arrastre sobre los microtúbulos: la parte bajo el borrador desaparece mientras dibuja y, al borrar por el medio, un microtúbulo se divide en dos; no hace falta seleccionar nada. El radio (en píxeles de la imagen) se ajusta con el control deslizante de la barra superior o con [ y ]. El trozo más largo conserva la pista, el nombre y el color del microtúbulo; los demás se convierten en microtúbulos nuevos en este fotograma. Todos los trozos conservan su etiqueta de tipo. Un microtúbulo con seguimiento borrado por completo se elimina solo de este fotograma, en el servidor, y no se puede deshacer. Si la fuente de segmentación del vídeo es un canal añadido como una sola imagen aplicada a sus fotogramas, al guardar el fotograma también se copia a los demás fotogramas que cubre esa imagen, así que el corte también llega a ellos. Esc cancela el trazo; todo lo demás que hace un trazo es un paso de deshacer.',
         },
         deletePolygon: {
           title: 'Eliminar polígono (D)',
@@ -2135,7 +2253,7 @@ export default {
         undoRedo:
           'Deshacer y rehacer sobre la geometría y las propiedades de las formas. El historial es por fotograma y se reinicia al cambiar de imagen.',
         saving:
-          'Guardado a petición: el botón Guardar, Ctrl+S, o automáticamente al pasar a otra imagen.',
+          'El guardado es explícito: el botón Guardar o Ctrl+S. Al salir con cambios sin guardar por la ruta de navegación, el botón Kimógrafos o Mostrar kimógrafo, se pregunta si guardar primero.',
         zoomPan:
           'Zoom en el puntero del ratón, desplazamiento arrastrando y ajuste a la vista con R o 0. Los contornos, los puntos y su resaltado mantienen el mismo tamaño en pantalla a partir de un zoom de 0,7×; más lejos, los contornos se afinan para no tapar una imagen grande mostrada en pequeño. Con cualquier zoom, la imagen se puede desplazar hasta que cualquiera de sus bordes llegue al centro de la vista.',
         polygonManagement:
@@ -2159,6 +2277,8 @@ export default {
         p: 'Crear polilínea',
         s: 'Cortar',
         d: 'Eliminar polígono',
+        x: 'Borrador (proyectos de microtúbulos)',
+        brackets: 'Radio del borrador menor / mayor',
         tab: 'Recorrer los modos',
         ctrlZ: 'Deshacer',
         ctrlY: 'Rehacer',
@@ -2182,15 +2302,117 @@ export default {
       },
       saveNote: 'No hay guardado automático continuo.',
       saveNoteText:
-        'Su trabajo se guarda al pulsar Guardar o Ctrl+S, y en segundo plano al pasar a otra imagen o fotograma. Al pulsar en las migas de pan se navega de inmediato y se guarda en segundo plano, así que pulse antes Ctrl+S si ha hecho cambios importantes. En un vídeo, eliminar una forma con seguimiento y guardar la borra de todos los fotogramas.',
+        'Su trabajo se guarda solo al pulsar Guardar o Ctrl+S, o al elegir «Guardar y salir» cuando lo preguntan la ruta de navegación, el botón Kimógrafos o Mostrar kimógrafo. Pasar a otro fotograma o imagen no guarda: se descartan los cambios no guardados del fotograma actual. Si el fotograma cambió en el servidor después de abrirlo (terminó un seguimiento u otra persona lo guardó), el guardado se rechaza y se ofrece recargar: sobrescribirlo podría eliminar microtúbulos rastreados en los demás fotogramas. En un vídeo, eliminar una forma rastreada y guardar la elimina de todos los fotogramas.',
       typeSpecific: 'Qué cambia según el tipo de proyecto',
       typeSpecificList: {
         microtubules:
-          'Microtúbulos: un panel de instancias con colores estables por traza, sus propias etiquetas de tipo, asignación a la traza completa, propagación y borrado de traza, y una vista de kimógrafo.',
+          'Microtúbulos: un panel de instancias con colores estables por traza, sus propias etiquetas de tipo, asignación a la traza completa, propagación a los fotogramas siguientes o a otras imágenes del proyecto, borrado de traza y un botón Kimógrafos que abre el editor de kimógrafos.',
         sperm:
           'Espermatozoides: un panel de instancias donde elige la célula y la parte activas antes de dibujar, además de reasignación desde el menú contextual.',
         disintegration:
           'Esferoides en disgregación: el núcleo denso se dibuja en verde. La fracción fuera del núcleo y el índice de disgregación se calculan al exportar.',
+      },
+    },
+
+    kymographs: {
+      title: 'Editor de kimógrafos',
+      description:
+        'Cada microtúbulo seguido (un trackId) tiene un kimógrafo: una fila por cada fotograma del vídeo, muestreada a lo largo del microtúbulo. En el editor de kimógrafos corrige lo que detectó KymoButler, dibuja lo que se le escapó y guarda el resultado; después la exportación mide lo que usted guardó.',
+      opening: 'Cómo abrirlo',
+      openingList: {
+        projectPage:
+          'Desde la página del proyecto: cambie a Kimógrafos y haga clic en una tarjeta.',
+        videoEditor:
+          'Desde el editor de vídeo (modo vídeo, proyecto de microtúbulos): el botón Kimógrafos abre el microtúbulo seleccionado si tiene seguimiento y, si no, el primero. Editor de vídeo, en el editor de kimógrafos, vuelve al fotograma de la fila que señaló por última vez con el puntero o, si no, al primer fotograma del microtúbulo.',
+        contextMenu:
+          'Haga clic derecho en una polilínea y elija Mostrar kimógrafo.',
+        untracked:
+          'Una polilínea sin seguimiento se abre en solo lectura: puede ver su kimógrafo y su detección, pero sus trayectorias no se pueden guardar. Si cuando se abre el editor ya tiene seguimiento, el editor abre ese microtúbulo seguido.',
+        precomputed:
+          'Los kimógrafos se calculan en segundo plano en cuanto un vídeo tiene seguimiento, así que un microtúbulo suele abrirse con su kimógrafo al instante. Si aún no está listo, el editor muestra la miniatura del microtúbulo, ampliada, con Calculando kimógrafo… hasta que llega el kimógrafo completo. Con Ancho de línea 1, el valor por defecto, los microtúbulos justo antes y después del abierto se cargan por adelantado, de modo que anterior / siguiente los muestra al instante.',
+      },
+      editing: 'Edición de trayectorias',
+      editingList: {
+        tools:
+          'Las herramientas están en la barra a la izquierda del kimógrafo, como en el editor de vídeo: V selecciona, P dibuja (clic para añadir puntos, doble clic o Enter para terminar, Esc para cancelar; si empieza en un extremo de la trayectoria seleccionada, la alarga desde allí), S divide una trayectoria como Cortar en el editor de vídeo (clic en la trayectoria y luego en dos puntos de una línea que la cruce; Esc retrocede un paso), J une dos trayectorias, D elimina la trayectoria en la que hace clic. Tab y Mayús+Tab recorren las herramientas cuando el foco está en la página, el kimógrafo o la barra (en otro lugar Tab mueve el foco como siempre) y no hacen nada con un trazo, una unión o un corte a medio hacer; un nuevo clic en la herramienta activa vuelve a Seleccionar. (Hasta diciembre de 2026, D dibujaba y M unía.)',
+        vertices:
+          'Arrastre un vértice de la trayectoria seleccionada para moverlo y haga clic derecho en él para eliminarlo; Mayús+clic en un segmento de la trayectoria seleccionada inserta uno.',
+        firstEdit:
+          'La primera edición de una trayectoria detectada la convierte en puntos de anclaje (Ramer–Douglas–Peucker, tolerancia de 0,5 columnas) y la marca como editada (trazos largos); una trayectoria que usted dibuja es manual (trazos cortos); las trayectorias detectadas siguen continuas.',
+        rules:
+          'A lo largo de una trayectoria cada punto está en un fotograma posterior al del punto anterior, los puntos quedan dentro del kimógrafo y una trayectoria conserva al menos 2 puntos.',
+        splitMerge:
+          'Unir junta dos trayectorias en los puntos donde hace clic, en cualquier orden: la anterior hasta su punto y la posterior desde su punto, de modo que ningún fotograma tiene nunca dos puntos.',
+        redetect:
+          'Volver a detectar reemplaza todas las trayectorias tras una confirmación, en un solo paso que puede deshacer. Intensidad mínima en el editor solo se aplica al usar Volver a detectar.',
+        metrics:
+          'La tabla mide sus trayectorias con el mismo código que las detectadas (suavizado de 2,5 fotogramas, una pausa es como mucho 0,10 columnas por fotograma, una carrera dura al menos 6 fotogramas) después de rellenar cada fotograma entre sus puntos por interpolación lineal. Usa el ancho de línea, la reducción a lo ancho y el ancho de intensidad del editor. CSV de velocidad descarga estos números; mientras la tabla muestra Actualizando…, el botón está desactivado hasta que sus trayectorias se hayan vuelto a medir. La columna Borde muestra ← → ↔ cuando una trayectoria alcanza el extremo izquierdo o derecho del kimograma y ↑ ↓ ↕ cuando alcanza el primer o el último fotograma (con un margen de 5 fotogramas): su carrera queda entonces cortada por el campo de visión o por la grabación.',
+        display:
+          'Visualización, en la barra lateral, funciona como en el editor de vídeo: Suavizar imagen, un histograma con Auto, Mín y Máx, Brillo, Contraste y Restablecer. El kimógrafo se dibuja en su navegador a partir de sus intensidades sin procesar, en el color del canal. Este navegador recuerda Mín, Máx, Brillo y Contraste por usuario, vídeo y canal, aparte de los del editor de vídeo, y Suavizar imagen para todos los kimógrafos; hasta que los cambie, Mín y Máx abarcan todas las intensidades del kimógrafo, de la más oscura a la más brillante, como en el editor de vídeo. Si el servidor no envía intensidades sin procesar, Mín y Máx no están disponibles y Brillo, Contraste y Suavizar imagen actúan sobre la imagen del servidor.',
+        hide: 'El ojo de la barra y de la sección Trayectorias (tecla T) oculta las trayectorias para que vea el kimógrafo debajo; las bandas de fotogramas cambiados se mantienen. Elegir una herramienta las vuelve a mostrar; Supr, Deshacer y Rehacer esperan mientras están ocultas, porque cambiarían líneas que no ve. Este navegador recuerda la elección.',
+      },
+      shortcutGroups: {
+        tools: 'Herramientas',
+        actions: 'Edición',
+        view: 'Vista',
+        navigation: 'Navegación',
+      },
+      shortcutsList: {
+        select: 'Seleccionar',
+        draw: 'Dibujar o alargar una trayectoria',
+        split: 'Dividir',
+        merge: 'Unir',
+        deleteTrajectory: 'Eliminar la trayectoria seleccionada',
+        undo: 'Deshacer',
+        redo: 'Rehacer',
+        save: 'Guardar',
+        finish: 'Terminar el dibujo',
+        cancel: 'Cancelar el dibujo, la unión o el corte',
+        deleteTool: 'Herramienta Eliminar',
+        cycleTools: 'Herramienta siguiente / anterior',
+        zoom: 'Acercar / alejar, ajustar',
+        toggleTrajectories: 'Mostrar u ocultar las trayectorias',
+        help: 'Atajos de teclado',
+        prevNext: 'Microtúbulo anterior / siguiente',
+      },
+      saving: 'Guardar y compartir',
+      savingList: {
+        perChannel:
+          'Las trayectorias se guardan por vídeo, microtúbulo y canal.',
+        shared:
+          'Un conjunto guardado pertenece al proyecto: el propietario y cada colaborador que aceptó la invitación ven y editan el mismo conjunto.',
+        inFlight:
+          'Un guardado almacena el estado que usted guardó. Una edición o un deshacer hechos mientras se guarda quedan sin guardar, y un segundo guardado espera al primero.',
+        conflict:
+          'Si otra persona guardó el mismo kimógrafo después de que usted lo abriera, o el microtúbulo cambió en el vídeo, su guardado o Aceptar se rechaza y se le ofrece recargar; no se sobrescribe nada.',
+        unsaved:
+          'Cambiar de microtúbulo, de canal o de página con cambios sin guardar pregunta primero: Guardar y continuar, Descartar cambios o Cancelar; cerrar la pestaña también pregunta, incluso mientras un guardado aún no ha llegado al servidor.',
+        revert:
+          'Volver a lo automático elimina el conjunto guardado; el kimógrafo vuelve a la detección automática.',
+      },
+      reviewNote: 'Cuando cambia la segmentación',
+      reviewNoteText:
+        'Cada ejecución del seguimiento da a cada microtúbulo un trackId nuevo, y una ejecución puede repetirse más tarde; cada vez, las ediciones guardadas siguen al microtúbulo cuyas polilíneas son idénticas en al menos el 90 % de los fotogramas. Si su geometría cambió en algunos fotogramas (también cuentan los fotogramas en los que faltaba), el conjunto se marca como Requiere revisión, los fotogramas cambiados se resaltan y las columnas se reescalan si cambió su longitud; Aceptar (o guardar) lo confirma. Sin coincidencia, las ediciones pasan a Ediciones huérfanas, donde puede asociarlas a un microtúbulo o eliminarlas. Si su microtúbulo vuelve más tarde (se restauran sus polilíneas), no podrá guardarse en ese canal hasta que las asocie a él o las elimine. Mientras el vídeo se segmenta o se sigue, también aparecen allí las ediciones cuyo microtúbulo ha desaparecido por el momento: solo podrán asociarse cuando termine, y normalmente encuentran su microtúbulo por sí solas. Las ediciones que figuran en Ediciones huérfanas nunca se exportan.',
+      projectPage: 'Kimógrafos en la página del proyecto',
+      projectPageText:
+        'Los proyectos de microtúbulos con al menos un vídeo seguido muestran un selector Fotogramas / Kimógrafos. La elección se guarda en la dirección y se recuerda por proyecto en este navegador. Cada vídeo tiene una sección con su número de fotogramas, de microtúbulos, de editados y de pendientes de revisión, y una tarjeta por microtúbulo, 30 cada vez (Mostrar más añade los 30 siguientes); el canal se elige una vez para todo el proyecto. Los microtúbulos de un vídeo se cargan cuando su sección se acerca a la pantalla, un vídeo cada vez; hasta entonces, unas tarjetas grises reservan su lugar. Las miniaturas se generan en segundo plano la primera vez que se necesitan y aparecen sin recargar; las trayectorias guardadas se dibujan sobre ellas.',
+      export: 'Exportación',
+      exportList: {
+        allTracks:
+          'La exportación incluye cada microtúbulo seguido, hasta 300 por vídeo (vídeos sin seguimiento: las polilíneas del primer fotograma que tenga alguna, hasta 60).',
+        savedSets:
+          'Un conjunto guardado (también uno que requiere revisión) se exporta tal como se guardó; el umbral de velocidad de 0,01 µm/s y el mínimo de intensidad solo se aplican a la detección automática. Las ediciones huérfanas no se exportan, ni tampoco las ediciones cuyo microtúbulo no está en la segmentación actual (un vídeo que se está segmentando o siguiendo de nuevo).',
+        retrack:
+          'Si un vídeo se vuelve a seguir mientras se ejecuta la exportación, faltan en ella los microtúbulos que cambiaron de identidad, ediciones guardadas incluidas: exporte de nuevo.',
+        measurement:
+          'La exportación mide cada trayectoria, guardada o detectada, con ancho de intensidad 5 y con el ancho de línea y la reducción del diálogo; la tabla del editor usa los ajustes del editor.',
+        setChannels:
+          'Un canal exportado solo porque se guardó un conjunto en él incluye solo los microtúbulos que tienen un conjunto allí.',
+        columns:
+          'Columnas nuevas: trackId, source (auto, edited, manual) y set_status (auto, saved, needs_review); start_frame y end_frame son números de fotograma reales contados desde 0.',
+        frameSelection:
+          'En los vídeos seguidos, una selección de fotogramas solo decide qué vídeos se exportan; sus kimógrafos siempre usan todos los fotogramas. Los perfiles de intensidad respetan la selección.',
+        snr: 'La SNR se lee ahora a lo largo de cada trayectoria en su propia columna subpíxel, igual para trayectorias detectadas y guardadas, por lo que no es comparable con exportaciones anteriores a este cambio.',
       },
     },
 
@@ -2245,7 +2467,7 @@ export default {
         sperm:
           'Sperm Metrics: longitud de cabeza, pieza intermedia, cola y total, una fila por célula. Cada imagen se convierte con su propio tamaño de píxel (columna Pixel Size): el de un JPEG o TIFF de Olympus cellSens se lee al subirlo, y el valor indicado al exportar cubre las imágenes que no lo tienen',
         microtubules:
-          'Microtubule Metrics + Channel Totals: longitud e intensidad por canal, una fila por fotograma, filamento y canal',
+          'Microtubule Metrics + Channel Totals: longitud, intensidad por canal y, en los vídeos, la velocidad de crecimiento desde la observación anterior del mismo microtúbulo (px/fotograma y µm/min), una fila por fotograma, filamento y canal',
         microcapsule:
           'Microcapsule Metrics + Summary: una fila por cápsula completa; las cortadas por el borde se excluyen',
         neurite:
@@ -2268,6 +2490,9 @@ export default {
       exportNote: 'Que falle una etapa no hace fallar la exportación.',
       exportNoteText:
         'Las etapas opcionales degradan a un aviso y el resto del paquete se genera igualmente. En la intensidad de microtúbulos, una ejecución degradada queda además registrada en el propio paquete, en metrics_status.json y al principio de la guía de métricas: consúltelo antes de fiarse de una hoja.',
+      flatFieldNote: 'Intensidades corregidas por iluminación desigual',
+      flatFieldNoteText:
+        'Cuando un vídeo se subió con una referencia de solución fluorescente, signalMinusBackground en Microtubule Metrics e intensity_minus_background en las hojas de trayectorias y segmentos del kimógrafo se dividen por la iluminación medida. La columna flatFieldProfile (flat_field_profile en las hojas del kimógrafo) indica el perfil usado y queda vacía donde no se corrigió nada. Los valores en bruto de la banda y del fondo nunca cambian.',
     },
 
     // Ensayos automatizados
@@ -2281,32 +2506,47 @@ export default {
           'Abra Ensayos automatizados desde el menú bajo su foto de perfil',
         step2:
           'Arrastre la carpeta con los archivos .nd2 a la página, o use el botón de seleccionar carpeta',
+        channels:
+          'Si la carpeta plantea preguntas sobre sus canales, un diálogo las hace justo después de subirla; no se ejecuta nada hasta que responda. Una carpeta sin preguntas empieza enseguida. Si el servidor aún no puede leer los canales, la tarjeta del trabajo lo indica, y la ejecución empieza por sí sola, o la tarjeta ofrece sus preguntas, en cuanto pueda',
         step3:
           'Espere: los trabajos se ejecutan de uno en uno y la lista se actualiza sola mientras haya algo en marcha',
         step4:
-          'Descargue el ZIP, o use «Ejecutar de nuevo» para reprocesar los mismos archivos sin volver a subirlos',
+          'Descargue el ZIP, o use «Ejecutar de nuevo» para reprocesar los mismos archivos sin volver a subirlos. «Ejecutar de nuevo» lee primero la carpeta con las respuestas que ya tiene el trabajo; si no hay nada más que preguntar, la ejecución empieza enseguida, y si no, pregunta en la tarjeta del trabajo y explica por qué cuando las respuestas anteriores ya no encajan',
       },
       results: 'Qué recibe',
       resultsList: {
-        csv: 'results.csv: una fila por microtúbulo, con su longitud, la intensidad a lo largo de él y su fondo. Si el canal de fluorescencia es una serie temporal corta, cada microtúbulo tiene una fila por fotograma (columna tirf_frame)',
+        csv: 'results.csv: una fila por microtúbulo del canal principal, con su longitud, la intensidad a lo largo de él y su fondo. Si el canal de fluorescencia es una serie temporal corta, cada microtúbulo tiene una fila por fotograma (columna tirf_frame). Las columnas 34–36 indican el canal del que se leyeron las intensidades, su canal de solución y el archivo de este',
         failures:
           'failures.csv: cada pocillo o posición que no pudo producirse, y por qué. Se escribe siempre, aunque esté vacío',
         focus:
           'focus_qc.csv: una fila por posición con una puntuación de desenfoque para el canal segmentado y el medido. results.csv lleva el mismo veredicto por filamento',
         overlays:
-          'Dos imágenes superpuestas por posición: una comprueba la segmentación frente a su propia entrada, la otra la banda medida frente a la señal',
+          'Imágenes superpuestas por posición: una comprueba la segmentación frente a su propia entrada y, por cada canal medido, otra comprueba la banda medida frente a la señal',
         annotations:
           'Un archivo JSON por posición con las líneas centrales trazadas y sus longitudes',
+        perChannel:
+          'results_<KEY>.csv: una tabla más por cada canal medido adicional, por ejemplo results_TIRF_640.csv para TIRF 640, con las mismas filas en el mismo orden que results.csv. Cada canal se lee a lo largo de los mismos filamentos trazados y toma el canal de solución de su propia longitud de onda; sus puntuaciones de desenfoque están en focus_qc_<KEY>.csv',
+        wells:
+          'wells.csv: una fila por cada grabación de un pocillo: sus archivos, posiciones y fotogramas, un canal que le falta y, si no se midió, por qué',
+        runSettings:
+          'run_settings.json: lo que decidió la ejecución: el papel de cada canal y quién lo fijó, qué tabla contiene qué canal y todos los avisos mostrados en la tarjeta',
       },
       focusNote: 'La marca de desenfoque es orientativa: no se descarta nada.',
       focusNoteText:
         'Mide qué parte del fotograma ocupa estructura que sobresale claramente del ruido, así que un campo densamente cubierto puede pasar aun estando desenfocado; se equivoca del lado de conservar los datos, no de tirarlos. Sus umbrales se ajustaron sobre una única adquisición, de modo que otra exposición u otra cámara se informa como out_of_calibration en la columna reason: es una nota sobre el umbral, no sobre su fotograma.',
       channelNote: 'Se segmenta IRM, se mide la fluorescencia.',
       channelNoteText:
-        'El modelo se entrenó con IRM, así que los filamentos se trazan ahí y el canal de fluorescencia solo se lee a lo largo de esos trazos. Un pocillo sin canal IRM se informa como fallo en lugar de segmentarse a partir de otra cosa. Un pocillo puede ser un archivo con los tres canales o un archivo por canal; estos se emparejan por el nombre del pocillo en los nombres de archivo.',
+        'El modelo se entrenó con IRM, así que los filamentos se trazan ahí y cada canal de fluorescencia se lee a lo largo de esos trazos. Para qué sirve un canal se deduce de su nombre, contrastado con la configuración óptica y la trayectoria de luz del microscopio; el orden de canales y archivos no decide nada. Cuando eso no lo resuelve todo, la página pregunta justo después de la subida, antes de ejecutar nada: el rol de un canal (un nombre como New, o TIRF 488 grabado por la trayectoria de luz de IRM), qué canal va a results.csv, qué canal de solución corresponde a un canal medido, qué grabación de un pocillo grabado dos veces cuenta y si se mide un pocillo al que le falta un canal. Si una ejecución tiene su propio valor predeterminado (la longitud de onda más baja para results.csv, ningún canal de solución), aparece preseleccionado y marcado como sugerencia. Las respuestas se guardan con el trabajo y cada nueva ejecución las usa mientras la carpeta las siga aceptando; «Responder más tarde» deja el trabajo en espera. Un pocillo sin canal IRM o sin el canal principal solo puede dejarse fuera, porque no se podría medir nada de él: la página solo ofrece eso, y la tarjeta de la ejecución nombra cada pocillo que una respuesta dejó fuera. Una ejecución sin preguntas, como una cuyas opciones de subida nombraron los canales, informa de ese pocillo como no medido, en lugar de segmentarlo a partir de otra cosa. Un pocillo puede ser un archivo con todos los canales o un archivo por canal; estos se emparejan por el nombre del pocillo en los nombres de archivo.',
+      mainChannelNote:
+        'Con varios canales de fluorescencia, usted elige el que va a results.csv.',
+      mainChannelNoteText:
+        'Se mide cada canal de fluorescencia, cada uno en su propia tabla. results.csv, la tabla que leen los scripts existentes, contiene el canal que elija tras la subida; la longitud de onda más baja (TIRF 488 antes que TIRF 640) aparece preseleccionada, y la tarjeta de la ejecución indica cuál es. Un canal medido solo recibe un canal de solución de otra longitud de onda por su respuesta: si la carpeta tiene canales de solución pero ninguno de su longitud de onda, la página pregunta cuál le corresponde, con «ninguno» como sugerencia. Sin ninguno, su columna de solución queda vacía y la tarjeta lo indica.',
       retentionNote: 'Las subidas se limpian, los resultados no.',
       retentionNoteText:
-        'Los archivos de entrada se borran cuando una ejecución termina limpiamente, y se conservan una semana si no fue así, que es justo la ejecución que quizá quiera repetir. El resultado permanece hasta que borre el trabajo.',
+        'Los archivos de entrada se conservan 30 días después de cada ejecución, así que cualquier ejecución puede repetirse sin volver a subirlos. Una ejecución los conserva hasta que la borre si dejó sin medir un canal grabado, se detuvo por un canal sin rol o no midió un pocillo, sea cual sea el motivo. El resultado permanece hasta que borre el trabajo. Un trabajo que espera respuestas sobre sus canales conserva sus archivos los mismos 30 días, contados desde la subida o la última respuesta; si queda sin responder, caduca y hay que volver a subir la carpeta.',
+      flatFieldNote: 'La iluminación desigual se corrige por defecto.',
+      flatFieldNoteText:
+        'Un campo TIRF es más oscuro en los bordes, así que la ejecución mide la iluminación a partir de su propio canal de solución y divide por ella signal_minus_background y net_mean_intensity; la columna flat_field_profile indica el perfil y todas las demás columnas quedan en bruto. Un canal sin un canal de solución utilizable queda sin corregir y la tarjeta de la ejecución lo indica. Desactiva Corregir la iluminación desigual en la página de subida para obtener diferencias simples; Ejecutar de nuevo conserva la elección.',
     },
 
     // Segmenter
@@ -2453,7 +2693,7 @@ export default {
         lostEdits: {
           symptom: 'Las ediciones han desaparecido',
           cause:
-            'Volver a segmentar reemplaza la segmentación del fotograma, y pulsar en las migas de pan navega antes de que el guardado en segundo plano haya terminado necesariamente. Pulse Ctrl+S antes de salir.',
+            'Pasar a otro fotograma o imagen no guarda, y volver a segmentar reemplaza la segmentación del fotograma. Pulse Ctrl+S antes de continuar. Si un guardado se rechazó porque el fotograma cambió en el servidor, recargue el fotograma y repita el cambio.',
         },
       },
       helpNote: '¿Sigue atascado?',
@@ -2734,6 +2974,9 @@ export default {
     },
   },
   contextMenu: {
+    propagateToImages: 'Propagar a otras imágenes…',
+    propagateSelectedToImages:
+      'Propagar los seleccionados ({{count}}) a otras imágenes…',
     propagateSelectedTracks: 'Propagar microtúbulos seleccionados ({{count}})',
     confirmPropagateSelected: '¿Propagar {{count}} microtúbulos seleccionados?',
     propagateSelectedDescription:
@@ -3051,25 +3294,15 @@ export default {
     kymograph: {
       title: 'Kimógrafo',
       sourceChannel: 'Canal de origen',
-      tracked: '🔗 Seguido entre fotogramas',
-      untracked: '⚠ Línea estática (sin seguimiento)',
       computing: 'Calculando kimógrafo…',
       downloadPng: 'PNG',
-      downloadCsv: 'CSV',
       showKymograph: 'Mostrar kimógrafo',
       axisTime: 'Tiempo (frames)',
       axisAlong: 'A lo largo del microtúbulo (px) →',
       zoomIn: 'Acercar',
       zoomOut: 'Alejar',
       fit: 'Ajustar a la vista',
-      zoomHint: 'arrastra para desplazar · rueda para zoom',
       empty: 'No se pudo calcular el kimograma.',
-      velocityAnalysis: 'Análisis de velocidad',
-      velocityHint:
-        'Detecta partículas en movimiento y sus velocidades. Vuelve a leer todos los fotogramas, por lo que aproximadamente duplica la espera.',
-      velocityIdle:
-        'El análisis de velocidad está desactivado — el kimograma se carga más rápido sin él.',
-      analyseVelocities: 'Analizar velocidades',
       velocityComputing: 'Analizando velocidades…',
       widthLabel: 'Ancho de intensidad',
       widthHint:
@@ -3099,6 +3332,13 @@ export default {
         right: 'Alcanza el extremo derecho (continúa fuera del microtúbulo)',
         both: 'Alcanza ambos extremos',
         none: 'Se mantiene dentro del microtúbulo',
+      },
+      timeEdge: {
+        first:
+          'Alcanza el primer fotograma (pudo empezar antes de la grabación)',
+        last: 'Alcanza el último fotograma (puede continuar después de la grabación)',
+        both: 'Alcanza el primer y el último fotograma',
+        none: 'Empieza y termina dentro de la grabación',
       },
       noBlobs: 'No se detectaron partículas en movimiento',
       velocityFailed: 'Error en la detección de velocidad.',
@@ -3184,9 +3424,15 @@ export default {
   automatedEssays: {
     rerun: 'Ejecutar de nuevo',
     rerunHint:
-      'Vuelve a ejecutar esta carpeta con los archivos ya almacenados en el servidor: no hace falta volver a subirlos.',
+      'Vuelve a ejecutar esta carpeta con los archivos ya almacenados en el servidor: no hace falta volver a subirlos. Los archivos subidos se conservan 30 días después de una ejecución, y mientras haya un canal grabado o un pocillo sin medir, o un canal sin rol.',
     rerunStarted: 'La ejecución se ha vuelto a poner en cola.',
     rerunFailed: 'No se ha podido volver a iniciar la ejecución.',
+    rerunNotMeasurable:
+      'Esta carpeta no se puede medir, así que no se ha ejecutado nada; su tarjeta explica el motivo.',
+    rerunUnavailable:
+      'El servicio de análisis no ha podido leer la carpeta en este momento, así que no se ha iniciado nada y la ejecución sigue igual. Inténtelo más tarde.',
+    rerunInputGone:
+      'Los archivos subidos ya no están almacenados, así que esta carpeta no se puede volver a ejecutar. Súbala de nuevo para medirla.',
     rerunConfirm:
       '¿Ejecutar esta carpeta de nuevo? Se usarán los archivos ya almacenados en el servidor.',
     rerunConfirmReplace:
@@ -3202,6 +3448,9 @@ export default {
     filesSelected: '{{count}} archivo(s) .nd2 seleccionados',
     clear: 'Limpiar',
     uploadAndProcess: 'Subir y procesar',
+    flatField: 'Corregir la iluminación desigual (flat field)',
+    flatFieldHint:
+      'Mide con las imágenes de solución del canal cuánta luz recibe cada punto del campo y divide por ese perfil las intensidades con el fondo restado, de modo que un microtúbulo en una esquina da el mismo valor que en el centro. Las columnas de intensidad sin procesar no cambian; un canal sin imágenes de solución no se corrige.',
     uploading: 'Subiendo… {{percent}} %',
     jobStarted: 'Subida completa: procesamiento iniciado',
     uploadFailed: 'Error al subir',
@@ -3218,14 +3467,456 @@ export default {
       'La GPU compartida estuvo ocupada durante toda la espera, así que se ejecutó en la CPU y tardó más. No hay ningún problema, no es necesario informarlo.',
     download: 'Descargar',
     delete: 'Eliminar',
+    deleteConfirm:
+      '¿Eliminar esta ejecución y sus archivos subidos? No se puede deshacer.',
+    deleteConfirmKept:
+      'La ejecución dejó sin medir un canal grabado o un pocillo, y estos archivos son su única copia.',
+    deleteConfirmZip:
+      'También se elimina el ZIP de resultados; descárgalo antes si quieres conservarlo.',
     deleteFailed: 'No se pudo eliminar la ejecución',
     noNd2Found: 'No se encontraron grabaciones .nd2 en esa carpeta',
     someIgnored: 'Usando {{kept}} de {{total}} archivos (solo se procesa .nd2)',
+    tooManyFiles:
+      '{{count}} archivos seleccionados, pero se pueden subir como máximo {{max}} a la vez. Sube la carpeta por partes.',
+    answerChannels: 'Responder',
+    awaitingChannels:
+      'Esta carpeta necesita respuestas sobre sus canales antes de poder medirse. No se ejecuta nada hasta que responda.',
+    stoppedForChannels:
+      'Esta ejecución se detuvo porque la carpeta necesita respuestas sobre sus canales. Respóndalas para ejecutarla; los archivos subidos siguen guardados.',
+    channelsAsked:
+      'Subida completa: responda a las preguntas sobre los canales de la carpeta para iniciar la ejecución.',
+    notMeasurable:
+      'Subida completa, pero esta carpeta no se puede medir; su tarjeta indica por qué.',
+    channelsPending:
+      'Subida completa — el servidor aún no ha podido leer los canales de la carpeta. Lo sigue intentando y después inicia la ejecución por sí mismo o le pregunta en la tarjeta del trabajo.',
+    awaitingChannelsPending:
+      'Esperando a que el servidor pueda leer los canales de la carpeta. Después la ejecución empieza por sí sola o se le pregunta aquí.',
+    channelsChanged:
+      'Las preguntas sobre esta carpeta han cambiado desde su última ejecución (el análisis se ha actualizado). Responda a las nuevas preguntas para ejecutarla de nuevo; no se ejecuta nada hasta que responda.',
+    rerunChannelsAsked:
+      'No se ha iniciado nada: la carpeta ahora hace preguntas sobre sus canales. Respóndalas para ejecutarla de nuevo.',
+    notice: {
+      unmeasured:
+        '{{channel}} se grabó, pero no se midió. Los archivos sin procesar se conservan hasta que elimines la ejecución.',
+      noSolution:
+        'No hay canal de solución para {{channel}}: la columna de solución está vacía, por lo que sus intensidades no pueden corregirse por la iluminación desigual.',
+      focusUncalibrated:
+        '{{channel}}: la comprobación del enfoque no está calibrada para este canal, solo puntuaciones.',
+      saturated:
+        '{{channel}}: el {{p}} % de los píxeles bajo los microtúbulos está saturado.',
+      noMicrotubules: 'Pocillos sin microtúbulos ({{count}}): {{wells}}.',
+      layoutRefused:
+        'Canales sin rol ({{count}}): {{channels}}. Necesitan uno antes de poder medir esta carpeta. No se midió nada; los archivos sin procesar se conservan.',
+      mainChannel:
+        'results.csv contiene {{channel}} ({{rule}}). Cada uno de los demás canales medidos tiene su propia tabla.',
+      wellsNotMeasured:
+        'No medido, {{reason}}: {{wells}}. Los archivos sin procesar se conservan hasta que elimines la ejecución.',
+      flatField:
+        '{{channel}}: intensidades corregidas por la iluminación desigual a partir de {{solution}} (imágenes: {{count}}, esquinas al {{corner}} % del centro, perfil {{profile}}).',
+      flatNotApplied:
+        '{{channel}}: intensidades sin corregir por la iluminación desigual, {{reason}}.',
+      wellsSkipped:
+        'Pocillos dejados fuera según tu respuesta ({{count}}): {{wells}}.',
+      answerNoLongerApplies:
+        'Una respuesta anterior no se usó porque la carpeta ya no la pregunta: {{reason}}.',
+    },
+    noticeRule: {
+      lowestWavelength: 'longitud de onda más baja, elegida sin preguntar',
+      answer: 'tu elección',
+      memory: 'recordado de una carpeta anterior',
+      onlyMeasurable: 'el único canal medido que tienen los pocillos medidos',
+    },
+    wellReason: {
+      recordedTwice: 'grabado dos veces y nadie eligió qué grabación cuenta',
+      missingPart: 'sin {{channels}}, que tienen los demás pocillos',
+      filesDoNotFit:
+        'los archivos no forman una sola grabación o muestran otras posiciones u otro tamaño de imagen',
+      untimed:
+        'grabado más de una vez, y los archivos no se pueden emparejar por hora de adquisición (sin hora utilizable en {{files}})',
+      framesDiffer: 'los canales medidos tienen distinto número de fotogramas',
+      unreadable:
+        'no se pudo leer un archivo, o los archivos no muestran los mismos campos',
+      segmentationFailed: 'la segmentación falló en todas las posiciones',
+      other: 'por otro motivo',
+    },
+    flatReason: {
+      noSolution: 'no hay canal de solución',
+      weakSolution:
+        'las imágenes de solución son demasiado tenues para un perfil fiable: un pequeño error en el offset de la cámara lo distorsionaría',
+      badFit:
+        'las imágenes de solución no dan un perfil de iluminación utilizable',
+      notSmooth:
+        'las imágenes de solución no son lisas (una burbuja, un borde o suciedad)',
+      saturated: 'las imágenes de solución están saturadas (sobreexpuestas)',
+      offsetMismatch:
+        'las imágenes de solución se adquirieron con otro ajuste de la cámara',
+      otherLine:
+        'el canal de solución elegido para él no indica la misma línea láser',
+      other: 'no se pudieron usar las imágenes de solución',
+    },
+    answerReason: {
+      roleByRule:
+        'el rol de {{target}}, respuesta «{{answer}}»; ahora lo fijan las reglas',
+      oneMainChannel:
+        'el canal principal, respuesta «{{answer}}»; {{main}} es ahora el único canal medido que tienen los pocillos medidos',
+      partnerByRule:
+        'el canal de solución de {{target}}, respuesta «{{answer}}»; las reglas ahora lo emparejan con {{solution}}',
+      noPartner:
+        'el canal de solución de {{target}}, respuesta «{{answer}}»; según las reglas ahora no tiene ninguno',
+      notMeasured:
+        'el canal de solución de {{target}}, respuesta «{{answer}}»; {{target}} ya no se mide',
+      wellComplete:
+        'pocillo {{target}}, respuesta «{{answer}}»; ya no le falta ningún canal que lea la ejecución, así que no se deja fuera',
+      wellRefused:
+        'pocillo {{target}}, respuesta «{{answer}}»; el pocillo no se puede medir (ver la línea sobre pocillos no medidos)',
+      notAsked: '{{question}} {{target}}, respuesta «{{answer}}»',
+    },
+    channels: {
+      title: 'Canales de {{name}}',
+      titleUnnamed: 'Canales de la carpeta subida',
+      intro:
+        'Responda a estas preguntas sobre los canales de la carpeta. La ejecución empieza cuando no queda nada por preguntar; hasta entonces no se mide nada.',
+      nextRound:
+        'Sus respuestas resolvieron las preguntas anteriores; estas se derivan de ellas.',
+      loading: 'Leyendo la carpeta…',
+      colChannel: 'Canal',
+      colRole: 'Rol',
+      roleOpen: 'por responder',
+      role: {
+        trace: 'trazado (en él se buscan los microtúbulos)',
+        measure: 'medida (intensidad bajo los microtúbulos)',
+        solution: 'solución (señal en la solución)',
+        skip: 'omitir (no se usa)',
+      },
+      by: {
+        rule: 'por su nombre',
+        user: 'su respuesta',
+        memory: 'recordado',
+        default: 'predeterminado',
+      },
+      reason: {
+        unknown: 'su nombre no dice qué es',
+        two_roles: 'su nombre indica más de un rol',
+        conflict_config: 'su nombre y su configuración óptica no concuerdan',
+        conflict_light: 'su nombre y su trayectoria de luz no concuerdan',
+        conflict_wavelength:
+          'su nombre y su longitud de onda de excitación no concuerdan',
+        two_trace: 'más de un canal parece el canal de trazado',
+        no_trace: 'ningún canal se reconoció como canal de trazado',
+        twice_in_file:
+          'está grabado dos veces en un archivo, así que solo puede omitirse',
+        only_refused_wells:
+          'solo lo tienen pocillos cuyos archivos no se pueden leer o no forman una sola grabación, así que ningún pocillo medido lo tiene y solo puede omitirse',
+        other: 'su rol no está claro',
+      },
+      q1: '¿Qué es {{name}}?',
+      q2: '¿Qué canal va a results.csv? Cada uno de los demás canales medidos tiene su propia tabla.',
+      q3: '¿Qué canal de solución corresponde a {{channel}}?',
+      q3None: 'ninguno (la columna de solución queda vacía)',
+      q5: 'El pocillo {{well}} se grabó más de una vez. ¿Qué grabación cuenta?',
+      q5Recording: 'grabación {{n}}',
+      q5Both: 'ambas',
+      q5Detail: '{{time}} · posiciones: {{positions}} · {{files}}',
+      timeUnknown: 'hora no registrada',
+      q6: 'Al pocillo {{well}} le falta {{channels}}.',
+      q6Measure: 'medir lo que tiene',
+      q6Skip: 'no medir el pocillo',
+      q6TraceMissing:
+        'Sin un canal en el que encontrar los microtúbulos, el pocillo solo puede quedar sin medir.',
+      q6MainMissing:
+        'Sin {{channel}}, el canal principal (el de results.csv), el pocillo solo puede quedar sin medir.',
+      allWells: 'Los {{count}} pocillos:',
+      suggested: {
+        lowestWavelength: 'sugerencia: la longitud de onda más baja',
+        noSolution: 'sugerencia: sin canal de solución',
+        other: 'sugerencia',
+      },
+      submit: 'Enviar respuestas',
+      later: 'Responder más tarde',
+      started: 'Respuestas guardadas: la ejecución ha comenzado.',
+      invalid: 'Estas respuestas no encajan con esta carpeta:',
+      failed: 'No se pudieron guardar las respuestas. Inténtelo de nuevo.',
+      unavailable:
+        'Ahora no se puede leer la carpeta. Inténtelo más tarde; el trabajo sigue esperando.',
+      inputGone:
+        'Los archivos subidos ya no están guardados, así que no se pueden responder las preguntas.',
+      changed:
+        'Este trabajo ha cambiado entretanto. Cierre esta ventana y vuelva a abrirla.',
+      questionsChanged:
+        'Las preguntas sobre esta carpeta han cambiado desde que se hicieron (el análisis se ha actualizado). Responda a las nuevas:',
+      nothingToAsk:
+        'La ejecución se detuvo por preguntas sobre los canales, pero la carpeta, leída de nuevo, no plantea ninguna. Ejecútela de nuevo: la ejecución vuelve a leer la carpeta.',
+      answersIgnored:
+        'El servicio de análisis aceptó la ejecución sin sus respuestas (es anterior a las preguntas sobre los canales), así que el trabajo se marca como fallido. Ejecútelo de nuevo cuando el servicio se haya actualizado.',
+      startedNoQuestions:
+        'El servidor ha leído los canales de la carpeta: no hay nada que responder y la ejecución ha empezado.',
+    },
+    error: {
+      emptyOutput:
+        'La ejecución terminó sin nada medido en results.csv, así que no se empaquetó nada. Vuelve a ejecutarla — los archivos subidos siguen almacenados.',
+      channelsExpired:
+        'Nadie respondió a las preguntas sobre los canales de esta carpeta antes de que caducaran sus archivos subidos, que se han eliminado. Vuelva a subir la carpeta para medirla.',
+      channelsUnread:
+        'El servidor no pudo leer los canales de esta carpeta durante 6 horas, así que no se ejecutó nada. Use «Ejecutar de nuevo» para intentarlo otra vez; los archivos subidos siguen guardados.',
+      answersIgnored:
+        'El servicio de análisis aceptó esta ejecución sin sus respuestas sobre los canales (es anterior a las preguntas), así que su resultado no se usa. Ejecútela de nuevo cuando el servicio se haya actualizado.',
+    },
     status: {
       queued: 'En cola',
       running: 'Procesando',
       completed: 'Completado',
       failed: 'Fallido',
+      awaiting_channels: 'Esperando respuestas',
+      readingChannels: 'Leyendo canales',
+    },
+  },
+  kymographEditor: {
+    openFromVideoEditor: 'Kimógrafos',
+    viewer: {
+      panHint:
+        'Rueda para hacer zoom · arrastra un espacio vacío (herramienta Seleccionar) o con el botón central para desplazar',
+    },
+    source: {
+      auto: 'Automática',
+      edited: 'Editada',
+      manual: 'Manual',
+    },
+    overlay: {
+      trajectoryTitle: 'Trayectoria {{n}} ({{source}})',
+      changedFrame: 'El microtúbulo cambió en este fotograma',
+      extendFromEnd: 'Haga clic para alargar la trayectoria desde este extremo',
+    },
+    metrics: {
+      title: 'Métricas',
+      colSource: 'Origen',
+      pending: 'Actualizando…',
+      unmeasured: 'Sin medir: menos de 2 puntos están en fotogramas actuales.',
+      empty: 'No hay trayectorias en este kimógrafo.',
+    },
+    trackList: {
+      empty:
+        'Este vídeo no tiene microtúbulos seguidos. Use «Mostrar kimógrafo» sobre una polilínea en el editor de vídeo para ver una sin seguimiento.',
+      edited: 'Editado',
+      needsReview: 'Requiere revisión',
+      frames: 'Fotogramas {{first}}–{{last}}',
+      untracked: 'Polilínea sin seguimiento · fotograma {{frame}}',
+      untrackedNoFrame: 'Polilínea sin seguimiento',
+      orphansTitle: 'Ediciones huérfanas',
+      orphansHint:
+        'Estas trayectorias guardadas perdieron su microtúbulo cuando se volvió a hacer el seguimiento del vídeo. Asócielas al microtúbulo abierto o elimínelas. No se exportan.',
+      orphanSummary:
+        '{{channel}} · trayectorias: {{count}} · desde el fotograma {{frame}}',
+      orphanSummaryFrameDeleted:
+        '{{channel}} · trayectorias: {{count}} · desde un fotograma eliminado',
+      attachHere: 'Asociar a {{label}}',
+      attachBlocked: '{{label}} ya tiene trayectorias guardadas en {{channel}}',
+      attachDirty: 'Primero guarde o deshaga sus cambios',
+      attachPending:
+        'El vídeo todavía se está segmentando o siguiendo. Estas trayectorias pueden volver a su microtúbulo por sí solas. Podrán asociarse cuando termine; recargue entonces esta página.',
+      delete: 'Eliminar',
+      confirmDeleteTitle: '¿Eliminar estas trayectorias huérfanas?',
+      confirmDeleteBody:
+        'Se eliminan para todos en este proyecto. Esta acción no se puede deshacer.',
+    },
+    unsaved: {
+      title: '¿Guardar los cambios de las trayectorias?',
+      description:
+        'Las trayectorias de este kimógrafo tienen cambios sin guardar. Si continúa sin guardar, se perderán.',
+      saveAndContinue: 'Guardar y continuar',
+      discard: 'Descartar cambios',
+    },
+    conflict: {
+      title: 'Otra persona ha cambiado estas trayectorias',
+      body: 'Otro usuario guardó este kimógrafo después de que usted lo abriera. Recargue para ver su versión; sus cambios sin guardar aquí se descartarán.',
+      geometryTitle: 'El microtúbulo cambió en el vídeo',
+      geometryBody:
+        'El microtúbulo cambió en el vídeo después de cargar este kimógrafo. Recargue para ver el kimógrafo actual; sus cambios sin guardar aquí se descartarán.',
+      keepEditing: 'Seguir editando',
+      reload: 'Recargar',
+      leftBehind:
+        'No se pudo guardar el último cambio de trayectorias que hizo antes de salir de ese kimógrafo.',
+      existsTitle: 'Este microtúbulo ya tiene trayectorias guardadas',
+      existsBody:
+        'Asocie las trayectorias huérfanas a un microtúbulo que no tenga ninguna en este canal, o elimine primero uno de los conjuntos.',
+      orphanTitle: 'Estas trayectorias huérfanas han cambiado',
+      orphanBody:
+        'Alguien las cambió o eliminó después de que esta página las listara, o volvieron a su microtúbulo. Vuelva a cargar la lista para verlas como están ahora; el kimógrafo abierto aquí conserva sus cambios.',
+      orphanHoldsTrack:
+        'Hay ediciones anteriores de este microtúbulo en este canal en Ediciones huérfanas. Asócielas aquí (primero deshaga sus cambios) o elimínelas y vuelva a intentarlo. Sus cambios sin guardar se conservan.',
+      orphanedMeanwhile:
+        'No aceptado: ningún microtúbulo del vídeo coincide ya con estas trayectorias, por lo que se han movido a Ediciones huérfanas. Asócielas allí a un microtúbulo o elimínelas.',
+    },
+    shortcuts: {
+      categories: {
+        tools: 'Herramientas',
+        edit: 'Edición',
+        view: 'Vista',
+        navigation: 'Navegación',
+      },
+      select: 'Seleccionar trayectorias y vértices',
+      draw: 'Dibujar una trayectoria: haga clic para añadir puntos, doble clic o Intro para terminar. Empiece en un extremo de la trayectoria seleccionada para alargarla',
+      split:
+        'Dividir: clic en una trayectoria y luego en dos puntos de una línea que la cruce',
+      merge: 'Unir: haga clic en un punto de una trayectoria y luego en otra',
+      deleteTrajectory: 'Eliminar la trayectoria seleccionada',
+      deleteVertex: 'Eliminar un vértice',
+      insertVertex: 'Insertar un vértice en la trayectoria seleccionada',
+      undo: 'Deshacer',
+      redo: 'Rehacer',
+      save: 'Guardar',
+      prevTrack: 'Microtúbulo anterior',
+      nextTrack: 'Microtúbulo siguiente',
+      finishDraft:
+        'Terminar la trayectoria o la prolongación que se está dibujando',
+      cancel: 'Cancelar el dibujo, la unión o el corte',
+      rightClickVertex: 'Clic derecho en un vértice',
+      shiftClickSegment: 'Mayús+clic en un segmento',
+      deleteTool:
+        'Herramienta Eliminar: haga clic en una trayectoria para eliminarla',
+      cycleTools: 'Herramienta siguiente',
+      cycleToolsBack: 'Herramienta anterior',
+      zoomIn: 'Acercar',
+      zoomOut: 'Alejar',
+      fit: 'Ajustar a la vista',
+      toggleTrajectories: 'Mostrar u ocultar las trayectorias',
+      help: 'Mostrar los atajos de teclado',
+      footerNote:
+        'Estos atajos funcionan en el editor de kimógrafos cuando no está escribiendo en un campo ni eligiendo en una lista abierta.',
+    },
+    rail: {
+      select: 'Seleccionar',
+      draw: 'Dibujar trayectoria',
+      split: 'Dividir',
+      merge: 'Unir',
+      delete: 'Eliminar trayectoria',
+    },
+    sidebar: {
+      trajectories: 'Trayectorias',
+    },
+    trajectories: {
+      hide: 'Ocultar trayectorias',
+      show: 'Mostrar trayectorias',
+      hiddenNote:
+        'Las trayectorias están ocultas. Pulse {{key}} o el ojo para mostrarlas; elegir una herramienta también las muestra. Hasta entonces, Supr, Deshacer y Rehacer esperan.',
+      historyHidden: 'Muestre las trayectorias para deshacer o rehacer',
+    },
+    display: {
+      autoHint:
+        'Ajusta Mín y Máx a este kimógrafo, como Auto en ImageJ. Pulse de nuevo para saturar más.',
+      windowUnavailable:
+        'Mín y Máx necesitan las intensidades sin procesar del kimógrafo, que este servidor aún no envía. Brillo y Contraste siguen funcionando.',
+      windowFailed:
+        'No se pudieron leer las intensidades sin procesar de este kimógrafo, por lo que Mín y Máx no están disponibles. Brillo y Contraste siguen funcionando.',
+    },
+    modeInstructions: {
+      select: {
+        select:
+          'Haga clic en una trayectoria para seleccionarla; arrastre sus puntos para moverlos',
+        vertices:
+          'Mayús+clic en la trayectoria seleccionada añade un punto; clic derecho en un punto lo elimina',
+      },
+      draw: {
+        start: 'Haga clic para colocar el primer punto',
+        extend:
+          'O haga clic en un extremo de la trayectoria seleccionada para alargarla desde allí',
+        next: 'Haga clic para añadir puntos',
+        finish: 'Doble clic o Enter termina; Esc cancela',
+      },
+      split: {
+        select: '1. Haga clic en una trayectoria para seleccionarla',
+        first: '2. Haga clic donde empieza la línea de corte',
+        second:
+          '3. Haga clic donde termina: la trayectoria se divide donde la línea la cruza',
+        cancel: 'Esc retrocede un paso',
+      },
+      merge: {
+        first: '1. Haga clic en un punto de una trayectoria',
+        second:
+          '2. Haga clic en un punto de la otra: la anterior se conserva hasta su punto y la posterior desde el suyo',
+        cancel: 'Esc cancela',
+      },
+      delete: {
+        click: 'Haga clic en una trayectoria para eliminarla',
+        undo: 'Ctrl+Z la recupera',
+      },
+    },
+    statusBar: {
+      trajectories: 'Trayectorias:',
+      points: 'Puntos:',
+      selected: 'Seleccionada:',
+      hidden: 'Trayectorias ocultas',
+    },
+    header: {
+      backToProject: 'Volver al proyecto',
+      videoEditor: 'Editor de vídeo',
+      previousTrack: 'Microtúbulo anterior',
+      nextTrack: 'Microtúbulo siguiente',
+      previous: 'Anterior',
+      next: 'Siguiente',
+      position: 'Microtúbulo {{current}} de {{total}}',
+      goToTrack: 'Ir al microtúbulo (1–{{total}})',
+      saved: 'Guardado',
+      unsaved: 'Cambios sin guardar',
+      saving: 'Guardando…',
+      readOnly: 'Solo lectura: polilínea sin seguimiento',
+      save: 'Guardar',
+      undo: 'Deshacer',
+      redo: 'Rehacer',
+      revert: 'Volver a lo automático',
+      revertTitle: '¿Volver a la detección automática?',
+      revertBody:
+        'Esto elimina las trayectorias guardadas de este microtúbulo en este canal para todos en el proyecto y descarta aquí los cambios sin guardar. El kimógrafo vuelve a la detección automática.',
+      redetect: 'Volver a detectar',
+      redetectTitle:
+        '¿Reemplazar las trayectorias por una nueva detección automática?',
+      redetectBody:
+        'Se reemplazan todas las trayectorias de este kimógrafo. Puede deshacerlo con Ctrl+Z.',
+      redetecting: 'Detectando…',
+      detection: 'Detección',
+      minIntensityRedetect: 'Se aplica al volver a detectar.',
+      tools: 'Herramientas de trayectoria',
+      downloadMatrix: 'CSV de intensidades',
+      downloadTracksMeasuring:
+        'Disponible cuando las trayectorias se hayan vuelto a medir',
+    },
+    page: {
+      loading: 'Cargando microtúbulos…',
+      loadFailed: 'No se pudieron cargar los microtúbulos de este vídeo.',
+      trackGone:
+        'Ese microtúbulo ya no está en el vídeo (se volvió a hacer su seguimiento).',
+      saved: 'Trayectorias guardadas',
+      saveFailed: 'No se pudo guardar. Sus cambios siguen aquí.',
+      transientBanner:
+        'Esta polilínea no tiene seguimiento entre fotogramas. Puede ver su kimógrafo, pero sus trayectorias no se pueden guardar.',
+      pointsDropped:
+        'Se eliminaron de las trayectorias los puntos de fotogramas borrados (fotogramas: {{count}}).',
+    },
+    review: {
+      banner:
+        'Fotogramas cambiados desde que se guardaron estas trayectorias: {{count}}. Revíselos y luego pulse Aceptar. Guardar también los marca como revisados.',
+      accept: 'Aceptar',
+      acceptDisabled: 'Primero guarde o deshaga sus cambios',
+      acceptWaitsForImage: 'Espera a que se actualice la imagen del quimógrafo',
+      accepted: 'Marcado como revisado',
+    },
+    refusal: {
+      min_vertices: 'Una trayectoria necesita al menos 2 puntos.',
+      not_increasing: 'Cada punto debe ser posterior en el tiempo al anterior.',
+      not_earlier:
+        'Al alargar el inicio de una trayectoria, cada punto debe ser anterior en el tiempo al punto previo.',
+      duplicate_row: 'Ya hay un punto en este fotograma.',
+      outside_span:
+        'Haga clic con Mayús entre dos puntos de la trayectoria seleccionada.',
+      too_many_points:
+        'Esta trayectoria ya tiene el número máximo de puntos ({{max}}).',
+      too_many_trajectories:
+        'Este kimógrafo ya tiene el número máximo de trayectorias ({{max}}).',
+      same_time_index: 'No se pueden unir dos puntos del mismo fotograma.',
+      endpoint: 'No se puede dividir una trayectoria en su extremo.',
+      no_crossing:
+        'La línea no cruza la trayectoria seleccionada. Haga clic en dos puntos a ambos lados de ella.',
+      not_found: 'Esa trayectoria ya no existe.',
+      piece_dropped: 'Se eliminó un fragmento de menos de 2 puntos.',
     },
   },
   segmenter: {
@@ -3343,6 +4034,31 @@ export default {
       delete: 'Eliminar polígono',
     },
   },
+  kymographProject: {
+    view: { label: 'Mostrar', frames: 'Fotogramas', kymographs: 'Kimógrafos' },
+    channel: 'Canal',
+    loading: 'Cargando kimógrafos…',
+    section: {
+      frames: 'Fotogramas: {{count}}',
+      microtubules: 'Microtúbulos: {{count}}',
+      microtubulesUnknown: 'Microtúbulos: –',
+      edited: 'Editados: {{count}}',
+      needsReview: 'Por revisar: {{count}}',
+      channelMissing:
+        'Este vídeo no tiene el canal {{channel}}; se muestra {{fallback}}.',
+      empty: 'Este vídeo no tiene microtúbulos seguidos.',
+      loadFailed: 'No se pudieron cargar los microtúbulos de este vídeo.',
+      retry: 'Reintentar',
+      showMore: 'Mostrar más ({{count}})',
+    },
+    card: {
+      open: 'Abrir {{label}} en el editor de kimógrafos',
+      pending: 'Generando…',
+      unavailable: 'Sin vista previa',
+      edited: 'Editado',
+      needsReview: 'Requiere revisión',
+    },
+  },
   admin: {
     navLabel: 'Administración',
     usersTitle: 'Usuarios registrados',
@@ -3359,6 +4075,7 @@ export default {
       'No se puede suplantar una cuenta de administrador.',
     impersonateFailed: 'No se pudo iniciar sesión como este usuario.',
     loadUsersFailed: 'No se pudo cargar la lista de usuarios.',
+    moduleToggleFailed: 'No se pudo cambiar el acceso al módulo.',
     noUsersFound: 'Ningún usuario coincide con esta búsqueda.',
     pageOf: 'Página {{page}} de {{total}}',
     nextPage: 'Siguiente',

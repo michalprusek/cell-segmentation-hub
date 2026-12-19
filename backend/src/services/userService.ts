@@ -1,5 +1,7 @@
 import { prisma } from '../db';
 import { logger } from '../utils/logger';
+import { userProjectListWhere } from './projectListAccess';
+import { listModules } from './moduleAccess';
 
 export interface UserStats {
   totalProjects: number;
@@ -10,6 +12,27 @@ export interface UserStats {
   imagesUploadedToday: number;
   processedImages: number;
 }
+
+/**
+ * The four numbers of the dashboard's statistics strip, over the projects the
+ * dashboard lists (owned + accepted shares, `userProjectListWhere`).
+ */
+export interface DashboardStats {
+  projectCount: number;
+  /** Gallery rows: standalone images and video frames, never a video container. */
+  imageCount: number;
+  /** Of those, the ones whose segmentation finished (`DASHBOARD_PROCESSED_STATUSES`). */
+  processedImageCount: number;
+  /** Of those, the ones created at or after the caller's `since` instant. */
+  uploadedSinceCount: number;
+}
+
+/**
+ * Statuses the dashboard counts as processed. Both are written today:
+ * `completed` by the ML result path, `segmented` by the queue's batch path
+ * (`queueService.ts`), so counting only one of them undercounts.
+ */
+export const DASHBOARD_PROCESSED_STATUSES = ['completed', 'segmented'];
 
 export interface UserProfile {
   id: string;
@@ -25,6 +48,13 @@ export interface UserProfile {
    * (`requireAdmin`), so flipping it in devtools buys nothing.
    */
   isAdmin: boolean;
+  /**
+   * Restricted modules this account holds (`user_module_access`), e.g.
+   * `['medusa']`. A rendering hint for the project-type pickers; the server
+   * re-checks the grant on create, type switch, share and segmentation
+   * (`services/moduleAccess.ts`).
+   */
+  modules: string[];
   language: string;
   theme: string;
   avatarUrl?: string | null;
@@ -79,6 +109,7 @@ export async function getUserProfile(
 
     // Get user statistics
     const stats = await getUserStats(userId);
+    const modules = await listModules(userId);
 
     const profile: UserProfile = {
       id: user.id,
@@ -87,6 +118,7 @@ export async function getUserProfile(
       lastName: user.profile?.title?.split(' ').slice(1).join(' '),
       isEmailVerified: user.emailVerified,
       isAdmin: user.isAdmin,
+      modules,
       // Fallback for a legacy row with no profile at all. English, not
       // Czech — the client treats whatever this endpoint returns as an
       // explicit preference and pins it, so a Czech fallback silently
@@ -172,6 +204,49 @@ export async function getUserStats(userId: string): Promise<UserStats> {
     });
     throw error;
   }
+}
+
+/**
+ * The dashboard's totals in four COUNT queries.
+ *
+ * Replaces a client-side walk that asked for every project's images, page by
+ * page and all projects at once: one request per project, 361 at once for a
+ * user with 361 projects, which nginx's per-address limit (30 r/s, burst 80)
+ * answered with 503 and the client then retried up to three times. Measured in
+ * the production nginx log on 2026-12-03 07:56 UTC (one client, two dashboard
+ * loads): 2 166 such requests within a minute, 1 715 answered 503, and the
+ * user's other requests (project list, project page) rejected with them.
+ *
+ * The counts keep the walk's definitions: the projects of the project list,
+ * gallery rows only (`isVideoContainer: false`, as `GET /projects/:id/images`
+ * filters), processed = `DASHBOARD_PROCESSED_STATUSES`, "uploaded today" = rows
+ * created at or after `since`, the caller's local midnight (the server cannot
+ * know the browser's time zone). The walk also stopped at 40 pages of 50 per
+ * project; these counts have no such cap.
+ */
+export async function getDashboardStats(
+  userId: string,
+  since: Date
+): Promise<DashboardStats> {
+  const projectWhere = userProjectListWhere(userId);
+  const imageWhere = { project: projectWhere, isVideoContainer: false };
+
+  const [projectCount, imageCount, processedImageCount, uploadedSinceCount] =
+    await Promise.all([
+      prisma.project.count({ where: projectWhere }),
+      prisma.image.count({ where: imageWhere }),
+      prisma.image.count({
+        where: {
+          ...imageWhere,
+          segmentationStatus: { in: DASHBOARD_PROCESSED_STATUSES },
+        },
+      }),
+      prisma.image.count({
+        where: { ...imageWhere, createdAt: { gte: since } },
+      }),
+    ]);
+
+  return { projectCount, imageCount, processedImageCount, uploadedSinceCount };
 }
 
 /**

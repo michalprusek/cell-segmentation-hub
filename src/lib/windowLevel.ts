@@ -38,3 +38,36 @@ export function buildLut(
   }
   return lut;
 }
+
+/**
+ * One channel's samples through its LUT and tint, as opaque RGBA in `out`
+ * (4 bytes per sample, row-major like the samples).
+ *
+ * The CPU compositor's arithmetic, in the one place both of its users read it:
+ * `MultiChannelCanvas` (the editor's 2D fallback, which then adds the channels
+ * with `lighter`) and the kymograph editor's canvas (one channel). A tone `v`
+ * from the LUT becomes `(v * c) >> 8` per colour component `c`, so white at
+ * full tone is 254, not 255: `WindowHistogram` colours its bars with the same
+ * formula, and the plot and the picture agree. `opacity` (0..1) scales the
+ * three colour bytes; the alpha byte is always 255. A sample above the table
+ * takes its last entry, as the shader clamps to `MAX_LUT_INDEX`.
+ */
+export function tintThroughLut(
+  samples: Uint16Array | Uint8Array,
+  lut: Uint8ClampedArray,
+  rgb: readonly [number, number, number],
+  opacity: number,
+  out: Uint8ClampedArray
+): void {
+  const [cR, cG, cB] = rgb;
+  const scale = opacity >= 1 ? 1 : opacity;
+  const maxIdx = lut.length - 1;
+  for (let i = 0, p = 0; i < samples.length; i++, p += 4) {
+    const s = samples[i];
+    const v = lut[s > maxIdx ? maxIdx : s];
+    out[p] = ((v * cR) >> 8) * scale;
+    out[p + 1] = ((v * cG) >> 8) * scale;
+    out[p + 2] = ((v * cB) >> 8) * scale;
+    out[p + 3] = 255;
+  }
+}

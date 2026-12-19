@@ -63,10 +63,10 @@ export function isSafeChannelName(name: unknown): name is string {
  * and subtracts the signal the experiment records.
  *
  * The BACKEND now shares this one definition — videoUploadService (x2),
- * imageService, addChannelService and mtKymographExporter. Three editor
- * components still open-code it (`SegmentationEditorLayout`, `ChannelOverlayList`,
- * `KymographModal`) because they cannot import from `backend/src`; changing the
- * rule here does NOT change them, so migrate those through shared-types first
+ * imageService, addChannelService and mtKymographExporter. Two editor
+ * components still open-code it (`SegmentationEditorLayout`,
+ * `ChannelOverlayList`) because they cannot import from `backend/src`; changing
+ * the rule here does NOT change them, so migrate those through shared-types first
  * if the rule ever gains a step ("prefer `type === 'irm'` over index 0" is the
  * obvious next one).
  *
@@ -202,6 +202,11 @@ export interface ExtractionResult {
    *  or (for mp4/avi/mov) durationMs / frameCount. ``null`` when the
    *  source carries no temporal calibration. */
   frameIntervalMs: number | null;
+  /** Recorded acquisition time of EVERY frame, ms from the acquisition
+   *  start, strictly increasing (ND2 frame metadata, OME-TIFF Plane DeltaT).
+   *  ``null`` when the source records no per-frame time (MP4, ImageJ TIFF):
+   *  consumers then use ``frameIntervalMs``. Read through ``frameClock.ts``. */
+  frameTimesMs: number[] | null;
   /** Isotropic XY pixel size in micrometers. Best-effort: ND2
    *  ``voxel_size().x``, OME-TIFF ``PhysicalSizeX``, ImageJ TIFF info
    *  block, or raw TIFF ``XResolution``. ``null`` when missing or

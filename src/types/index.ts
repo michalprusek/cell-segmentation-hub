@@ -43,6 +43,13 @@ export interface Profile {
    */
   isAdmin?: boolean;
   /**
+   * Restricted modules the account holds (e.g. `['medusa']`), from
+   * `GET /auth/profile`. Decides whether a restricted project type is offered
+   * in the pickers; the server re-checks the grant on create, type switch,
+   * share and segmentation (not on polygon edits or export).
+   */
+  modules?: string[];
+  /**
    * Present only while an admin is acting AS this user. The rest of the app
    * sees the impersonated user everywhere — that is the point — so this is
    * the only signal that the session is not what it looks like, and it is
@@ -60,6 +67,8 @@ export interface AdminUserSummary {
   isAdmin: boolean;
   createdAt: string;
   projectCount: number;
+  /** Restricted modules the account holds, e.g. `['medusa']`. */
+  modules?: string[];
 }
 
 export interface AdminUserListResult {
@@ -420,8 +429,26 @@ export const PROJECT_TYPES = [
   'microtubules',
   'microcapsule',
   'neurite',
+  'filopodia',
 ] as const;
 export type ProjectType = (typeof PROJECT_TYPES)[number];
+
+/** Project types that exist only for accounts holding a module grant
+ *  (`User.modules`). The pickers hide them from everyone else. */
+export const RESTRICTED_PROJECT_TYPE_MODULE: Partial<
+  Record<ProjectType, string>
+> = {
+  filopodia: 'medusa',
+};
+
+/** Whether a user holding `modules` may pick `type` in a project-type picker. */
+export const canPickProjectType = (
+  type: ProjectType,
+  modules: readonly string[] | undefined | null
+): boolean => {
+  const required = RESTRICTED_PROJECT_TYPE_MODULE[type];
+  return !required || (modules ?? []).includes(required);
+};
 
 /** Coerce arbitrary input to a known ProjectType, defaulting to 'spheroid'.
  * Use at API boundary so consumers never have to defensively `?? 'spheroid'`.
@@ -552,6 +579,13 @@ export interface PolygonData {
   /** Microcapsule completeness flag: `false` when cut off by the image border.
    *  Excluded from metrics; absent for other project types. */
   complete?: boolean;
+  /** Cross-frame track id written by the tracker (microtubules, MEDUSA). */
+  trackId?: string;
+  /** MEDUSA (filopodia): index of the growth cone this filopodium was found
+   *  in, within its frame. Registered in OPTIONAL_POLYGON_FIELDS. */
+  coneIndex?: number;
+  /** MEDUSA (filopodia): a tiling seam cut this outline during inference. */
+  seamCut?: boolean;
 }
 
 export interface SegmentationData {

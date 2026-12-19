@@ -142,7 +142,7 @@ fine-tuned module exactly (max |diff| 0.0 at 144x320).
 | variant | file | sha256 | origin |
 |---|---|---|---|
 | `stock` | `bidirectional_seg.onnx` | `6446b8c2…` | upstream, 2019 |
-| `alica_ft` | `bidirectional_seg_alica_ft.onnx` | `33bfa65f…` (full value in `config.py`) | fine-tuned 2026-11-18 |
+| `finetuned` | `bidirectional_seg_finetuned.onnx` | `33bfa65f…` (full value in `config.py`) | fine-tuned 2026-11-18 |
 
 **Which one runs.** A request may name one (`kymobutler_weights`); otherwise
 `KYMOBUTLER_DEFAULT_WEIGHTS` in the ml environment decides, and the code default
@@ -150,7 +150,7 @@ is `stock`. The response's `kymobutler_weights` names the variant that produced
 `tracks`. An unknown name raises (reported as `velocity_error`); a variant file
 with another SHA256 refuses to load.
 
-**`alica_ft` — what it is.** BiNet fine-tuned on 50 kymographs (758 traces) of
+**`finetuned` — what it is.** BiNet fine-tuned on 50 kymographs (758 traces) of
 kinesin motors on microtubules in vitro, TIRF 488 nm, 5 movies from 2 days,
 **one annotator** who drew a sparse sample of the visible traces as two-click
 straight segments. Inputs built the way `/kymograph` builds them (1 px arc
@@ -166,36 +166,62 @@ are **not downloadable** — stage the file by hand into
 zero-fill fix on for both arms; trace recall = share of annotated traces that
 one detected track covers on >= 50 % of its rows within 3 columns):
 
-| data | stock | alica_ft |
+| data | stock | finetuned |
 |---|---|---|
 | the annotator's movies, leave-one-movie-out (5 folds) | 0.40 / 0.46 / 0.54 / 0.52 / 0.47 | 0.59 / 0.54 / 0.56 / 0.52 / 0.59 |
-| another lab's annotations (DNA origami / kinesin, 4 kymograph sets) | 0.46 / 0.53 / 0.32 / 0.54 | 0.50 / 0.61 / 0.41 / 0.63 |
+| another annotator's annotations (DNA origami / kinesin, 4 kymograph sets) | 0.46 / 0.53 / 0.32 / 0.54 | 0.50 / 0.61 / 0.41 / 0.63 |
 | in-cell lysosomes, 114 kymographs, no labels: tracks / median length / share of track points on signal | 7091 / 77 frames / 0.79 | 6588 / 61 frames / 0.86 |
 
 Read it with the caveats: one training seed; part of the gain is more tracks
-(at equal track density `alica_ft` is ahead on three of the five movies, level
-on one and slightly behind on one; on the other lab's data level); the
+(at equal track density `finetuned` is ahead on three of the five movies, level
+on one and slightly behind on one; on the other annotator's data level); the
 share of track points on signal drops 0.03-0.06 on the annotator's own movies;
 on in-cell data both variants draw spurious lines in empty regions, `stock`
-mostly vertical, `alica_ft` mostly diagonal at the slope of its training motors.
+mostly vertical, `finetuned` mostly diagonal at the slope of its training motors.
 Bidirectional tracking takes 0.3-0.7 s per kymograph on CPU with either.
 
 **Length filter per variant (2026-11-19).** The bidirectional `min_size` /
 `min_frames` default is bound to the variant (`BIDIRECTIONAL_MIN_SIZE_FRAMES`):
-`stock` keeps 10/10, `alica_ft` uses 3/3, because 77 % of its training traces
-span fewer than 10 rows. With `alica_ft`, 3/3 instead of 10/10:
+`stock` keeps 10/10, `finetuned` uses 3/3, because 77 % of its training traces
+span fewer than 10 rows. With `finetuned`, 3/3 instead of 10/10:
 
 | data | trace recall 10/10 -> 3/3 | tracks | share of track points on signal |
 |---|---|---|---|
 | annotator's movies, leave-one-movie-out | 0.52-0.59 -> 0.70-0.85 | +80 to +120 % | unchanged (0.53-0.62) |
-| another lab's annotations | 0.41-0.63 -> 0.70-0.90 | +55 to +100 % | -0.02 to -0.06 |
+| another annotator's annotations | 0.41-0.63 -> 0.70-0.90 | +55 to +100 % | -0.02 to -0.06 |
 
 The table above (the stock comparison) is at 10/10 for both variants.
+
+**Second annotator, measured 2026-11-30.** One movie of another annotator (DNA
+origami and kinesin on microtubules in vitro, 488 and 640 nm), 121 kymographs
+rebuilt the way `/kymograph` builds them (width 1), 536 annotated traces, both
+variants at 3/3:
+
+| | stock | finetuned |
+|---|---|---|
+| trace recall | 0.556 | 0.724 |
+| tracks | 682 | 1047 |
+| share of track points on signal | 0.80 | 0.69 |
+| traces >= 50 rows covered >= 80 % by one track (n = 32) | 38 % | 69 % |
+
+At equal track count the two are about level (interpolated between filters:
+640 nm ~0.66 vs 0.65, 488 nm ~0.47 vs 0.52); what `finetuned` adds is longer
+unbroken trajectories and, at its own filter, more of them. The annotation is a
+sparse sample, so the extra tracks cannot be scored as right or wrong. The same
+recipe trained on that annotator's own kymographs (her Fiji line ROIs, her CVAT
+polylines, or both) was worse than `finetuned` on every one of these measures
+(best: recall 0.694 at 1429 tracks, 28 % of long traces), so `finetuned`
+remains the only fine-tuned variant.
 
 **Changing the default, rollback included.** Set `KYMOBUTLER_DEFAULT_WEIGHTS`
 in `.env.production`, recreate `ml`, and flush the backend's `kymograph`
 response cache (or wait out its 30 min TTL) — its key cannot see the ml
 environment. Rollback is `KYMOBUTLER_DEFAULT_WEIGHTS=stock`.
+
+**Renaming a variant.** Stage the file under the new name, set
+`KYMOBUTLER_DEFAULT_WEIGHTS` to the new id, then recreate `ml` from the image
+that knows it. An environment naming an id the running image does not know
+raises on every kymograph (`velocity_error`), so the order matters.
 
 ## Architecture (as exported)
 

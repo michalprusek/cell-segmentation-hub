@@ -42,6 +42,22 @@ describe('ProjectToolbar', () => {
     vi.clearAllMocks();
   });
 
+  it('hides sort and grid/list when showViewControls is false', () => {
+    const { container } = render(
+      <ProjectToolbar {...defaultProps} showViewControls={false} />
+    );
+    expect(screen.queryByRole('button', { name: /sort/i })).toBeNull();
+    expect(container.querySelector('.lucide-grid-2x2')).toBeNull();
+    expect(container.querySelector('.lucide-list')).toBeNull();
+  });
+
+  it('shows them by default', () => {
+    const { container } = render(<ProjectToolbar {...defaultProps} />);
+    expect(screen.getByRole('button', { name: /sort/i })).toBeInTheDocument();
+    expect(container.querySelector('.lucide-grid-2x2')).not.toBeNull();
+    expect(container.querySelector('.lucide-list')).not.toBeNull();
+  });
+
   it('renders sort button', () => {
     render(<ProjectToolbar {...defaultProps} />);
     expect(screen.getByRole('button', { name: /sort/i })).toBeInTheDocument();

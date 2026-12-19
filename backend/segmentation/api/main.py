@@ -96,6 +96,7 @@ from large_images import raise_pil_pixel_limit
 raise_pil_pixel_limit()
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -110,6 +111,7 @@ from api.tracker_kymograph import router as tracker_kymograph_router
 from api.mt_metrics import router as mt_metrics_router
 from api.neurite_metrics import router as neurite_metrics_router
 from api.neurite_intensity import router as neurite_intensity_router
+from api.filopodia import router as filopodia_router
 from api.frap_targets import router as frap_router
 from api._errors import internal_error
 from ml.model_loader import ModelLoader
@@ -237,6 +239,8 @@ app.include_router(tracker_kymograph_router, prefix="/api/v1")
 app.include_router(mt_metrics_router, prefix="/api/v1")
 app.include_router(neurite_metrics_router, prefix="/api/v1")
 app.include_router(neurite_intensity_router, prefix="/api/v1")
+# MEDUSA filopodia: polygon tracking and the metrics export (CPU only).
+app.include_router(filopodia_router, prefix="/api/v1")
 # FRAP targeting: synchronous segment-and-select for a JOBS-run microscope call.
 app.include_router(frap_router, prefix="/api/v1")
 
@@ -244,9 +248,18 @@ app.include_router(frap_router, prefix="/api/v1")
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
     logger.error(f"Validation error on {request.url.path}: {exc.errors()}")
+    # Without `input`, the echo of the refused value: it may be one this response
+    # cannot write (NaN, Infinity, half of a surrogate pair), and for a validator
+    # of a whole model it is the whole request. Encoded first, as FastAPI's own
+    # handler does: the error of a pydantic validator carries the exception object,
+    # which JSON cannot hold.
+    errors = [
+        {key: value for key, value in error.items() if key != "input"}
+        for error in exc.errors()
+    ]
     return JSONResponse(
         status_code=422,
-        content={"detail": exc.errors()}
+        content={"detail": jsonable_encoder(errors)}
     )
 
 # HTTP exception handler - logs all client/server errors (4xx/5xx)

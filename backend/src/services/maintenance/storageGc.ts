@@ -30,6 +30,9 @@ import { previewVersion } from '../previews/previewVersion';
  *     source channel is any frame's `originalPath`), and a channel removal can
  *     repoint a frame at one of them. Only explicitly dead shapes go: a frame
  *     directory whose index has no row, a v1 proxy, a stale `.partial`.
+ *     Under `kymographs/`, a live container's thumbnails and kymograph store
+ *     files are never judged; only `.tmp` leftovers of an interrupted write
+ *     go, and a gone container's whole directory.
  *  3. No path that ANY row references — and no directory above one — is ever
  *     a candidate, whatever project it sits in.
  *  4. A grace period on the NEWEST mtime in the candidate's subtree. Files are
@@ -57,6 +60,8 @@ export type GcReason =
   | 'stale-partial'
   | 'preview-image-gone'
   | 'preview-superseded'
+  | 'kymograph-container-gone'
+  | 'kymograph-stale-tmp'
   | 'converted-image-gone'
   | 'converted-expired'
   | 'temp'
@@ -88,6 +93,9 @@ export const GRACE_MS: Record<GcReason, number> = {
   // Versioned: a superseded file is reachable only by a page listed before
   // the change, which the endpoint answers with the current file anyway.
   'preview-superseded': HOUR,
+  // Thumbnails are rendered again on demand.
+  'kymograph-container-gone': DERIVED_GRACE_MS,
+  'kymograph-stale-tmp': DERIVED_GRACE_MS,
   'converted-image-gone': DERIVED_GRACE_MS,
   // The display cache's own TTL; this replaces the sweep that ran on every
   // single cache hit (imageService.cleanupConvertedCache).
@@ -162,6 +170,10 @@ export interface GcCandidate {
   files: number;
   newestMtimeMs: number;
 }
+
+/** Upload staging dirs under UPLOAD_DIR: feedback attachments and video uploads
+ *  while multer writes them (config/videoUploadTmpDir.ts). */
+const STAGING_DIRS = ['feedback/_staging', 'videos/_staging'] as const;
 
 export interface GcPlan {
   candidates: GcCandidate[];
@@ -289,8 +301,10 @@ async function list(abs: string): Promise<Entry[]> {
  * the grace period out. Only an empty subtree falls back to its own mtime.
  */
 async function measure(
-  abs: string
+  abs: string,
+  skip?: ReadonlySet<string>
 ): Promise<{ bytes: number; files: number; newestMtimeMs: number }> {
+  if (skip?.has(abs)) {return { bytes: 0, files: 0, newestMtimeMs: 0 };}
   let st;
   try {
     st = await fs.lstat(abs);
@@ -304,7 +318,7 @@ async function measure(
   let files = 0;
   let newestFileMtimeMs = 0;
   for (const entry of await list(abs)) {
-    const m = await measure(path.join(abs, entry.name));
+    const m = await measure(path.join(abs, entry.name), skip);
     bytes += m.bytes;
     files += m.files;
     if (m.files > 0) {
@@ -354,8 +368,13 @@ class Planner {
     this.candidates.push({ key, root, kind, reason, ...m });
   }
 
+  /** The bytes the deletion breaker weighs a plan against. Upload staging is
+   *  never user data and is skipped HERE, in the same walk, rather than
+   *  measured separately and subtracted: an upload that grows between two
+   *  measurements would make the difference wrong, even negative. */
   async tally(key: string): Promise<void> {
-    const m = await measure(this.abs(key));
+    const staging = new Set(STAGING_DIRS.map(k => this.abs(k)));
+    const m = await measure(this.abs(key), staging);
     this.scannedBytes += m.bytes;
     this.scannedFiles += m.files;
   }
@@ -407,7 +426,7 @@ class Planner {
     }
   }
 
-  // ── projects/<projectId>/{images/<containerId>, previews/<imageId>} ──
+  // ── projects/<projectId>/{images/<containerId>, previews/<imageId>, kymographs/<containerId>} ──
   async projectsTree(): Promise<void> {
     for (const project of await list(this.abs('projects'))) {
       if (!project.isDir) {continue;}
@@ -426,6 +445,7 @@ class Planner {
         const aKey = path.posix.join(pKey, area.name);
         if (area.name === 'images') {await this.containers(aKey);}
         else if (area.name === 'previews') {await this.previews(aKey);}
+        else if (area.name === 'kymographs') {await this.kymographs(aKey);}
       }
     }
   }
@@ -489,6 +509,45 @@ class Planner {
           'file',
           'preview-superseded'
         );
+      }
+    }
+  }
+
+  /**
+   * `kymographs/<containerId>/<channel>/<trackId>.<version>.png`: the
+   * thumbnails of a container's tracked microtubules, and beside them
+   * `<trackId>.<version>.<part>.kymo.json`, the kymograph store
+   * (`kymographRenderStore.ts`). A container that is gone (or an image that
+   * is not a container) loses its whole directory; inside a live one only
+   * the `.<name>.<rand>.tmp` leftovers of an interrupted write go.
+   * Superseded versions and the files of re-minted trackIds are pruned by
+   * the thumbnail job (`kymographPreviewService.ts`) and the store job
+   * (`kymographStoreService.ts`), each its own files: which version is
+   * current depends on the track index, which this collector cannot compute.
+   */
+  private async kymographs(kymographsKey: string): Promise<void> {
+    for (const container of await list(this.abs(kymographsKey))) {
+      if (!container.isDir || !UUID.test(container.name)) {continue;}
+      const cKey = path.posix.join(kymographsKey, container.name);
+      if (!this.snapshot.containerIds.has(container.name)) {
+        await this.consider(cKey, 'dir', 'kymograph-container-gone');
+        continue;
+      }
+      for (const channel of await list(this.abs(cKey))) {
+        if (!channel.isDir) {continue;}
+        const chKey = path.posix.join(cKey, channel.name);
+        for (const file of await list(this.abs(chKey))) {
+          if (
+            file.isDir ||
+            !file.name.startsWith('.') ||
+            !file.name.endsWith('.tmp')
+          ) {continue;}
+          await this.consider(
+            path.posix.join(chKey, file.name),
+            'file',
+            'kymograph-stale-tmp'
+          );
+        }
       }
     }
   }
@@ -573,7 +632,11 @@ export async function planStorageGc(options: {
   await planner.projectsTree();
   await planner.converted();
   await planner.scratch('temp', 'temp');
-  await planner.scratch(path.posix.join('feedback', '_staging'), 'staging');
+  await planner.scratch(STAGING_DIRS[0], 'staging');
+  // The video multer's own staging dir (config/videoUploadTmpDir.ts): a file
+  // there is renamed away the moment its upload finishes, so one older than
+  // the grace period is an upload a crash or a restart orphaned.
+  await planner.scratch(STAGING_DIRS[1], 'staging');
 
   if (exportDir) {
     for (const entry of await list(exportDir)) {
@@ -664,6 +727,20 @@ export interface GcSummary {
 
 /** Above this fraction of the scanned bytes, a plan is assumed to be wrong. */
 const MAX_DELETE_FRACTION = 0.5;
+
+/**
+ * Why a plan must not run, or undefined. `scannedBytes` already excludes
+ * upload staging (`Planner.tally`), and the staging candidates are not in
+ * `plannedBytes`. Fail closed: a plan that deletes something while the bytes
+ * it is weighed against are zero or less cannot be checked, so it aborts.
+ */
+export function deletionBreaker(plannedBytes: number, scannedBytes: number): string | undefined {
+  if (plannedBytes <= 0) {return undefined;}
+  if (scannedBytes <= 0 || plannedBytes / scannedBytes > MAX_DELETE_FRACTION) {
+    return `plan would delete ${plannedBytes} of ${scannedBytes} scanned bytes (upload staging excluded)`;
+  }
+  return undefined;
+}
 const REPORTS_KEPT = 30;
 
 function reportDir(): string {
@@ -729,18 +806,22 @@ export async function runStorageGc(
   const plan = await planStorageGc({ uploadDir, exportDir, snapshot, now: started });
   summary.scannedFiles = plan.scannedFiles;
   summary.scannedBytes = plan.scannedBytes;
+  // The breaker guards user data against a wrong plan (a broken snapshot makes
+  // everything look orphaned). Upload staging (multer files, finished or still
+  // being written) is never user data, so it is left out of BOTH sides of the
+  // ratio: in the numerator one orphaned multi-GB ND2 could trip the breaker
+  // and block every run; in the denominator a big staged file, stale OR fresh,
+  // would dilute the ratio and let a wrong plan delete user data underneath it.
   let plannedBytes = 0;
   for (const c of plan.candidates) {
     const bucket = (summary.planned[c.reason] ??= { count: 0, files: 0, bytes: 0 });
     bucket.count++;
     bucket.files += c.files;
     bucket.bytes += c.bytes;
-    if (c.root === 'uploads') {plannedBytes += c.bytes;}
+    if (c.root === 'uploads' && c.reason !== 'staging') {plannedBytes += c.bytes;}
   }
 
-  if (plan.scannedBytes > 0 && plannedBytes / plan.scannedBytes > MAX_DELETE_FRACTION) {
-    summary.aborted = `plan would delete ${plannedBytes} of ${plan.scannedBytes} scanned bytes`;
-  }
+  summary.aborted = deletionBreaker(plannedBytes, plan.scannedBytes);
 
   if (mode === 'delete' && !summary.aborted) {
     for (const c of plan.candidates) {

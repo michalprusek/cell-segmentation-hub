@@ -1,10 +1,12 @@
 import { pickDefaultSegmentationChannel } from '@/lib/segmentationChannelDefault';
-import React from 'react';
+import React, { useMemo } from 'react';
 import { generateSafePolygonKey } from '@/lib/polygonIdUtils';
 import { ensureBrowserCompatibleUrl } from '@/lib/tiffUtils';
-import { isMicrotubuleProject } from '@/types';
+import { isMicrotubuleProject, type ProjectType } from '@/types';
 import { isUnassignedNeurite } from '../utils/somaAssignmentColor';
 import { resolveMtColor } from '../utils/instanceColors';
+import { withErasePreview } from '../utils/polylineEraser';
+import { EditMode } from '../types';
 
 import VerticalToolbar from './VerticalToolbar';
 import TopToolbar from './TopToolbar';
@@ -25,18 +27,22 @@ import CanvasContent from './canvas/CanvasContent';
 import { overlayScaleStyle } from '../utils/overlayScale';
 import VideoFrameImage from './canvas/VideoFrameImage';
 import FrameWindowPrefetcher from './canvas/FrameWindowPrefetcher';
+import DisplaySettingsPersistence from './DisplaySettingsPersistence';
 import FrameLoadingGate from './canvas/FrameLoadingGate';
 import { SegmentChannelDialog } from '@/components/project/SegmentChannelDialog';
 import DeleteTrackScopeDialog, {
   type DeleteTrackScopeDialogProps,
 } from './DeleteTrackScopeDialog';
+import PropagateToImagesDialog, {
+  type PropagateToImagesDialogProps,
+} from './PropagateToImagesDialog';
 import CanvasPolygon from './canvas/CanvasPolygon';
 import CanvasSvgFilters from './canvas/CanvasSvgFilters';
 import ModeInstructions from './canvas/ModeInstructions';
 import CanvasTemporaryGeometryLayer from './canvas/CanvasTemporaryGeometryLayer';
 import { FpsMeter } from '@/lib/rendering/FpsMeter';
 
-import EditorHeader from './EditorHeader';
+import EditorHeader, { type EditorHeaderHandle } from './EditorHeader';
 import StatusBar from './StatusBar';
 import EditorLayout from './layout/EditorLayout';
 
@@ -46,6 +52,7 @@ import { ImageDisplayProvider } from '../contexts/ImageDisplayContext';
 // return shapes. `import type` keeps the hook modules out of the layout's
 // runtime import graph (relevant to the editor-test OOM import-graph issue).
 import type { MTTypeLabel } from '@/lib/api';
+import type { MtTypeChoice } from '../utils/mtTypeTargets';
 import type { useEnhancedSegmentationEditor } from '../hooks/useEnhancedSegmentationEditor';
 import type { useVideoFrames } from '../hooks/useVideoFrames';
 import type { CanvasBackgroundDeselectHandlers } from '../hooks/useCanvasBackgroundDeselect';
@@ -77,11 +84,19 @@ export interface SegmentationEditorLayoutProps {
   editor: EditorApi;
   video: VideoApi;
 
+  /** The header's handle, for the orchestrator's own ways out. */
+  headerRef?: React.Ref<EditorHeaderHandle>;
+  /** Where the header's Kymographs button goes; no button without it. */
+  kymographsUrl?: string;
+
   // Route / context-derived scalars
   user: { id?: string } | null | undefined;
+  /** An admin is acting as `user`: their Display panel is shown but never
+   *  written (see DisplaySettingsPersistence). */
+  impersonating?: boolean;
   projectId: string | undefined;
   imageId: string | undefined;
-  projectType: React.ComponentProps<typeof VideoModeOverlay>['projectType'];
+  projectType: ProjectType | undefined;
   project: { name?: string } | null | undefined;
   selectedImage: {
     id: string;
@@ -147,12 +162,21 @@ export interface SegmentationEditorLayoutProps {
    *  gesture (Delete key, sidebar trash) and by the delete scribble, which
    *  asks once for every tracked microtubule it touched. */
   deleteScopeDialog: Omit<DeleteTrackScopeDialogProps, 'frameCount'>;
-  /** Canvas right-click: propagate this MT into all following frames. */
-  handlePropagateTrack: (polygonId: string) => void;
+  /** Canvas right-click: propagate this MT into all following frames.
+   *  Undefined where no frame can follow. */
+  handlePropagateTrack?: (polygonId: string) => void;
+  /** Canvas right-click: open the kymograph editor for this polyline.
+   *  Undefined where there is no kymograph (not a microtubule video). */
+  handleShowKymograph?: (polygonId: string) => void;
+  /** Canvas right-click: propagate this MT, or the multi-selection, to other
+   *  images of the project. Undefined when there are none. */
+  handlePropagateToImages?: (polygonId: string) => void;
+  /** Which images, asked before anything is written. */
+  propagateToImagesDialog: PropagateToImagesDialogProps;
   /** Canvas click: Shift+click multi-selects; plain click single-selects. */
   handleCanvasSelect: (polygonId: string | null, additive?: boolean) => void;
   /** Propagate all Shift-selected microtubules to the following frames. */
-  handlePropagateSelected: () => void;
+  handlePropagateSelected?: () => void;
   /** Bulk delete of the multi-selection — whole track / current frame. */
   handleDeleteSelected: () => void;
   handleDeleteSelectedFromFrame: () => void;
@@ -192,7 +216,7 @@ export interface SegmentationEditorLayoutProps {
   onAssignNeurites: () => void;
   isAssigningNeurites: boolean;
   onSetMtColorMode: (mode: 'instance' | 'semantic') => void;
-  onChangeMtType: (polygonId: string, mtType: string | null) => void;
+  onChangeMtType: (polygonId: string, mtType: MtTypeChoice) => void;
   onCreateMtLabel: (name: string, color: string) => Promise<MTTypeLabel | null>;
   onRenameMtLabel: (id: string, name: string, color: string) => Promise<void>;
   onDeleteMtLabel: (id: string) => Promise<void>;
@@ -233,7 +257,10 @@ export interface SegmentationEditorLayoutProps {
 const SegmentationEditorLayout: React.FC<SegmentationEditorLayoutProps> = ({
   editor,
   video,
+  headerRef,
+  kymographsUrl,
   user,
+  impersonating = false,
   projectId,
   imageId,
   projectType,
@@ -272,6 +299,9 @@ const SegmentationEditorLayout: React.FC<SegmentationEditorLayoutProps> = ({
   handleSelectPolygon,
   handleDeletePolygonOrTrack,
   handlePropagateTrack,
+  handleShowKymograph,
+  handlePropagateToImages,
+  propagateToImagesDialog,
   handleCanvasSelect,
   handlePropagateSelected,
   handleDeleteSelected,
@@ -320,6 +350,15 @@ const SegmentationEditorLayout: React.FC<SegmentationEditorLayoutProps> = ({
   // domain cares, and threading it from the orchestrator would only add props.
   const sidebar = useSidebarWidth();
 
+  // The canvas list: `visiblePolygons`, with the polylines a held eraser
+  // stroke has touched drawn as what is left of them. The same array when no
+  // stroke is held.
+  const erasePreview = editor.erasePreview;
+  const canvasPolygons = useMemo(
+    () => withErasePreview(visiblePolygons, erasePreview),
+    [visiblePolygons, erasePreview]
+  );
+
   // A video whose channel list is still on its way, or not applied yet: the
   // canvas and the prefetcher must not read "no visible channels" as a
   // single-channel video meanwhile (see VideoFrameImage.awaitChannelSetup).
@@ -333,7 +372,17 @@ const SegmentationEditorLayout: React.FC<SegmentationEditorLayoutProps> = ({
       : video.isLoading);
 
   return (
-    <ImageDisplayProvider userId={user?.id} containerId={videoContainerId}>
+    <ImageDisplayProvider
+      userId={user?.id}
+      containerId={videoContainerId}
+      // One Display panel per image; every frame of a video shares its
+      // container's. Stable while the layout is mounted: it only mounts once
+      // the image row (and so its parentVideoId) is known.
+      subjectId={videoContainerId ?? imageId ?? null}
+    >
+      {user?.id && (
+        <DisplaySettingsPersistence writesEnabled={!impersonating} />
+      )}
       {/* Headless sliding-window prefetcher: warms the FrameImageCache
           for the per-channel PNGs around `video.frameIndex` and seeds
           the React Query cache with polygon JSON for the same window.
@@ -353,6 +402,8 @@ const SegmentationEditorLayout: React.FC<SegmentationEditorLayoutProps> = ({
       <EditorLayout>
         {/* Header */}
         <EditorHeader
+          ref={headerRef}
+          kymographsUrl={kymographsUrl}
           projectId={projectId || ''}
           projectTitle={project?.name || t('projects.noProjects')}
           imageName={
@@ -362,7 +413,7 @@ const SegmentationEditorLayout: React.FC<SegmentationEditorLayoutProps> = ({
           totalImages={navContext.total}
           onNavigate={navigateToImage}
           hasUnsavedChanges={editor.hasUnsavedChanges}
-          onSave={editor.handleSave}
+          onSave={editor.saveUntilStored}
           imageId={imageId}
           segmentationStatus={selectedImage?.segmentationStatus}
           lastUpdate={lastUpdate}
@@ -380,14 +431,11 @@ const SegmentationEditorLayout: React.FC<SegmentationEditorLayoutProps> = ({
 
         {videoContainerId && (
           <VideoModeOverlay
-            videoContainerId={videoContainerId}
-            projectType={projectType}
             // The editor's single useVideoFrames instance, so the keyboard
             // controls drive the same (buffer-gated) playback the header does.
             frameIndex={video.frameIndex}
             step={video.step}
             toggle={video.toggle}
-            channels={video.container?.channels ?? null}
           />
         )}
 
@@ -425,6 +473,14 @@ const SegmentationEditorLayout: React.FC<SegmentationEditorLayoutProps> = ({
               isResegmenting={isResegmenting}
               disabled={projectLoading}
               isSaving={editor.isSaving}
+              eraser={
+                editor.editMode === EditMode.ErasePolyline
+                  ? {
+                      radius: editor.eraserRadius,
+                      onRadiusChange: editor.setEraserRadius,
+                    }
+                  : undefined
+              }
             />
 
             {/* Canvas Area */}
@@ -505,8 +561,9 @@ const SegmentationEditorLayout: React.FC<SegmentationEditorLayoutProps> = ({
                       {/* SVG Filters for glow effects */}
                       <CanvasSvgFilters zoom={editor.transform.zoom} />
 
-                      {/* Render all polygons */}
-                      {visiblePolygons.map(polygon => (
+                      {/* Render all polygons — while an eraser stroke is
+                          held, the touched ones as what is left of them. */}
+                      {canvasPolygons.map(polygon => (
                         <CanvasPolygon
                           key={generateSafePolygonKey(
                             polygon,
@@ -529,6 +586,7 @@ const SegmentationEditorLayout: React.FC<SegmentationEditorLayoutProps> = ({
                           isMultiSelected={selectedPolygonIds.has(polygon.id)}
                           multiSelectCount={selectedPolygonIds.size}
                           onPropagateSelected={handlePropagateSelected}
+                          onPropagateToImages={handlePropagateToImages}
                           onDeleteSelected={handleDeleteSelected}
                           // Same video-only gate as the single delete below.
                           onDeleteSelectedFromFrame={
@@ -547,6 +605,7 @@ const SegmentationEditorLayout: React.FC<SegmentationEditorLayoutProps> = ({
                               : undefined
                           }
                           onPropagateTrack={handlePropagateTrack}
+                          onShowKymograph={handleShowKymograph}
                           videoFrameCount={video.container?.frameCount}
                           onSlicePolygon={handleSlicePolygonFromContextMenu}
                           onEditPolygon={handleEditPolygonFromContextMenu}
@@ -650,8 +709,9 @@ const SegmentationEditorLayout: React.FC<SegmentationEditorLayoutProps> = ({
                           onHighlightSoma={setHighlightedSomaId}
                           // Drives sperm-vs-microtubule context-menu
                           // gating inside PolygonContextMenu — sperm
-                          // items appear only on sperm projects, the
-                          // kymograph item only on microtubule projects.
+                          // items appear only on sperm projects. The
+                          // kymograph item needs `onShowKymograph` as well,
+                          // which only a microtubule video hands over.
                           projectType={projectType}
                         />
                       ))}
@@ -669,6 +729,7 @@ const SegmentationEditorLayout: React.FC<SegmentationEditorLayoutProps> = ({
                         polygons={editor.polygons}
                         hoveredJoinTarget={editor.hoveredJoinTarget}
                         scribblePoints={editor.scribble?.points}
+                        eraserRadius={editor.eraserRadius}
                       />
                     </svg>
 
@@ -895,6 +956,8 @@ const SegmentationEditorLayout: React.FC<SegmentationEditorLayoutProps> = ({
         {...deleteScopeDialog}
         frameCount={video.container?.frameCount}
       />
+
+      <PropagateToImagesDialog {...propagateToImagesDialog} />
     </ImageDisplayProvider>
   );
 };

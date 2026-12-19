@@ -71,6 +71,20 @@ htmlcov/
 *.h5
 *.ckpt
 models/weights/
+# A bare `*.pth` above matches only the ROOT of the build context (Go
+# filepath.Match, no recursion), so nested weights went into every image built
+# from a checkout that has them: on 2026-12-03 `make build-service SERVICE=ml`
+# from the production checkout baked backend/segmentation/weights/ (11 GB) and
+# sperm_final/best_model.pth (0.8 GB) into the ML image, 23.8 GB instead of
+# 12 GB. Production MOUNTS both at runtime (docker-compose.production.yml), so
+# no image needs them; no weight file is tracked in git.
+**/*.pth
+**/*.pt
+**/*.h5
+**/*.ckpt
+**/*.onnx
+**/*.safetensors
+backend/segmentation/weights/
 
 # Temporary files
 tmp/

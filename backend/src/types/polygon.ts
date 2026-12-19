@@ -65,4 +65,9 @@ export interface BasePolygon extends MinimalPolygon {
    *  off by the image border. Incomplete capsules are drawn grey and EXCLUDED
    *  from metrics + the metrics export. Absent for non-microcapsule polygons. */
   complete?: boolean;
+  /** MEDUSA (filopodia): index of the growth cone this filopodium was found
+   *  in, within its frame. Registered in OPTIONAL_POLYGON_FIELDS. */
+  coneIndex?: number;
+  /** MEDUSA (filopodia): a tiling seam cut this outline during inference. */
+  seamCut?: boolean;
 }

@@ -215,3 +215,38 @@ def test_an_empty_ring_reports_blank_not_zero():
     assert rows[0]["net_mean_intensity"] is None
     assert rows[0]["signal_minus_background"] is None
     assert rows[0]["n_px_bg"] == 0
+
+
+# --------------------------------------------------------------------------
+# 4. One geometry per position, reused for every frame and every channel.
+# --------------------------------------------------------------------------
+
+def test_geometry_built_once_gives_identical_rows():
+    """The geometry the run builds once per position must be the one
+    ``measure_frame`` would build for each frame. Non-square on purpose: a lost
+    (row, col) -> (x, y) swap is invisible on a square frame."""
+    import evaluate
+
+    img = np.random.default_rng(3).integers(100, 4000, (40, 64)).astype(np.uint16)
+    cl = [np.array([[5.0, 3.0], [5.0, 50.0]]), np.array([[30.0, 10.0], [12.0, 40.0]])]
+    geom = evaluate._position_geometry(cl, img.shape, mt_width=THICKNESS, bg_margin=MARGIN)
+    assert essays_measure.measure_frame(img, cl, geometry=geom, px_um=0.07) == \
+        essays_measure.measure_frame(img, cl, px_um=0.07)
+
+
+def test_geometry_of_another_frame_is_refused():
+    """A geometry that does not belong to these centerlines and this frame would
+    lay one microtubule's band over another's pixels, so it is refused."""
+    import evaluate
+
+    img = np.zeros((40, 64), np.uint16)
+    cl = [np.array([[5.0, 3.0], [5.0, 50.0]]), np.array([[30.0, 10.0], [12.0, 40.0]])]
+    one_band = evaluate._position_geometry(cl[:1], img.shape, mt_width=THICKNESS, bg_margin=MARGIN)
+    with pytest.raises(ValueError):
+        essays_measure.measure_frame(img, cl, geometry=one_band)
+    turned = evaluate._position_geometry(cl, (64, 40), mt_width=THICKNESS, bg_margin=MARGIN)
+    with pytest.raises(ValueError):
+        essays_measure.measure_frame(img, cl, geometry=turned)
+    # No microtubules: nothing to measure, and nothing to refuse.
+    assert essays_measure.measure_frame(img, [], geometry=evaluate._position_geometry(
+        [], img.shape, mt_width=THICKNESS, bg_margin=MARGIN)) == []

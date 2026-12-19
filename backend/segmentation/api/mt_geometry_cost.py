@@ -260,13 +260,71 @@ def _dt(P, lo, shape):
     return ndi.distance_transform_edt(r)
 
 
+def _near(P, lo, shape, tol):
+    """``_dt(P, lo, shape) <= tol``, without the distance transform.
+
+    The transform is exact: a cell's value is ``sqrt(dy^2 + dx^2)`` to its nearest point cell,
+    for integers dy, dx. So the cell is within ``tol`` exactly when some point cell lies at an
+    offset whose own ``sqrt(dy^2 + dx^2)`` is within ``tol``: the same comparison of the same
+    number. Those offsets (37 at the default tolerance) are marked around every point cell. The
+    point cells lie :func:`best_shift`'s margin, ``int(R) + 8`` px, inside ``shape``, and
+    :func:`best_shift` calls this only for a finite ``tol`` below that margin, so no offset leaves
+    the grid.
+    """
+    near = np.zeros(shape, bool)
+    q = np.unique(np.rint(P - lo).astype(int), axis=0)
+    r = int(np.floor(tol))
+    for dy in range(-r, r + 1):
+        for dx in range(-r, r + 1):
+            if np.sqrt(float(dy * dy + dx * dx)) <= tol:
+                near[q[:, 0] + dy, q[:, 1] + dx] = True
+    return near
+
+
+#: Sampled points :func:`_grid_search` takes at a time: its index arrays and gathers stay at
+#: about 50 MB whatever the curves' length (a dense production frame has about 2 600).
+_GRID_CHUNK = 1 << 15
+
+
+def _grid_search(near_b, near_a, a, b, cy, cx, half, step):
+    """The search of :func:`best_shift`'s reference loop, every grid shift at once.
+
+    The reference scores ``t = (y, x)`` as the mean of ``near_b`` at ``rint(a + t)`` and of
+    ``near_a`` at ``rint(b - t)``, minus ``1e-6 * hypot(t)``, and keeps the first strict maximum
+    in row-major order. Here the same per-axis sums and roundings are taken for every ``y`` and
+    every ``x`` (an axis of ``a + t`` depends on that axis of ``t`` only), the means are the same
+    count over the same length, and ``argmax`` returns the first maximum in the same order. The
+    counts are integers, so taking them a row of shifts and a chunk of points at a time
+    (``_GRID_CHUNK``) gives the same sums with memory bounded for any number of points.
+    """
+    ys = np.arange(cy - half, cy + half + step / 2, step)
+    xs = np.arange(cx - half, cx + half + step / 2, step)
+    hit_a = np.zeros((len(ys), len(xs)), int); hit_b = np.zeros_like(hit_a)
+    for s in range(0, max(len(a), len(b)), _GRID_CHUNK):
+        pa, pb = a[s:s + _GRID_CHUNK], b[s:s + _GRID_CHUNK]
+        ca = np.rint(pa[None, :, 1] + xs[:, None]).astype(int)   # (nx, m)
+        cb = np.rint(pb[None, :, 1] - xs[:, None]).astype(int)
+        for i, y in enumerate(ys):
+            hit_a[i] += near_b[np.rint(pa[:, 0] + y).astype(int)[None, :], ca].sum(axis=1)
+            hit_b[i] += near_a[np.rint(pb[:, 0] - y).astype(int)[None, :], cb].sum(axis=1)
+    score = (hit_a / len(a) + hit_b / len(b)) / 2 - 1e-6 * np.hypot(ys[:, None], xs[None, :])
+    if score.size == 0:   # R <= -0.5: the loop scores nothing and keeps its starting point
+        return np.zeros(2)
+    k = int(np.argmax(score))
+    if not score.flat[k] > -1.0:   # the reference's starting value
+        return np.zeros(2)
+    return np.array([ys[k // len(xs)], xs[k % len(xs)]])
+
+
 def best_shift(A, B, tol=SHIFT_TOL, R=SHIFT_RANGE):
     """Translation t that best lays point set A onto point set B, by exhaustive search.
 
-    Maximises the symmetric overlap at ``tol`` on distance transforms (A + t
-    against B, B - t against A): a 2 px grid over +-R, then a 0.5 px grid
-    around its winner. Ties go to the smallest shift, so an empty field stays
-    at zero. Same column order as the inputs.
+    Maximises the symmetric overlap at ``tol`` (the share of every third point
+    of A + t, rounded to a pixel, within ``tol`` of a pixel of B, and the same
+    for B - t against A): a 2 px grid over +-R, then a 0.5 px grid around its
+    winner. Equal overlaps go to the
+    smallest shift, so an empty field stays at zero, and exact ties to the
+    first shift in row-major order. Same column order as the inputs.
 
     This, not :func:`estimate_drift`, aligns the neighbours of the
     microtubule temporal vote (``align_neighbours``). On 12 real IRM videos
@@ -274,26 +332,25 @@ def best_shift(A, B, tol=SHIFT_TOL, R=SHIFT_RANGE):
     consecutive pairs while the true shifts stayed under 4 px, and measuring
     overlap after it produced a false +6.7 pp; it does no harm to the
     tracker's costs, which is why the tracker keeps it. The vote was measured
-    with this function, verbatim from the research repository
-    (``scripts/ult/temporal/griddrift.py``).
+    with the research repository's loop (``scripts/ult/temporal/griddrift.py``),
+    which this function copied verbatim until 2026-12-18; it now computes the
+    same shifts, bit for bit, without that loop (see the comment below).
     """
     if len(A) == 0 or len(B) == 0: return np.zeros(2)
     A, B = np.asarray(A, float), np.asarray(B, float)
     M = int(R) + 8; lo = np.floor(np.minimum(A.min(0), B.min(0))) - M; hi = np.ceil(np.maximum(A.max(0), B.max(0))) + M
-    shape = tuple((hi - lo).astype(int) + 1); dB, dA = _dt(B, lo, shape), _dt(A, lo, shape)
+    shape = tuple((hi - lo).astype(int) + 1)
+    # The research loop computed this with two distance transforms and 3 802 scores, one at a
+    # time: 0.64-0.74 s per shift in the production ML pod on a dense frame (126 curves,
+    # 2026-12-18). `_near` and `_grid_search` give the same answer, bit for bit, for finite
+    # coordinates and any `tol` and `R` the loop accepts (pinned against that loop by the CPU tests), in 86-92 ms there.
+    if np.isfinite(tol) and tol < M:
+        near_b, near_a = _near(B, lo, shape, tol), _near(A, lo, shape, tol)
+    else:   # the offsets would leave the grid, or tol is no number: the loop's own masks
+        near_b, near_a = _dt(B, lo, shape) <= tol, _dt(A, lo, shape) <= tol
     a, b = A[::3] - lo, B[::3] - lo
-    def score(t):
-        qa = np.rint(a + t).astype(int); qb = np.rint(b - t).astype(int)
-        return ((dB[qa[:, 0], qa[:, 1]] <= tol).mean() + (dA[qb[:, 0], qb[:, 1]] <= tol).mean()) / 2 - 1e-6 * np.hypot(*t)
-    def search(cy, cx, half, step):
-        best, arg = -1.0, np.zeros(2)
-        for y in np.arange(cy - half, cy + half + step / 2, step):
-            for x in np.arange(cx - half, cx + half + step / 2, step):
-                s = score(np.array([y, x]))
-                if s > best: best, arg = s, np.array([y, x])
-        return arg
-    t = search(0.0, 0.0, R, 2.0)
-    return search(t[0], t[1], 2.0, 0.5)
+    t = _grid_search(near_b, near_a, a, b, 0.0, 0.0, R, 2.0)
+    return _grid_search(near_b, near_a, a, b, t[0], t[1], 2.0, 0.5)
 
 
 def _points(curves):

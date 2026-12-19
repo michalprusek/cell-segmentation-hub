@@ -26,6 +26,10 @@ const { prismaMock } = vi.hoisted(() => ({
     profile: {
       upsert: vi.fn() as any,
     },
+    // `getUserProfile` lists the account's restricted modules (none here).
+    userModuleAccess: {
+      findMany: vi.fn(async () => []) as any,
+    },
   },
 }));
 
@@ -93,6 +97,37 @@ describe('UserService', () => {
       expect(result!.stats.totalProjects).toBe(3);
       expect(result!.stats.totalImages).toBe(10);
       expect(result!.stats.processedImages).toBe(8);
+      expect(result!.modules).toEqual([]);
+    });
+
+    it('lists the restricted modules the account holds', async () => {
+      prismaMock.user.findUnique.mockResolvedValueOnce({
+        id: testUserId,
+        email: 'test@example.com',
+        emailVerified: true,
+        createdAt: new Date('2025-01-01'),
+        profile: null,
+        _count: { projects: 0 },
+      });
+      prismaMock.project.count.mockResolvedValueOnce(0);
+      prismaMock.image.count
+        .mockResolvedValueOnce(0)
+        .mockResolvedValueOnce(0)
+        .mockResolvedValueOnce(0);
+      prismaMock.segmentation.count.mockResolvedValueOnce(0);
+      prismaMock.image.aggregate.mockResolvedValueOnce({
+        _sum: { fileSize: null },
+      });
+      prismaMock.userModuleAccess.findMany.mockResolvedValueOnce([
+        { module: 'medusa' },
+      ]);
+
+      const result = await getUserProfile(testUserId);
+
+      expect(result!.modules).toEqual(['medusa']);
+      expect(prismaMock.userModuleAccess.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { userId: testUserId } })
+      );
     });
 
     it('returns null for non-existent user', async () => {

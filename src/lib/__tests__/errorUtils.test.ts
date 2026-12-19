@@ -7,6 +7,8 @@ import {
   isAuthError,
   getErrorTranslationKey,
   getLocalizedErrorMessage,
+  isSegmentationStaleError,
+  isEssaysTooManyFilesError,
 } from '@/lib/errorUtils';
 
 describe('Error Utils', () => {
@@ -687,5 +689,64 @@ describe('Error Utils', () => {
         code: 'DYNAMIC_CODE',
       });
     });
+  });
+});
+
+describe('isSegmentationStaleError', () => {
+  const axiosLike = (status: number, data: unknown) => ({
+    isAxiosError: true,
+    response: { status, data },
+  });
+
+  test('is true for a 409 carrying the SEGMENTATION_STALE code', () => {
+    expect(
+      isSegmentationStaleError(
+        axiosLike(409, { success: false, code: 'SEGMENTATION_STALE' })
+      )
+    ).toBe(true);
+  });
+
+  test('is false for any other 409 and for other statuses', () => {
+    expect(isSegmentationStaleError(axiosLike(409, { code: 'CONFLICT' }))).toBe(
+      false
+    );
+    expect(
+      isSegmentationStaleError(axiosLike(500, { code: 'SEGMENTATION_STALE' }))
+    ).toBe(false);
+    expect(isSegmentationStaleError(new Error('x'))).toBe(false);
+    expect(isSegmentationStaleError(null)).toBe(false);
+  });
+});
+
+describe('isEssaysTooManyFilesError', () => {
+  const axiosLike = (status: number, data: unknown) => ({
+    isAxiosError: true,
+    response: { status, data },
+  });
+
+  test('is true for a 400 carrying the ESSAYS_TOO_MANY_FILES code', () => {
+    expect(
+      isEssaysTooManyFilesError(
+        axiosLike(400, {
+          success: false,
+          code: 'ESSAYS_TOO_MANY_FILES',
+          details: { max: 1152 },
+        })
+      )
+    ).toBe(true);
+  });
+
+  test('is false for any other 400, for other statuses and for non-HTTP errors', () => {
+    expect(
+      isEssaysTooManyFilesError(axiosLike(400, { code: 'VALIDATION_ERROR' }))
+    ).toBe(false);
+    expect(
+      isEssaysTooManyFilesError(
+        axiosLike(413, { code: 'ESSAYS_TOO_MANY_FILES' })
+      )
+    ).toBe(false);
+    expect(isEssaysTooManyFilesError(axiosLike(400, null))).toBe(false);
+    expect(isEssaysTooManyFilesError(new Error('x'))).toBe(false);
+    expect(isEssaysTooManyFilesError(null)).toBe(false);
   });
 });

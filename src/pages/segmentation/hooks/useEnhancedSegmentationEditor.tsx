@@ -5,6 +5,7 @@ import React, {
   useRef,
   useMemo,
   useEffect,
+  useLayoutEffect,
 } from 'react';
 import { unstable_batchedUpdates } from 'react-dom';
 import { toast } from 'sonner';
@@ -21,6 +22,13 @@ import { useKeyboardShortcuts } from './useKeyboardShortcuts';
 import { annotationGeometryForProjectType } from '@/lib/polylineSemantics';
 import { usePolygonSelection } from './usePolygonSelection';
 import { useScribbleErase } from './useScribbleErase';
+import { usePolylineEraser, type ErasePieces } from './usePolylineEraser';
+import { useEraserRadius } from './useEraserRadius';
+import {
+  applyErasure,
+  liveErasures,
+  vanishingTracks,
+} from '../utils/polylineEraser';
 import {
   calculateCenteringTransform,
   calculateFixedPointZoom,
@@ -32,8 +40,7 @@ import {
   wheelZoomFactor,
 } from '../utils/wheelZoom';
 import { useLanguage } from '@/contexts/exports';
-import { useAbortController } from '@/hooks/shared/useAbortController';
-import { handleCancelledError } from '@/lib/errorUtils';
+import { useSaveQueue, withTrackIds, type SaveHandler } from './useSaveQueue';
 import type { ProjectType } from '@/types';
 
 /** Shared empty result. A fresh `[]` per render would be a new reference every
@@ -64,12 +71,7 @@ interface UseEnhancedSegmentationEditorProps {
   imageHeight: number;
   canvasWidth: number;
   canvasHeight: number;
-  onSave?: (
-    polygons: Polygon[],
-    imageId?: string,
-    dimensions?: { width: number; height: number },
-    signal?: AbortSignal
-  ) => Promise<void>;
+  onSave?: SaveHandler;
   onPolygonsChange?: (polygons: Polygon[]) => void;
   imageId?: string; // Add imageId to detect image changes
   isFromGallery?: boolean; // Add flag to trigger auto-reset
@@ -86,9 +88,16 @@ interface UseEnhancedSegmentationEditorProps {
    *  scope question) and returns the rest, which the editor deletes locally.
    *  Omit it and every touched shape is deleted locally. */
   onRequestDeletePolygons?: (polygonIds: string[]) => string[];
-  /** The shapes a scribble may touch: exactly what the canvas renders (hidden
-   *  shapes excluded). Omit it and every polygon in the editor is a target. */
+  /** The shapes a scribble — or the microtubule eraser — may touch: exactly
+   *  what the canvas renders (hidden shapes excluded). Omit it and every
+   *  polygon in the editor is a target. */
   getScribbleCandidates?: () => Polygon[];
+  /** The microtubule eraser removed these polylines COMPLETELY, and with them
+   *  their trackId from the frame (`vanishingTracks`). The parent removes the
+   *  ones it handles itself — a tracked microtubule, from this frame on the
+   *  server, or the next save deletes it from every frame — and returns the
+   *  rest, which the editor removes locally. Omit it and all go locally. */
+  onEraseRemovePolygons?: (polygonIds: string[]) => string[];
   // onPolygonSelection is now handled internally via usePolygonSelection for SSOT
 }
 
@@ -114,13 +123,10 @@ export const useEnhancedSegmentationEditor = ({
   onRequestDeletePolygon,
   onRequestDeletePolygons,
   getScribbleCandidates,
+  onEraseRemovePolygons,
   // onPolygonSelection is now handled internally
 }: UseEnhancedSegmentationEditorProps) => {
   const { t } = useLanguage();
-
-  // AbortController for the manual save. There is no autosave any more — see
-  // the note in the polygon-sync effect below.
-  const { getSignal } = useAbortController('EnhancedSegmentationEditor');
 
   // Core state
   const [polygons, setPolygons] = useState<Polygon[]>(initialPolygons);
@@ -269,9 +275,7 @@ export const useEnhancedSegmentationEditor = ({
   // History management
   const [history, setHistory] = useState<Polygon[][]>([initialPolygons]);
   const [historyIndex, setHistoryIndex] = useState(0);
-  const [savedHistoryIndex, setSavedHistoryIndex] = useState(0); // Track last saved state
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
-  const [isSaving, setIsSaving] = useState(false);
   const [isUndoRedoInProgress, setIsUndoRedoInProgress] = useState(false);
   // Ref mirror of historyIndex so updatePolygons can append to history via a
   // functional setState without listing history/historyIndex in its deps —
@@ -279,6 +283,29 @@ export const useEnhancedSegmentationEditor = ({
   // every edit.
   const historyIndexRef = useRef(historyIndex);
   historyIndexRef.current = historyIndex;
+
+  // What the canvas shows, for a save that resolves renders later. An edit, an
+  // undo and a redo write the canvas ref themselves, so it is right even before
+  // they render.
+  const shownPolygonsRef = useRef(polygons);
+  useLayoutEffect(() => {
+    shownPolygonsRef.current = polygons;
+  }, [polygons]);
+  // `adoptTrackIds` rebuilds snapshots that are, as far as saving goes, the
+  // same state. This maps each rebuilt one to the original it stands for.
+  const snapshotOriginRef = useRef(new WeakMap<Polygon[], Polygon[]>());
+  // The state the server has: what the canvas was seeded with, or last saved.
+  const storedSnapshotRef = useRef<Polygon[]>(initialPolygons);
+  const originOf = useCallback(
+    (snapshot: Polygon[]) =>
+      snapshotOriginRef.current.get(snapshot) ?? snapshot,
+    []
+  );
+  const isCanvasAt = useCallback(
+    (snapshot: Polygon[]) =>
+      originOf(shownPolygonsRef.current) === originOf(snapshot),
+    [originOf]
+  );
 
   // Cancel any pending RAF / undo-redo timer on unmount.
   useEffect(() => {
@@ -397,11 +424,12 @@ export const useEnhancedSegmentationEditor = ({
         // Reset history with new initial state
         setHistory([framePolygons]);
         setHistoryIndex(0);
-        setSavedHistoryIndex(0); // Reset saved index when changing images
         setHasUnsavedChanges(false);
       });
 
       // Update refs
+      shownPolygonsRef.current = framePolygons;
+      storedSnapshotRef.current = framePolygons;
       initialPolygonsRef.current = framePolygons;
       prevReloadNonceRef.current = reloadNonce;
       currentImageIdRef.current = imageId;
@@ -481,6 +509,7 @@ export const useEnhancedSegmentationEditor = ({
   // plain `<BrowserRouter>`. Back still drops unsaved edits.
   useEffect(() => {
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      // (A save that has not reached the server asks too: `useSaveQueue`.)
       if (hasUnsavedChanges) {
         event.preventDefault();
         event.returnValue = '';
@@ -498,6 +527,7 @@ export const useEnhancedSegmentationEditor = ({
   const updatePolygons = useCallback(
     (newPolygons: Polygon[], addToHistory = true) => {
       setPolygons(newPolygons);
+      shownPolygonsRef.current = newPolygons;
       setHasUnsavedChanges(true);
 
       if (addToHistory) {
@@ -527,6 +557,60 @@ export const useEnhancedSegmentationEditor = ({
   // Get current polygons
   const getPolygons = useCallback(() => polygons, [polygons]);
 
+  // A save's response can carry `trackId`s the server minted for polylines
+  // the editor sent without one (a shared, static-source frame does this).
+  // The canvas only re-seeds when the polygon COUNT changes, so a same-count
+  // save would leave those polylines untracked here — and the next save would
+  // send them untracked again, which the server reads as "these tracks were
+  // deleted" and mirrors onto every other frame. This writes the ids in, by
+  // polygon id, into the live polygons AND every history snapshot (an undo
+  // must not bring back the untracked copy), only where no id is set yet. It
+  // is not an edit: the unsaved flag and the saved position stay as they are.
+  const adoptTrackIds = useCallback(
+    (trackIdsByPolygonId: ReadonlyMap<string, string>) => {
+      if (trackIdsByPolygonId.size === 0) return;
+      const patch = (list: Polygon[]): Polygon[] => {
+        const next = withTrackIds(list, trackIdsByPolygonId);
+        if (next === list) return list;
+        snapshotOriginRef.current.set(next, originOf(list));
+        return next;
+      };
+      setPolygons(patch);
+      setHistory(snapshots => {
+        const next = snapshots.map(patch);
+        return next.some((snapshot, i) => snapshot !== snapshots[i])
+          ? next
+          : snapshots;
+      });
+    },
+    [originOf]
+  );
+
+  // An `instanceId` given to polygons behind an operation that needs one. Like the
+  // ids of a save it goes into the live polygons AND every history snapshot: it is
+  // no step of the user's, and an undo must not take it back. Unlike those the
+  // server does not have it yet, so the canvas is unsaved.
+  const nameInstances = useCallback((names: ReadonlyMap<string, string>) => {
+    // One result per list: the canvas and its snapshot are one and the same.
+    const named = new Map<Polygon[], Polygon[]>();
+    const patch = (list: Polygon[]): Polygon[] => {
+      const known = named.get(list);
+      if (known) return known;
+      const next = list.some(p => names.has(p.id))
+        ? list.map(p => {
+            const instanceId = names.get(p.id);
+            return instanceId ? { ...p, instanceId } : p;
+          })
+        : list;
+      named.set(list, next);
+      return next;
+    };
+    shownPolygonsRef.current = patch(shownPolygonsRef.current);
+    setPolygons(patch);
+    setHistory(snapshots => snapshots.map(patch));
+    setHasUnsavedChanges(true);
+  }, []);
+
   // History operations
   const canUndo = historyIndex > 0;
   const canRedo = historyIndex < history.length - 1;
@@ -539,8 +623,10 @@ export const useEnhancedSegmentationEditor = ({
       const newIndex = historyIndex - 1;
       setHistoryIndex(newIndex);
       setPolygons(history[newIndex]);
-      // Check if we're at a different state than the saved state
-      setHasUnsavedChanges(newIndex !== savedHistoryIndex);
+      shownPolygonsRef.current = history[newIndex];
+      // Unsaved unless this IS the stored state. By identity, not by index: an
+      // edit after an undo puts another state at the index that was saved.
+      setHasUnsavedChanges(!isCanvasAt(storedSnapshotRef.current));
 
       // Reset vertex drag state to ensure vertices are shown in correct positions
       setVertexDragState({
@@ -572,7 +658,7 @@ export const useEnhancedSegmentationEditor = ({
         undoRedoTimeoutRef.current = null;
       }, 50);
     }
-  }, [canUndo, historyIndex, history, savedHistoryIndex, onPolygonsChange]);
+  }, [canUndo, historyIndex, history, isCanvasAt, onPolygonsChange]);
 
   const handleRedo = useCallback(() => {
     if (canRedo) {
@@ -582,8 +668,10 @@ export const useEnhancedSegmentationEditor = ({
       const newIndex = historyIndex + 1;
       setHistoryIndex(newIndex);
       setPolygons(history[newIndex]);
-      // Check if we're at a different state than the saved state
-      setHasUnsavedChanges(newIndex !== savedHistoryIndex);
+      shownPolygonsRef.current = history[newIndex];
+      // Unsaved unless this IS the stored state. By identity, not by index: an
+      // edit after an undo puts another state at the index that was saved.
+      setHasUnsavedChanges(!isCanvasAt(storedSnapshotRef.current));
 
       // Reset vertex drag state to ensure vertices are shown in correct positions
       setVertexDragState({
@@ -615,74 +703,21 @@ export const useEnhancedSegmentationEditor = ({
         undoRedoTimeoutRef.current = null;
       }, 50);
     }
-  }, [canRedo, historyIndex, history, savedHistoryIndex, onPolygonsChange]);
+  }, [canRedo, historyIndex, history, isCanvasAt, onPolygonsChange]);
 
-  // Save operation with cancellation support.
-  //
-  // Resolves `true` only when the polygons are known to be persisted (or there
-  // was nothing to persist). Callers that navigate away on the result — the
-  // editor's leave prompt — need to tell a real save from a failed or aborted
-  // one; before this returned anything, a failure was visible only as a toast.
-  const handleSave = useCallback(async (): Promise<boolean> => {
-    if (!onSave || !hasUnsavedChanges) {
-      logger.debug('💾 Save skipped', {
-        hasOnSave: !!onSave,
-        hasUnsavedChanges,
-        reason: !onSave ? 'No save handler' : 'No unsaved changes',
-      });
-      // Nothing unsaved means nothing to lose. Unsaved edits with no save
-      // handler is the opposite: they can never be persisted, so the caller
-      // must not be told they were.
-      return !hasUnsavedChanges;
-    }
-
-    // Add detailed logging to track save triggers
-    const saveContext = new Error().stack?.split('\n').slice(1, 4).join(' → ');
-    logger.debug('💾 Save initiated', {
-      imageId,
-      polygonCount: polygons.length,
-      hasUnsavedChanges,
-      triggerContext: saveContext,
-    });
-
-    // Get abort signal for manual save operation
-    const signal = getSignal('manual-save');
-
-    setIsSaving(true);
-    try {
-      await onSave(polygons, imageId, undefined, signal);
-
-      // Only update state if not cancelled
-      if (signal.aborted) {
-        return false;
-      }
-      setHasUnsavedChanges(false);
-      // Update the saved history index to current position
-      setSavedHistoryIndex(historyIndex);
-      toast.success(t('toast.segmentation.saved'));
-      logger.debug('✅ Save completed successfully');
-      return true;
-    } catch (error) {
-      // Handle cancellation gracefully
-      if (handleCancelledError(error, 'manual save')) {
-        return false;
-      }
-
-      toast.error(t('toast.segmentation.failed'));
-      logger.error('Save error:', error);
-      return false;
-    } finally {
-      setIsSaving(false);
-    }
-  }, [
-    onSave,
-    hasUnsavedChanges,
-    polygons,
-    historyIndex,
-    t,
+  const { handleSave, saveUntilStored, isSaving } = useSaveQueue({
     imageId,
-    getSignal,
-  ]);
+    reloadNonce,
+    hasUnsavedChanges,
+    onSave,
+    seededFrameRef: currentImageIdRef,
+    shownPolygonsRef,
+    storedSnapshotRef,
+    originOf,
+    isCanvasAt,
+    setHasUnsavedChanges,
+    t,
+  });
 
   // The viewport `constrainTransform` keeps the image in is the canvas
   // container as laid out, NOT `canvasWidth` x `canvasHeight`: those are an
@@ -820,17 +855,14 @@ export const useEnhancedSegmentationEditor = ({
   );
 
   /**
-   * The release of a delete-tool scribble. Everything the parent does not
-   * claim goes in ONE `updatePolygons`, so one stroke is one undo step and one
-   * toast — looping `handleDeletePolygon` would push a history entry per shape.
+   * Remove several polygons in ONE `updatePolygons`: one undo step and one
+   * toast. Looping `handleDeletePolygon` would push a history entry per shape,
+   * and each call would start from the polygons of the last render.
    */
-  const handleScribbleCommit = useCallback(
-    (polygonIds: string[]) => {
-      const unclaimed = onRequestDeletePolygons
-        ? onRequestDeletePolygons(polygonIds)
-        : polygonIds;
-      if (unclaimed.length === 0) return;
-      const remove = new Set(unclaimed);
+  const deletePolygons = useCallback(
+    (polygonIds: string[], options?: { silent?: boolean }) => {
+      if (polygonIds.length === 0) return;
+      const remove = new Set(polygonIds);
       const remaining = polygons.filter(p => !remove.has(p.id));
       const removedCount = polygons.length - remaining.length;
       // A reload can replace the polygons while the button is held; ids that
@@ -840,6 +872,7 @@ export const useEnhancedSegmentationEditor = ({
       if (selectedPolygonId && remove.has(selectedPolygonId)) {
         setSelectedPolygonId(null);
       }
+      if (options?.silent) return;
       toast.success(
         removedCount === 1
           ? t('toast.segmentation.deleted')
@@ -848,7 +881,18 @@ export const useEnhancedSegmentationEditor = ({
     },
     // setSelectedPolygonId is a stable useCallback([]); omitted like above.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [onRequestDeletePolygons, polygons, selectedPolygonId, updatePolygons, t]
+    [polygons, selectedPolygonId, updatePolygons, t]
+  );
+
+  /** The release of a delete-tool scribble: what the parent does not claim. */
+  const handleScribbleCommit = useCallback(
+    (polygonIds: string[]) =>
+      deletePolygons(
+        onRequestDeletePolygons
+          ? onRequestDeletePolygons(polygonIds)
+          : polygonIds
+      ),
+    [onRequestDeletePolygons, deletePolygons]
   );
 
   const scribbleEraser = useScribbleErase({
@@ -858,12 +902,54 @@ export const useEnhancedSegmentationEditor = ({
   });
   const cancelScribble = scribbleEraser.cancel;
 
+  /**
+   * The release of a microtubule-eraser stroke. ONE `updatePolygons`, so one
+   * undo step: every touched polyline is replaced by what is left of it, the
+   * longest piece keeping its identity (`applyErasure`).
+   *
+   * A polyline erased completely whose trackId leaves the frame with it is
+   * offered to the parent first: dropping it here is, on the wire, a delete
+   * from every frame of the video at the next save. What the parent takes
+   * stays on the canvas until the server has removed it from this frame.
+   */
+  const handleEraseCommit = useCallback(
+    (pieces: ErasePieces, sources: ReadonlyMap<string, Point[]>) => {
+      const live = liveErasures(polygons, pieces, sources);
+      if (live.size === 0) return;
+      const vanishing = vanishingTracks(polygons, live);
+      const unclaimed =
+        vanishing.length > 0 && onEraseRemovePolygons
+          ? new Set(onEraseRemovePolygons(vanishing))
+          : new Set(vanishing);
+      const claimed = new Set(vanishing.filter(id => !unclaimed.has(id)));
+      const next = applyErasure(polygons, live, claimed);
+      if (next === polygons) return;
+      updatePolygons(next);
+      if (selectedPolygonId && !next.some(p => p.id === selectedPolygonId)) {
+        setSelectedPolygonId(null);
+      }
+    },
+    // setSelectedPolygonId is a stable useCallback([]); omitted like above.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [polygons, selectedPolygonId, updatePolygons, onEraseRemovePolygons]
+  );
+
+  const eraserRadius = useEraserRadius();
+  const polylineEraser = usePolylineEraser({
+    getCandidates: () => getScribbleCandidates?.() ?? polygons,
+    getZoom: () => transformRef.current.zoom,
+    getRadius: () => eraserRadius.radiusRef.current,
+    onCommit: handleEraseCommit,
+  });
+  const cancelErase = polylineEraser.cancel;
+
   // A stroke belongs to the mode and the frame it started in. Switching
   // either (a shortcut, a frame scrub) while the button is held drops it
   // rather than deleting on a frame the user is no longer looking at.
   useEffect(() => {
     cancelScribble();
-  }, [editMode, imageId, cancelScribble]);
+    cancelErase();
+  }, [editMode, imageId, cancelScribble, cancelErase]);
 
   // Now initialize centralized polygon selection system (SSOT) after handleDeletePolygon is defined
   const polygonSelection = usePolygonSelection({
@@ -1028,11 +1114,12 @@ export const useEnhancedSegmentationEditor = ({
     setEditMode,
   ]);
 
-  // Escape handler - return to View mode, except that a held scribble is
-  // cancelled FIRST and alone: the stroke goes, nothing is deleted, and the
-  // delete tool stays armed. The next Escape leaves the mode as usual.
+  // Escape handler - return to View mode, except that a held stroke (the
+  // delete scribble, the eraser) is cancelled FIRST and alone: the stroke
+  // goes, nothing changes, and the tool stays armed. The next Escape leaves
+  // the mode as usual.
   const handleEscape = useCallback(() => {
-    if (cancelScribble()) return;
+    if (cancelScribble() || cancelErase()) return;
     // Reset all temporary state
     setTempPoints([]);
     setInteractionState({
@@ -1053,10 +1140,10 @@ export const useEnhancedSegmentationEditor = ({
     setEditMode(EditMode.View);
     setSelectedPolygonIdInternal(null);
     // setEditMode and setSelectedPolygonIdInternal are stable useState setters,
-    // cancelScribble a stable useCallback([]); the deps stay effectively empty
-    // to prevent recreation cycles in downstream callbacks.
+    // cancelScribble / cancelErase stable useCallback([]); the deps stay
+    // effectively empty to prevent recreation cycles in downstream callbacks.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cancelScribble]);
+  }, [cancelScribble, cancelErase]);
 
   const keyboardShortcuts = useKeyboardShortcuts({
     projectType,
@@ -1076,6 +1163,7 @@ export const useEnhancedSegmentationEditor = ({
     handleDeletePolygon: requestDeletePolygon,
     onEscape: handleEscape,
     onEnter: handleEnterPolyline,
+    onEraserRadiusStep: eraserRadius.stepRadius,
   });
 
   // Initialize hooks (moved after handlePan definition to avoid TDZ error)
@@ -1265,6 +1353,7 @@ export const useEnhancedSegmentationEditor = ({
     getPolygons,
     handlePan,
     scribbleEraser,
+    polylineEraser,
   });
 
   // Set ref so Enter key and double-click can finalize polylines
@@ -1401,6 +1490,11 @@ export const useEnhancedSegmentationEditor = ({
     // Core operations
     updatePolygons,
     getPolygons,
+    adoptTrackIds,
+    nameInstances,
+    isCanvasAt,
+    deletePolygons,
+    saveUntilStored,
 
     // History operations
     handleUndo,
@@ -1451,5 +1545,11 @@ export const useEnhancedSegmentationEditor = ({
     // Delete-tool scribble: render state (trail + faded ids) and its cancel.
     scribble: scribbleEraser.scribble,
     cancelScribble,
+
+    // Microtubule eraser: the held stroke's pieces (render state) and the
+    // radius, in image pixels.
+    erasePreview: polylineEraser.preview,
+    eraserRadius: eraserRadius.radius,
+    setEraserRadius: eraserRadius.setRadius,
   };
 };

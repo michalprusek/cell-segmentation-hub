@@ -18,6 +18,9 @@ type MockPrismaClient = {
   profile: {
     upsert: ReturnType<typeof vi.fn>;
   };
+  userModuleAccess: {
+    findMany: ReturnType<typeof vi.fn>;
+  };
 };
 
 const { prismaMock } = vi.hoisted(() => ({
@@ -37,6 +40,10 @@ const { prismaMock } = vi.hoisted(() => ({
     },
     profile: {
       upsert: vi.fn(),
+    },
+    // `getUserProfile` lists the account's restricted modules (none here).
+    userModuleAccess: {
+      findMany: vi.fn(async () => []),
     },
   } as MockPrismaClient,
 }));

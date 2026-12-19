@@ -185,6 +185,7 @@ describe('admin routes — the real middleware chain', () => {
           createdAt: new Date('2026-01-02T03:04:05Z'),
           profile: { username: 'someone' },
           _count: { projects: 3 },
+          moduleAccess: [{ module: 'medusa' }],
         },
       ] as never);
 
@@ -200,6 +201,7 @@ describe('admin routes — the real middleware chain', () => {
         username: 'someone',
         projectCount: 3,
         isAdmin: false,
+        modules: ['medusa'],
       });
       expect(res.body.data.total).toBe(1);
     });

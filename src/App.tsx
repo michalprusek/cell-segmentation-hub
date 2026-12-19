@@ -44,6 +44,10 @@ const SegmentationEditor = lazyWithRetry(
   () => import('./pages/segmentation/SegmentationEditor'),
   'SegmentationEditor'
 );
+const KymographEditor = lazyWithRetry(
+  () => import('./pages/kymograph/KymographEditor'),
+  'KymographEditor'
+);
 const SegmenterDashboard = lazyWithRetry(
   () => import('./pages/segmenter/SegmenterDashboard'),
   'SegmenterDashboard'
@@ -310,6 +314,20 @@ const App = () => (
                                       }
                                     >
                                       <SegmentationEditor />
+                                    </Suspense>
+                                  </ProtectedRoute>
+                                }
+                              />
+                              <Route
+                                path="/kymographs/:projectId/:videoId"
+                                element={
+                                  <ProtectedRoute>
+                                    <Suspense
+                                      fallback={
+                                        <PageLoadingFallback type="editor" />
+                                      }
+                                    >
+                                      <KymographEditor />
                                     </Suspense>
                                   </ProtectedRoute>
                                 }

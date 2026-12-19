@@ -3,7 +3,7 @@
 Every segmentation model the platform can run: what it is, what it was trained
 on, what it outputs, how fast it is, and what it will not do.
 
-There are **thirteen** models. Each one is locked to one or more project types — the
+There are **fifteen** models. Each one is locked to one or more project types — the
 model picker only offers compatible models, and the backend rejects an
 incompatible pair with a 400 even if you post it directly.
 
@@ -59,6 +59,7 @@ incompatible pair with a 400 even if you post it directly.
 | `neurite_soma`            | Neurite / Soma                     | `neurite`           | Closed polygons | 0.5, **not read** (argmax)                                   | ~12 s at 2048²                | large       |
 | `neurite_soma_merged`     | Neurite / Soma (merged channels)   | `neurite`           | Closed polygons | 0.5, **not read** (argmax)                                   | ~2.6 s at 1024²               | large       |
 | `neurite_soma_classical`  | Neurite / Soma (classical)         | none, retired       | Closed polygons | 0.5, **not read** (cut relative to the image's own noise)    | ~1.3 s at 1024², CPU          | small       |
+| `medusa`                  | MEDUSA (filopodia)                 | `filopodia`         | Closed polygons | 0.5, **not read** (own cut 0.9)                              | not measured yet              | large       |
 
 The threshold column is `defaultThreshold` from the frontend registry — the
 value the request carries. **Six models never read it** (`threshold: null` in
@@ -76,9 +77,10 @@ its figure is a CPU measurement.
 > **Images are dispatched one at a time.** The registry carries a `batchSize`
 > hint per model, but the queue's `BATCH_LIMITS` pins every model to **1** —
 > and an unlisted model falls back to 1 as well. Multi-image batching is
-> therefore not active anywhere today; concurrency lives at the queue level
-> instead. Do not read the registry's `batchSize` as a description of runtime
-> behaviour.
+> therefore not active anywhere today. Nor is concurrency: the ML service runs
+> one inference at a time, and the backend sends one at a time, all callers
+> together (`backend/src/services/mlInferenceSlots.ts`). Do not read the
+> registry's `batchSize` as a description of runtime behaviour.
 
 ### Compatibility matrix
 
@@ -91,9 +93,10 @@ its figure is a CPU measurement.
 | `microtubules`      | `microtubule`                                                       |
 | `microcapsule`      | `microcapsule`                                                      |
 | `neurite`           | `neurite_soma` (default), `neurite_soma_merged`                     |
+| `filopodia`         | `medusa` (accounts granted the `medusa` module only)                |
 
 Three types offer a real choice: `spheroid` (five models), `sperm` (two) and
-`neurite` (two). The other four have exactly one, so their picker is a single
+`neurite` (two). The other five have exactly one, so their picker is a single
 locked row. A new `sperm` project starts on `sperm` and a new `neurite` project
 on `neurite_soma`; `sperm_2part` and `neurite_soma_merged` are used only
 when the owner picks them. `neurite_soma_merged` is not a more accurate
@@ -294,6 +297,22 @@ geometry.
 
 See [Sperm projects](../guides/project-types/sperm.md) for the editor and export
 behaviour built on those fields.
+
+**A fragment with a spur is not merged with its neighbours.** To keep crossing
+sperm apart, the graph assembly refuses to merge two same-class _elongated_
+fragments when the skeleton of their union has a branch point (`merge_cost`
+skips this test for blob classes, i.e. the head in the three-part scheme). A
+branch inside one fragment alone (a spur) counts too, as long as it survives in
+the skeleton of the union; a neighbour overlapping the spur can thin it away. On the four slowest production frames of 2026-12-04
+(this model, three parts), `merge_cost` reached that test 5-20 times per frame
+and it refused 2-9 merges, 20 in all. 18 of the 20 were masks at least 2 px
+apart, which cannot cross. 19 had a fragment whose own skeleton branches. 17
+would otherwise have been merge edges offered to the solver (measured
+2026-12-05, spying on the test inside `assemble_sperm_graph`). It is left as
+it is on purpose: fixing it changes which sperm are assembled, and that needs
+its own validation (`_skeletons_cross` in
+`sperm_final/inference/graph_assembly.py`). `sperm_2part` runs the same
+assembly and the same test.
 
 ---
 
@@ -524,6 +543,44 @@ edited, re-segmented in the editor, or lacks two neighbours segmented in the sam
 per-frame curves. Numbers,
 conditions and cost: `backend/segmentation/models/microtubule/MODEL_CARD.md` §0.
 
+### A shifted frame's empty border is hidden from it
+
+Channel registration and stage-drift correction store each frame shifted by a
+whole number of pixels, with a **zero-filled border** the camera never imaged.
+Its straight dark edge looks like an IRM microtubule, and the model traced it.
+On two real dynamic-MT films, 24 of 77 and 27 of 282 tracks hug the frame
+border (most of their polyline within 4 px of it), on the sides and from the
+frames where the shifts zero-fill it; how many of them the change removes has
+not been measured. The backend therefore sends `frame_shifts` (the registration and
+drift steps of that frame, in the order applied, from `registration.json` and
+`drift.json`) with every video frame to `/segment` and to the temporal vote.
+The model then sees the border filled by reflecting the acquired image (no
+edge to trace), its maps are zero over the border, and every centerline is cut
+at the centre of the last acquired pixel; a microtubule that crosses the edge
+keeps its inside part. The answer echoes the shifts as `frame_shifts_applied`;
+an ML from before the field ignores it without an error, and the backend logs
+a warning when a shifted frame comes back without the echo. The kymograph never
+samples the border either: each frame of a `/kymograph` request carries the
+same steps, and on a side that lost pixels a sample whose bilinear footprint
+reaches the zero fill is left out of the band's mean and max (a column with
+nothing left reads the nearest acquired pixels, never 0; sides that lost
+nothing sample as before). An ML from before the field refuses it with a 422,
+and the backend asks again without it and does not cache that answer. The
+metrics export leaves the fill out of the band, the background ring and the
+competition profile, and a band lying wholly in the fill exports empty
+intensities. Without `frame_shifts` (a still image, an unshifted frame) the
+output is bit-identical to before. A channel added after upload ("Add channel")
+is aligned with a zero-filled shift too, but that shift is not recorded for a
+video channel, so its border is still read: a known gap. Frames segmented
+before this change keep their border tracks until they are segmented again.
+
+Reflecting the image creates a shallow valley along the edge wherever the
+illumination falls toward it. On a synthetic profile, a line detector at
+microtubule scale answers it with 2 to 23 % of its answer to a real IRM
+microtubule (band contrast −1.5 %) for slopes of 0.03 to 0.2 % per pixel at
+the edge, and with about the same answer at 0.75 % per pixel. The slope of the
+real films at their edges has not been measured.
+
 More in [Microtubule projects](../guides/project-types/microtubules.md).
 
 ---
@@ -643,7 +700,7 @@ shows when several channels are taken together.
   0.599 (an upper bound: the annotations started from its output), a fine-tuned
   Cellpose-SAM 0.835 / 0.883. Cellpose-SAM is a tie within noise and was not
   chosen because this path already existed.
-- Runtime: ~2.6 s at 1024² on an A5000. Serialised in the queue like `neurite_soma`.
+- Runtime: ~2.6 s at 1024² on an A5000. One at a time, like every model.
 
 ### Known limits
 
@@ -745,6 +802,46 @@ part of `PARAMS`.
   `detect_holes`, ignores `threshold`, and uses the image at native bit depth.
 
 More in [Neurite and soma projects](../guides/project-types/neurite.md).
+
+---
+
+## `medusa` — MEDUSA (filopodia)
+
+Per-filopodium instance polygons on actin (Lifeact) epifluorescence movies of
+growth cones; the only model of the `filopodia` project type (2026-12-14).
+
+- **Restricted module.** Only accounts granted the `medusa` module
+  (`user_module_access`, `services/moduleAccess.ts`) can create, switch to,
+  share, accept or segment a `filopodia` project. The public `/api/v1` neither
+  lists nor accepts the model (`NON_PUBLIC_MODELS` in
+  `backend/src/api/v1/models.ts`). The frontend bundle and translations name
+  it; the restriction is a server check, not secrecy.
+- **Requires the pixel size.** `/segment` answers 400 without `pixel_size_um`,
+  outside 0.03–0.3 µm/px, or above 9 Mpx after resampling to 0.09678 µm/px; the
+  backend refuses those frames when they are queued. Native bit depth, no
+  `convert`.
+- Pipeline (`models/medusa/`): resample to 0.09678 µm/px, full field tiled in
+  320 px windows (stride 160) by the main checkpoint, full-field candidates
+  vetoed by a hard-negative checkpoint, cone ROIs from candidates scoring
+  ≥ 0.7, the ROIs segmented at **0.9** and vetoed again, instances cleaned,
+  polygons mapped back to the uploaded grid. Its cut is part of the method:
+  `threshold` is not read.
+- Output: one closed polygon per filopodium, class `filopodium`, with
+  `coneIndex` (the cone ROI that produced it) and `seamCut` (the outline
+  touches an inner window edge, so its length may be truncated; an outline
+  cut by the ROI's own border is not flagged).
+- Weights are not in git: `weights/medusa/` holds two EoMT checkpoints and
+  their config; `MedusaModel.load_weights` refuses a checkpoint whose sha256
+  differs from the pinned one.
+- Tracking and metrics run on the CPU in the ML service
+  (`/api/v1/filopodia/track` and `/filopodia/metrics`, see
+  [ML service API](../api/ml-service.md#filopodia-medusa-tracking-and-metrics));
+  the export adds `filopodia_metrics/` with per-filopodium and per-cone CSVs
+  and a `metadata.csv` that carries the definitions; the per-track and
+  per-cone-dynamics CSVs only for a film of more than one frame with a known
+  frame interval of at most 10 s.
+- Timing: about 8.5 s per 1280 × 1280 frame in production (one 24-frame test
+  film, 2026-12-14); the registry figures are placeholders.
 
 ---
 

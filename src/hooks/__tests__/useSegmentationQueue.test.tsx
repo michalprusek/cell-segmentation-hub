@@ -228,6 +228,92 @@ describe('useSegmentationQueue', () => {
       expect(toast.error).toHaveBeenCalled();
     });
 
+    // The result of an image already counted changed once more (its neurites
+    // were assigned): the editor needs the event, the batch count does not.
+    // The server checks the status before it sends one, but a run can start
+    // while that read is on its way: the run's event overtakes the refresh,
+    // which then says `segmented`. The run announces its own end.
+    it.each([
+      ['the run in between', []],
+      ['events of other images in between', [{ imageId: 'img-9' }]],
+    ])(
+      'a refresh does not replace a run of that image under way (%s)',
+      async (_what, others) => {
+        const { result } = renderHook(() => useSegmentationQueue(PROJECT), {
+          wrapper: createWrapper(),
+        });
+        const emit = (update: Record<string, unknown>) =>
+          act(() => {
+            getHandler('segmentation-update')!({
+              projectId: PROJECT,
+              ...update,
+            });
+          });
+        emit({ imageId: 'img-1', status: 'processing' });
+        others.forEach(o => emit({ ...o, status: 'segmented' }));
+        const before = result.current.lastUpdate;
+        emit({ imageId: 'img-1', status: 'segmented', refresh: true });
+        expect(result.current.lastUpdate).toBe(before);
+        // Over, so the next refresh is handed on.
+        emit({ imageId: 'img-1', status: 'segmented' });
+        emit({ imageId: 'img-1', status: 'segmented', refresh: true });
+        expect(result.current.lastUpdate?.refresh).toBe(true);
+      }
+    );
+
+    // The end of a run can be lost with the connection: events are not replayed.
+    it('a refresh is handed on again after the connection was lost', async () => {
+      const { result } = renderHook(() => useSegmentationQueue(PROJECT), {
+        wrapper: createWrapper(),
+      });
+      const emit = (update: Record<string, unknown>) =>
+        act(() => {
+          getHandler('segmentation-update')!({ projectId: PROJECT, ...update });
+        });
+      await act(async () => getHandler('connect')!());
+      emit({ imageId: 'img-1', status: 'processing' });
+      emit({ imageId: 'img-1', status: 'segmented', refresh: true });
+      expect(result.current.lastUpdate?.refresh).toBeUndefined();
+      await act(async () => getHandler('disconnect')!());
+      await act(async () => getHandler('connect')!());
+      emit({ imageId: 'img-1', status: 'segmented', refresh: true });
+      expect(result.current.lastUpdate?.refresh).toBe(true);
+    });
+
+    it('a refresh is handed on but not counted as another finished image', async () => {
+      const { result } = renderHook(() => useSegmentationQueue(PROJECT), {
+        wrapper: createWrapper(),
+      });
+      const seg = (status: string, extra = {}) =>
+        getHandler('segmentation-update')!({
+          imageId: 'image-1',
+          projectId: PROJECT,
+          status,
+          ...extra,
+        });
+      const stats = (queued: number, processing: number) =>
+        getHandler('queue-stats-update')!({
+          projectId: PROJECT,
+          queued,
+          processing,
+          total: queued + processing,
+        });
+      await act(async () => {
+        seg('processing');
+        stats(0, 1);
+        seg('segmented');
+        seg('segmented', { refresh: true });
+      });
+      expect(result.current.lastUpdate).toEqual(
+        expect.objectContaining({ refresh: true })
+      );
+      vi.mocked(toast.success).mockClear();
+      await act(async () => stats(0, 0));
+      expect(toast.success).toHaveBeenCalledTimes(1);
+      // One image: the single-image wording, not "2 images segmented".
+      expect(vi.mocked(toast.success).mock.calls[0][0]).not.toContain('2');
+    });
+
     it('keeps the last of multiple rapid updates', async () => {
       const { result } = renderHook(() => useSegmentationQueue(PROJECT), {
         wrapper: createWrapper(),

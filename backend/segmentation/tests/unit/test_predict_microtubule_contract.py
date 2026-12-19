@@ -31,7 +31,8 @@ class _StubMT:
         self.params = {"prob_thr": 0.98}
         self.seen_threshold = "unset"
 
-    def predict(self, image_np, seed_threshold=None, params=None):
+    def predict(self, image_np, seed_threshold=None, params=None, frame_shifts=None,
+                remember_maps=False):
         self.seen_threshold = seed_threshold
         return {
             "centerlines_rc": self._cls,
