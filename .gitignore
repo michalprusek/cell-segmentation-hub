@@ -222,5 +222,5 @@ docker/nginx/snippets/frap-key.conf
 venv/
 **/.venv*/
 
-# Maintenance switch: present = all three sites answer 503 (docker/nginx/snippets/maintenance.conf)
+# Maintenance switch: present = maptimize and curator answer 503 (docker/nginx/snippets/maintenance.conf)
 docker/nginx/snippets/maintenance.on
