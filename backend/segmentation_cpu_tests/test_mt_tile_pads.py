@@ -1,11 +1,18 @@
 """Padding of a microtubule tile before the network (``wrapper.tile_pads``).
 
-A side padded only to 128 px reached the network's bottleneck as one pixel, and
-a frame of at most 128 x 128 px died there in InstanceNorm ("Expected more than
-1 spatial element"), an HTTP 500. On the production model on 2026-12-19, 32x24,
-64x48, 100x80 and 128x96 px failed, 180x180 passed. These tests pin the sizes
-without the network; ``segmentation/tests/test_microtubule_small_frames.py``
-runs the real one where its weights are staged.
+A tile padded to 128 x 128 reached the network's bottleneck as one pixel, and
+InstanceNorm refused it ("Expected more than 1 spatial element"), an HTTP 500.
+It refuses only a map of ONE element: a 128 x 512 tile (1 x 4 there) works.
+On the production model on 2026-12-19, 32x24, 64x48, 100x80 and 128x96 px
+failed and 180x180 passed. On kajman the same day, of 17 sizes, the 7 with both
+sides of 128 px or less failed and the 10 with a side above 128 px (24x600,
+100x300, 128x512, ...) worked, with a bit-identical map before and after this
+fix.
+
+These tests pin the pads without the network; the pads fix the pad mode in
+``_channels`` too, so equal pads mean an equal network input.
+``segmentation/tests/test_microtubule_small_frames.py`` runs the real model
+where its weights are staged.
 """
 
 from __future__ import annotations
@@ -15,35 +22,39 @@ import pytest
 from test_mt_temporal_vote import W  # the wrapper, loaded torch-free
 
 
-def _old_pad(n: int) -> int:
-    """The padding before MIN_TILE_SIDE: the next multiple of 128 only."""
-    return (-n) % 128
+def _old_pads(th: int, tw: int) -> tuple[int, int]:
+    """The padding before the fix: the next multiple of 128 on each side."""
+    return (-th) % 128, (-tw) % 128
 
 
-def test_every_side_above_128_px_is_padded_as_before():
-    """The fix must not change the input of any frame that already worked:
-    production's smallest frame side is 180 px, and the tile is at most 512."""
-    for n in range(129, 1025):
-        assert W.tile_pads(n, n) == (_old_pad(n), _old_pad(n)), n
+def test_every_tile_that_worked_keeps_its_pads():
+    """No input the network accepted before may change. The tiling makes a
+    tile either 512 px or the whole frame below that, so sides 1-600 cover
+    every tile shape a frame can produce."""
+    for th in range(1, 601):
+        for tw in range(1, 601):
+            if th <= 128 and tw <= 128:
+                continue
+            assert W.tile_pads(th, tw) == _old_pads(th, tw), (th, tw)
 
 
-@pytest.mark.parametrize("n", [1, 2, 24, 32, 64, 96, 100, 127, 128])
-def test_a_side_of_128_px_or_less_goes_to_256(n):
-    pad_h, pad_w = W.tile_pads(n, n)
-    assert n + pad_h == W.MIN_TILE_SIDE == 256
-    assert n + pad_w == 256
+@pytest.mark.parametrize(
+    "th,tw", [(1, 1), (24, 32), (64, 48), (100, 80), (96, 128), (128, 96), (127, 1), (128, 128)]
+)
+def test_a_tile_of_at_most_128_by_128_goes_to_256_by_256(th, tw):
+    pad_h, pad_w = W.tile_pads(th, tw)
+    assert (th + pad_h, tw + pad_w) == (W.MIN_TILE_SIDE, W.MIN_TILE_SIDE) == (256, 256)
 
 
-def test_the_padded_tile_suits_the_network():
-    """Every padded side is a multiple of 128 (the residual adds) and at least
-    256 (two bottleneck pixels for InstanceNorm), each side on its own."""
+def test_no_tile_reaches_the_bottleneck_as_one_pixel():
+    """Every padded side is a multiple of 128 (the residual adds), and the
+    bottleneck, padded side / 128 on each axis, has more than one element."""
     for th in (1, 24, 100, 128, 129, 200, 255, 256, 300, 512):
         for tw in (1, 32, 128, 129, 341, 512):
             pad_h, pad_w = W.tile_pads(th, tw)
-            for side, pad in ((th, pad_h), (tw, pad_w)):
-                assert pad >= 0
-                assert (side + pad) % 128 == 0
-                assert side + pad >= 256
+            assert pad_h >= 0 and pad_w >= 0
+            assert (th + pad_h) % 128 == 0 and (tw + pad_w) % 128 == 0
+            assert (th + pad_h) // 128 * ((tw + pad_w) // 128) > 1, (th, tw)
 
 
 def test_a_full_tile_is_not_padded():

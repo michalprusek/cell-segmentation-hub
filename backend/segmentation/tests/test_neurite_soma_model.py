@@ -283,22 +283,30 @@ async def test_segment_route_dispatches_neurite_soma_to_its_own_predictor():
 
     from pydantic.fields import FieldInfo
 
+    from pydantic_core import PydanticUndefined
+
     form_defaults = {
         name: param.default.default
         for name, param in inspect.signature(routes.segment_image).parameters.items()
         if isinstance(param.default, FieldInfo)
     }
-    result = await routes.segment_image(
-        **{
-            **form_defaults,
-            "request": _StaysConnected(),
-            "file": UploadFile(file=buf, filename="frame.png"),
-            "model": "neurite_soma",
-            "threshold": 0.5,
-            "detect_holes": True,
-            "loader": _Loader(),
-        }
-    )
+    passed = {
+        "request": _StaysConnected(),
+        "file": UploadFile(file=buf, filename="frame.png"),
+        "model": "neurite_soma",
+        "threshold": 0.5,
+        "detect_holes": True,
+        "loader": _Loader(),
+    }
+    # A parameter added later as required (`Form(...)`) or with a
+    # default_factory has no plain default to read; say so here rather than
+    # let the sentinel reach the route as a value.
+    unresolved = [
+        name for name, value in form_defaults.items()
+        if (value is PydanticUndefined or value is ...) and name not in passed
+    ]
+    assert not unresolved, f"route parameters this test must pass itself: {unresolved}"
+    result = await routes.segment_image(**{**form_defaults, **passed})
 
     assert calls == [("neurite_soma", 0.5, True)]
     assert result["model_used"] == "neurite_soma"

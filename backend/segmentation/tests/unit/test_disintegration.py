@@ -298,15 +298,18 @@ class TestInputScaleWarning:
         assert len(out["warnings"]) == 1 and "512x512" in out["warnings"][0]
 
     def test_pixel_size_warns(self, client):
-        """A known pixel size off 1.28 um/px is resampled to it, so the warning
-        is about the frame that resampling produced and names the resampling.
+        """0.65 um/px is resampled to 1.28 um/px, so the warning is about the
+        frame that resampling produced and names the resampling.
 
         This expected two warnings, one for the 512x512 size and one for the
-        0.65 um/px scale, until #616 began resampling such frames to 1.28 um/px.
+        0.65 um/px scale, until #616 began resampling frames whose known pixel
+        size is more than 2 % off 1.28 um/px and within the factors
+        `disintegration_scale` applies (0.64-2.56 um/px; 0.65 is factor 0.51).
         The scale is then corrected rather than only flagged, so what is left to
-        warn about is the size: 512 px at 0.65 um/px is 260 px at 1.28. The
-        suite runs only under `make test-ml`, which is how the stale count
-        survived until 2026-12-19.
+        warn about is the size: 512 px at 0.65 um/px is 260 px at 1.28. A pixel
+        size outside those factors keeps the uploaded scale and its own warning,
+        which this test does not cover. The suite runs only under
+        `make test-ml`, which is how the stale count survived until 2026-12-19.
         """
         pts = _circle(CX, CY, 100)
         out = _post(client, {"mask_polygon": pts, "core_polygon": pts,
