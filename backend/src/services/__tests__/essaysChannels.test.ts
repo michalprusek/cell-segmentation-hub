@@ -680,6 +680,63 @@ describe('answerChannels', () => {
   // page cannot go back to Q3, so the way out is this round itself: refused,
   // the stored round and answers stay as they were, and the round answered
   // again with E05 measured starts the run.
+  it('a round refused for a well left out stays, and answered again it starts the run', async () => {
+    const q6 = (target: string) => ({
+      q: 'Q6',
+      target,
+      params: { missing: ['TIRF_561'], traceMissing: false, mainMissing: false },
+      options: ['measure', 'skip'],
+      blocking: true,
+      suggestion: null,
+      suggestedBy: null,
+    });
+    const before = [
+      { q: 'Q2', target: null, value: 'TIRF_488' },
+      { q: 'Q3', target: 'TIRF_640', value: '640_InSol' },
+    ];
+    const round = inspection([q6('D04'), q6('E05')]);
+    const REFUSAL =
+      "Q3 TIRF_640: '640_InSol' is held beside TIRF_640 by a recording the reader takes only in well E05, " +
+      "which these answers leave unmeasured; measure it to keep '640_InSol'";
+    table = [jobRow({ channelQuestions: round, channelAnswers: before })];
+    const skipped = [
+      { q: 'Q6', target: 'D04', value: 'measure' },
+      { q: 'Q6', target: 'E05', value: 'skip' },
+    ];
+    // The worker refuses the set; read again with the answers kept before, it
+    // asks the same round: these answers are the problem, nothing changes.
+    inspectReplies = [inspection([], { ready: false, error: REFUSAL }), round];
+    await expect(svc().answerChannels(USER, JOB, skipped)).resolves.toEqual({
+      ok: false,
+      reason: 'invalid',
+      problems: [REFUSAL],
+    });
+    expect(posted('/inspect')).toEqual([
+      { inputDir: INPUT, answers: [...before, ...skipped] },
+      { inputDir: INPUT, answers: before },
+    ]);
+    expect(table[0]).toMatchObject({
+      status: AWAITING_CHANNELS,
+      channelAnswers: before,
+      channelQuestions: round,
+      updatedAt: AT,
+    });
+    expect(posted('/process')).toEqual([]);
+
+    const measured = [
+      { q: 'Q6', target: 'D04', value: 'measure' },
+      { q: 'Q6', target: 'E05', value: 'measure' },
+    ];
+    inspectReplies = [inspection([])];
+    await expect(svc().answerChannels(USER, JOB, measured)).resolves.toEqual({
+      ok: true,
+      status: 'queued',
+    });
+    expect(posted('/process')).toEqual([
+      expect.objectContaining({ answers: [...before, ...measured] }),
+    ]);
+    expect(table[0]).toMatchObject({ status: 'queued', channelAnswers: [...before, ...measured] });
+  });
 
   it('one request never waits for the worker past the route\'s budget', async () => {
     // A stopped run: its set is read live, then the answers checked. When the

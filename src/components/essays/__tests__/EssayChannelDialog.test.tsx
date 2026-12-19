@@ -366,6 +366,89 @@ describe('EssayChannelDialog', () => {
     expect(onStarted).not.toHaveBeenCalled();
   });
 
+  it('keeps a refused round as answered, and measuring the well it names starts the run', async () => {
+    // An answer only a well left out can keep is refused, never dropped
+    // (Michal 2026-12-19, review of #722 round 3). The way out is here: the
+    // refusal names the well, the round stays as answered, and measuring
+    // that well is the set the server takes.
+    const q6 = (target: string): ChannelQuestion => ({
+      q: 'Q6',
+      target,
+      params: { missing: ['TIRF_561'], traceMissing: false, mainMissing: false },
+      options: ['measure', 'skip'],
+      suggestion: null,
+      suggestedBy: null,
+    });
+    const REFUSAL =
+      "Q3 TIRF_640: '640_InSol' is held beside TIRF_640 by a recording the reader takes only in well E05, " +
+      "which these answers leave unmeasured; measure it to keep '640_InSol'";
+    reads(
+      inspection(
+        [q6('D04'), q6('E05')],
+        [
+          channel('IRM', 'trace'),
+          channel('TIRF_488', 'measure'),
+          channel('TIRF_561', 'measure'),
+          channel('TIRF_640', 'measure'),
+        ]
+      )
+    );
+    // As the server refuses it: the problems, and no new round (the folder,
+    // read with the answers kept before, asks the same one).
+    mockAnswer.mockRejectedValueOnce(
+      refused(400, 'ESSAYS_ANSWERS_INVALID', { problems: [REFUSAL] })
+    );
+    open();
+    const MEASURE_WELL = { name: 'measure what it has' };
+    const SKIP_WELL = { name: 'leave the well unmeasured' };
+    const [d04, e05] = await screen.findAllByTestId('essay-channel-question');
+    fireEvent.click(within(d04).getByRole('radio', MEASURE_WELL));
+    fireEvent.click(within(e05).getByRole('radio', SKIP_WELL));
+    fireEvent.click(submit());
+    const problem = await screen.findByTestId('essay-channel-problem');
+    expect(problem).toHaveTextContent('These answers do not fit this folder:');
+    expect(problem).toHaveTextContent(REFUSAL);
+    expect(onStarted).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('essay-channel-notice')).not.toBeInTheDocument();
+    // The same round, as the user left it, and every choice still open.
+    const asked = screen.getAllByTestId('essay-channel-question');
+    expect(asked.map(q => q.getAttribute('data-q'))).toEqual(['Q6', 'Q6']);
+    expect(asked[0]).toHaveTextContent('Well D04 lacks TIRF 561.');
+    expect(asked[1]).toHaveTextContent('Well E05 lacks TIRF 561.');
+    expect(within(asked[0]).getByRole('radio', MEASURE_WELL)).toHaveAttribute(
+      'aria-checked',
+      'true'
+    );
+    expect(within(asked[1]).getByRole('radio', SKIP_WELL)).toHaveAttribute(
+      'aria-checked',
+      'true'
+    );
+    for (const radio of screen.getAllByRole('radio')) expect(radio).toBeEnabled();
+    expect(submit()).toBeEnabled();
+    // The well the refusal names, measured: the run starts.
+    mockAnswer.mockResolvedValueOnce({ status: 'queued' });
+    fireEvent.click(within(asked[1]).getByRole('radio', MEASURE_WELL));
+    fireEvent.click(submit());
+    await waitFor(() => expect(onStarted).toHaveBeenCalledTimes(1));
+    expect(mockAnswer.mock.calls).toEqual([
+      [
+        'job-1',
+        [
+          { q: 'Q6', target: 'D04', value: 'measure' },
+          { q: 'Q6', target: 'E05', value: 'skip' },
+        ],
+      ],
+      [
+        'job-1',
+        [
+          { q: 'Q6', target: 'D04', value: 'measure' },
+          { q: 'Q6', target: 'E05', value: 'measure' },
+        ],
+      ],
+    ]);
+    expect(screen.queryByTestId('essay-channel-problem')).not.toBeInTheDocument();
+  });
+
   it('Answer later closes without answering', async () => {
     reads(inspection([Q1_NEW]));
     open();
