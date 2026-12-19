@@ -10,6 +10,8 @@ stand-in, so no checkpoint and no GPU are needed:
   model keeps is exactly the pixels the two shifts left;
 - the network and the percentile stretch never see the border, the maps are 0 over it,
   and an unshifted frame takes exactly the old path;
+- the fill continues a dark speck cut by the edge instead of folding it into a dark line
+  on the edge, which the model traced as a microtubule;
 - a centerline crossing the border is cut there, not dropped;
 - the routes refuse or forward ``frame_shifts``; the metrics measure no zero-fill pixel.
 """
@@ -150,14 +152,17 @@ def test_the_network_never_sees_the_zero_border_and_the_maps_are_zero_over_it():
 
     shown = net.seen[0]
     r0, r1, c0, c1 = box
-    # The border is a mirror of the inside, not a constant: no row or column of
-    # it is flat, and the inside is the inside, stretched.
+    # The border continues the inside, it is not a constant: no row or column of
+    # it is flat, and it does not repeat the edge pixel.
     assert shown[r1:, :].std(axis=1).min() > 0
     assert shown[:, c1:].std(axis=0).min() > 0
-    np.testing.assert_array_equal(shown[r1, c0:c1], shown[r1 - 2, c0:c1])  # reflect, not edge
-    # The stretch ignored the zeros: the inside spans the whole of [0, 1] as an
-    # unshifted frame does, instead of being squeezed up by a 0 floor.
-    assert shown[r0:r1, c0:c1].min() == 0.0 and shown[r0:r1, c0:c1].max() == 1.0
+    assert not np.array_equal(shown[r1, c0:c1], shown[r1 - 1, c0:c1])
+    # The stretch ignored the zeros: with a 0 floor the inside would start at
+    # 1000 / 3000 = 0.33. (It no longer spans all of [0, 1]: on white noise the
+    # point reflection next to the edge, 2 f(edge) - f(edge + k), widens the
+    # frame's range -- here 0.19 .. 0.81. On the IRM fixtures the 1st / 99th
+    # percentiles move by at most 1.2 % of their range against the mirror.)
+    assert shown[r0:r1, c0:c1].min() < 0.25
 
     outside = _outside_mask(stored.shape, box)
     assert np.all(maps["prob"][outside] == 0)
@@ -171,6 +176,68 @@ def test_the_network_never_sees_the_zero_border_and_the_maps_are_zero_over_it():
     fx = maps["prob_eval"].shape[1] / stored.shape[1]
     assert ebox[0] >= r0 * fy and ebox[1] <= r1 * fy
     assert ebox[2] >= c0 * fx and ebox[3] <= c1 * fx
+
+
+# --------------------------------------------------------------------------- fill_outside
+
+
+def _cut_speck(shape=(60, 80), centre=(-3.0, 40.0), sigma=8.0, depth=900.0, base=2000.0):
+    """A raw frame whose dark speck is centred just ABOVE it: the frame shows only the
+    speck's lower flank, darkening toward the top row. Shifted down by drift, the flank
+    ends on the valid box's top edge and the speck's centre lies in the zero strip."""
+    rr, cc = np.mgrid[0 : shape[0], 0 : shape[1]].astype(np.float64)
+    d2 = (rr - centre[0]) ** 2 + (cc - centre[1]) ** 2
+    return np.round(base - depth * np.exp(-d2 / (2 * sigma**2))).astype(np.uint16)
+
+
+SPECK_COLS = slice(30, 51)  # the columns across the speck
+
+
+def test_the_fill_continues_a_cut_speck_instead_of_folding_it_into_a_line_on_the_edge():
+    shifts = [[6, 0]]
+    stored = _stored(_cut_speck(), shifts)
+    r0 = W.valid_box(stored.shape, shifts)[0]
+    assert r0 == 6
+    filled = W.fill_outside(stored, W.valid_box(stored.shape, shifts))
+    edge = filled[r0, SPECK_COLS]
+    # Inside, the flank darkens toward the edge ...
+    assert np.all(filled[r0 + 1, SPECK_COLS] > edge)
+    # ... and outside it keeps darkening. A mirror put row r0 - 1 equal to row r0 + 1,
+    # brighter than the edge row on both sides: a dark line one pixel wide, exactly on
+    # the box edge, which the model traced as a microtubule.
+    assert np.all(filled[r0 - 1, SPECK_COLS] < edge)
+
+
+def test_the_network_is_shown_no_dark_line_on_the_box_edge():
+    shifts = [[6, 0]]
+    stored = _stored(_cut_speck(), shifts)
+    net = _Net()
+    _model(net).infer_maps(stored, frame_shifts=shifts)
+    shown = net.seen[0]
+    r0 = W.valid_box(stored.shape, shifts)[0]
+    # After the percentile stretch (which may clip the darkest pixels to 0): the row
+    # outside the edge is no brighter than the edge row.
+    assert np.all(shown[r0 - 1, SPECK_COLS] <= shown[r0, SPECK_COLS])
+
+
+def test_beyond_the_taper_the_fill_is_the_mirror_and_the_inside_is_untouched():
+    img = _frame(3, (90, 100))
+    box = (30, 90, 0, 100)  # 30 rows lost at the top
+    filled = W.fill_outside(img, box)
+    mirror = np.pad(img[30:90], ((30, 0), (0, 0)), mode="reflect")
+    far = 30 - W.FILL_TAPER_PX + 1  # rows FILL_TAPER_PX or more from the edge
+    np.testing.assert_array_equal(filled[:far], mirror[:far])
+    assert not np.array_equal(filled[far:30], mirror[far:30])
+    np.testing.assert_array_equal(filled[30:], img[30:])
+    # Next to the edge it is (almost) the point reflection 2 f(edge) - f(edge + 1).
+    w1 = np.cos(0.5 * np.pi / W.FILL_TAPER_PX) ** 2
+    np.testing.assert_allclose(filled[29], img[31] + w1 * 2 * (img[30] - img[31]))
+
+
+def test_a_side_of_one_pixel_is_repeated():
+    img = _frame(4, (10, 12))
+    filled = W.fill_outside(img, (4, 5, 0, 12))
+    np.testing.assert_array_equal(filled, np.repeat(img[4:5], 10, axis=0))
 
 
 @pytest.mark.parametrize("n", [145, 333, 607, 1440, 1452, 2048, 1804, 1678, 999, 4095])

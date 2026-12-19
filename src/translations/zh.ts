@@ -2302,7 +2302,7 @@ export default {
         sperm:
           'Sperm Metrics — 头部、中段、尾部与总长度，每个细胞一行。每张图像按其自身的像素尺寸换算（见 Pixel Size 列）：Olympus cellSens JPEG 或 TIFF 的像素尺寸在上传时读取，导出时输入的数值用于没有像素尺寸的图像',
         microtubules:
-          'Microtubule Metrics + Channel Totals — 长度、各通道强度，以及视频中同一微管相对其上一次观测的生长速率（px/帧 与 µm/min），按帧、纤维与通道各一行',
+          'Microtubule Metrics + Channel Totals + Track Growth — 长度、各通道强度，以及视频中同一微管相对其上一次观测的变化（px/帧 与 µm/min），按帧、纤维与通道各一行；Track Growth 给出每条被追踪微管的生长速率，即对其长度随时间拟合的直线（µm/min，附 R² 与稳健估计）',
         microcapsule:
           'Microcapsule Metrics + Summary — 每个完整胶囊一行；被边缘截断的胶囊会被排除',
         neurite:

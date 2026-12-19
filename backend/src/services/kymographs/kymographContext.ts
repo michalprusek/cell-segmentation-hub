@@ -6,6 +6,7 @@
  */
 
 import { prisma } from '../../db/prismaClient';
+import { plausibleVideoScale } from '../export/mtScale';
 
 export interface PolylineRecord {
   id: string;
@@ -125,7 +126,10 @@ export async function loadKymographContainerRow(
     id: row.id,
     projectId: row.projectId,
     channels: row.channels,
-    pixelSizeUm: row.pixelSizeUm ?? null,
+    // A print resolution (a 72 dpi TIFF reads as 352.78 µm/px) is no
+    // calibration: the same rule as the MT metrics sheets, so this video's
+    // kymographs are in px, not ~4800x too fast in µm/s.
+    pixelSizeUm: plausibleVideoScale(row.pixelSizeUm),
     frameIntervalMs: row.frameIntervalMs ?? null,
     frameTimesMs: row.frameTimesMs ?? null,
     frameCount: row.frameCount ?? null,

@@ -259,7 +259,7 @@ drag every distribution down.
 > circularity value** (4πA/P²), and **`Ovality` is the Feret aspect ratio**
 > (max/min). `Diameter` is the mean of the two Feret diameters.
 
-### Microtubule — sheets `Microtubule Metrics` + `Channel Totals`
+### Microtubule — sheets `Microtubule Metrics` + `Channel Totals` + `Track Growth`
 
 The polygon report is skipped entirely (open polylines have no area).
 `Microtubule Metrics` is long-format, one row per frame × polyline × channel,
@@ -328,14 +328,21 @@ segmentation channel, a microtubule propagated in the editor). `frameTimeS`
   saved at 72 dpi reads as 352.78 µm/px), not a microscope's, and counts as
   none; so does a prefilled value above it. A value you type in the dialog, or send with an API export, replaces
   every video's in these sheets, but not in the kymograph sheets, which always
-  use the video's own (their `pixel_size_um` column). `lengthUm` and `areaUm2`
+  use the video's own (their `pixel_size_um` column) and pass over one above
+  10 µm/px the same way: such a video's kymographs are in px, their µm and
+  µm/s columns blank. `lengthUm` and `areaUm2`
   follow the same rule, and the last column, `pixelSizeUm`, is the scale each
   row was converted with (blank when there was none). It is also the last
   column of the wide sheet.
 
 Per-frame values are noisy because the detector re-traces the filament every
-frame; average over several frames. Full definitions are in the archive's
-`metrics_guide.md` (written when the export
+frame: a single step's rate is the difference of two lengths and carries both
+errors (on two real dynamic films the median single-step |`growthRateUmPerMin`|
+was 1.5–2.7 µm/min, against a fitted growth of about 0.56 µm/min for the
+growing tracks of one of them). For **how fast a microtubule grows**, read
+`Track Growth` below; keep the per-frame columns for **when** it changes
+(a catastrophe is a run of large negative values on one `trackId`). Full
+definitions are in the archive's `metrics_guide.md` (written when the export
 includes documentation).
 
 Every channel of the container is measured, not only the segmentation source —
@@ -350,6 +357,23 @@ a two-channel container gives `frames × microtubules × 2` rows.
 `Channel Totals` is whole-image, whole-video per-channel totals independent of
 any microtubule: `video`, `channel`, `totalIntensity`, `meanIntensity`,
 `pixelCount`, `frames`.
+
+`Track Growth` (`metrics_tracks.csv` / `.json` in those formats) has one row
+per tracked microtubule of each video: its length fitted against time over
+every real observation of the track (the same observations the per-frame
+columns compare: copies and frames with two polylines of the track are left
+out). Columns: `video`, `trackId`, `observations`, `firstFrameIndex`,
+`lastFrameIndex`, `timeSpanS`, `growthSlopeUmPerMin` (least-squares slope of
+length on the video's clock: the microtubule's growth rate),
+`growthSlopeR2` (how straight the track is; low means a catastrophe, a pause or
+mostly noise, so check the per-frame rows), `growthTheilSenUmPerMin` (the same
+rate estimated robustly, the median of all pairwise slopes; a large difference
+from the least-squares one means a few outliers pull the line; past 400
+observations it uses every k-th one), `growthSlopePxPerFrame` (per frame index,
+filled without a clock or a scale), `timeBasis`, `pixelSizeUm`. The fitted
+values are blank below 3 observations, and the µm/min ones without a clock or
+a scale. The sheet is written whenever some microtubule is tracked, on the
+geometry-only fallback too.
 
 ### Neurite — `neurite_metrics/`
 

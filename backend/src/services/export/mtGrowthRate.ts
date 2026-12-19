@@ -259,40 +259,33 @@ interface Merged {
   conflict: boolean;
 }
 
+/** One REAL observation of a track: not a copy, the only polyline of its
+ *  track on its frame, with a usable length. */
+interface RealObservation {
+  key: string;
+  frameIndex: number;
+  lengthPx: number;
+}
+
 /**
- * Growth fields for every observation key of ONE video. Every key passed in
- * is present in the result (blank where no rate applies), so a caller can
- * stamp rows without a fallback.
+ * The real observations of every track of ONE video, frame-ascending: the
+ * sequence both the frame-to-frame rate ({@link computeMTGrowth}, consecutive
+ * pairs) and the per-track fit ({@link computeMTTrackGrowth}, all of them)
+ * read, so the two can never disagree about which observations count.
+ *
+ * Left out, as the rate's rules say: untracked polylines and unusable lengths,
+ * keys whose channel rows disagree, frames holding two polylines of one track
+ * (their geometry is still remembered for the copy check), and copies.
  */
-export function computeMTGrowth(
+function realObservationsByTrack(
   observations: readonly MTGrowthObservation[],
-  context: MTGrowthContext
-): Map<string, MTGrowthFields> {
-  const out = new Map<string, MTGrowthFields>();
+  copied: ReadonlySet<number> | undefined
+): Map<string, RealObservation[]> {
   const merged = new Map<string, Merged>();
   // Untracked, or no usable length: never a rate, never a reference. Kept
   // apart from `merged` so the answer does not depend on the row order.
   const unusable = new Set<string>();
-  // ONE clock for the whole video: recorded times for every frame, or the
-  // nominal interval for every frame, never a mixture (video/frameClock.ts).
-  const clock = frameClock({
-    frameTimesMs: context.frameTimesMs,
-    frameIntervalMs: context.frameIntervalMs,
-    frameCount: context.frameCount,
-  });
-  const stampedTime = (frameIndex: number): MTGrowthFields => {
-    const ms = clock.frameTimeMs(frameIndex);
-    return {
-      ...blankGrowth(),
-      frameTimeS: ms === null ? null : ms / 1000,
-      timeBasis: clock.basis,
-    };
-  };
-
   for (const o of observations) {
-    if (!out.has(o.key)) {
-      out.set(o.key, stampedTime(o.frameIndex));
-    }
     const trackId =
       typeof o.trackId === 'string' && o.trackId.length > 0 ? o.trackId : null;
     if (trackId === null || !Number.isFinite(o.lengthPx)) {
@@ -340,10 +333,8 @@ export function computeMTGrowth(
     }
   }
 
-  const scale = positiveFinite(context.pixelToMicrometerScale);
-  const copied = context.copiedFrames;
-
-  for (const frames of byTrack.values()) {
+  const out = new Map<string, RealObservation[]>();
+  for (const [trackId, frames] of byTrack) {
     const ordered = [...frames.keys()].sort((a, b) => a - b);
     // Every geometry this track has had so far, copies and ambiguous frames
     // included, bucketed by vertex count. A propagate copies ONE source onto
@@ -379,7 +370,7 @@ export function computeMTGrowth(
       );
     };
 
-    let previous: Merged | null = null;
+    const real: RealObservation[] = [];
     for (const frameIndex of ordered) {
       const keys = frames.get(frameIndex) ?? [];
       // Two polylines claim one track on one frame: neither is "the"
@@ -401,28 +392,283 @@ export function computeMTGrowth(
       if (isCopy) {
         continue;
       }
-      if (previous) {
-        const lengthChangePx = current.lengthPx - previous.lengthPx;
-        const framesSincePrevious = frameIndex - previous.frameIndex;
-        const elapsedMs = clock.elapsedMs(previous.frameIndex, frameIndex);
-        const seconds =
-          elapsedMs !== null && elapsedMs > 0 ? elapsedMs / 1000 : null;
-        out.set(keys[0], {
-          ...stampedTime(frameIndex),
-          lengthChangePx,
-          framesSincePrevious,
-          growthRatePxPerFrame: lengthChangePx / framesSincePrevious,
-          secondsSincePrevious: seconds,
-          growthRateUmPerMin:
-            scale !== null && seconds !== null
-              ? (lengthChangePx * scale) / (seconds / 60)
-              : null,
-        });
-      }
-      previous = current;
+      real.push({ key: keys[0], frameIndex, lengthPx: current.lengthPx });
+    }
+    out.set(trackId, real);
+  }
+  return out;
+}
+
+/**
+ * Growth fields for every observation key of ONE video. Every key passed in
+ * is present in the result (blank where no rate applies), so a caller can
+ * stamp rows without a fallback.
+ */
+export function computeMTGrowth(
+  observations: readonly MTGrowthObservation[],
+  context: MTGrowthContext
+): Map<string, MTGrowthFields> {
+  const out = new Map<string, MTGrowthFields>();
+  // ONE clock for the whole video: recorded times for every frame, or the
+  // nominal interval for every frame, never a mixture (video/frameClock.ts).
+  const clock = frameClock({
+    frameTimesMs: context.frameTimesMs,
+    frameIntervalMs: context.frameIntervalMs,
+    frameCount: context.frameCount,
+  });
+  const stampedTime = (frameIndex: number): MTGrowthFields => {
+    const ms = clock.frameTimeMs(frameIndex);
+    return {
+      ...blankGrowth(),
+      frameTimeS: ms === null ? null : ms / 1000,
+      timeBasis: clock.basis,
+    };
+  };
+  for (const o of observations) {
+    if (!out.has(o.key)) {
+      out.set(o.key, stampedTime(o.frameIndex));
+    }
+  }
+
+  const scale = positiveFinite(context.pixelToMicrometerScale);
+  for (const real of realObservationsByTrack(
+    observations,
+    context.copiedFrames
+  ).values()) {
+    for (let i = 1; i < real.length; i++) {
+      const previous = real[i - 1];
+      const current = real[i];
+      const lengthChangePx = current.lengthPx - previous.lengthPx;
+      const framesSincePrevious = current.frameIndex - previous.frameIndex;
+      const elapsedMs = clock.elapsedMs(previous.frameIndex, current.frameIndex);
+      const seconds =
+        elapsedMs !== null && elapsedMs > 0 ? elapsedMs / 1000 : null;
+      out.set(current.key, {
+        ...stampedTime(current.frameIndex),
+        lengthChangePx,
+        framesSincePrevious,
+        growthRatePxPerFrame: lengthChangePx / framesSincePrevious,
+        secondsSincePrevious: seconds,
+        growthRateUmPerMin:
+          scale !== null && seconds !== null
+            ? (lengthChangePx * scale) / (seconds / 60)
+            : null,
+      });
     }
   }
   return out;
+}
+
+/**
+ * Fewest real observations a track needs for its fitted growth rate. Two
+ * points always lie on a line (R² = 1 says nothing), so a fit starts at three.
+ */
+export const MT_TRACK_FIT_MIN_OBSERVATIONS = 3;
+
+/**
+ * One tracked microtubule's growth over the WHOLE video, for the per-track
+ * growth table (`metrics_tracks.*`).
+ *
+ * Why a second rate besides the frame-to-frame one: a frame-to-frame change is
+ * the difference of two lengths, so the error of both lengths lands in it
+ * undivided. On two real dynamic films (2026-12-18) the median
+ * |growthRateUmPerMin| of single steps was 1.5-2.7 µm/min, while on one of
+ * them the growing tracks with at least 10 observations had a median fitted
+ * slope of ~0.56 µm/min: the per-step column is mostly length noise. A
+ * straight line fitted to length against time over every real
+ * observation averages that noise down, so the slope is the track's growth
+ * rate; the per-step column stays for events (catastrophe, rescue) that a
+ * single line cannot show.
+ */
+export interface MTTrackGrowth {
+  trackId: string;
+  /** Real observations the fit used (copies and ambiguous frames excluded,
+   *  exactly the ones the frame-to-frame rate compares). */
+  observations: number;
+  firstFrameIndex: number;
+  lastFrameIndex: number;
+  /** Seconds from the first to the last real observation on the video's
+   *  clock; null without a clock. */
+  timeSpanS: number | null;
+  /** Least-squares slope of length (px) on frame index. Null below
+   *  {@link MT_TRACK_FIT_MIN_OBSERVATIONS}. */
+  growthSlopePxPerFrame: number | null;
+  /** Least-squares slope of length (µm) on the frames' TIME (min), the real
+   *  times when the video records them. Null without a clock or a scale, or
+   *  below the minimum. */
+  growthSlopeUmPerMin: number | null;
+  /** R² of the fit behind `growthSlopeUmPerMin` (length on time); of the
+   *  px/frame fit when the video has no clock. Null when every length is the
+   *  same (nothing to explain) or below the minimum. */
+  growthSlopeR2: number | null;
+  /** Theil–Sen slope on time, µm/min: the median of the slopes of every pair
+   *  of observations (of every k-th one past
+   *  {@link MT_TRACK_THEIL_SEN_MAX_POINTS}). Robust: up to ~29 % of the
+   *  points can be outliers (one bad length, a mis-linked frame) without
+   *  moving it. Null as `growthSlopeUmPerMin`. */
+  growthTheilSenUmPerMin: number | null;
+  timeBasis: FrameTimeBasis | null;
+  /** The µm/px the µm columns used (the same as the rows' `pixelSizeUm`). */
+  pixelSizeUm: number | null;
+}
+
+/** Column order of the per-track growth table (`metrics_tracks.*`): the
+ *  video's name, then {@link MTTrackGrowth}. Here, not in the exporter, so
+ *  the guide generator can list them without the database client. */
+export const MT_TRACK_GROWTH_COLUMNS = [
+  'video',
+  'trackId',
+  'observations',
+  'firstFrameIndex',
+  'lastFrameIndex',
+  'timeSpanS',
+  'growthSlopeUmPerMin',
+  'growthSlopeR2',
+  'growthTheilSenUmPerMin',
+  'growthSlopePxPerFrame',
+  'timeBasis',
+  'pixelSizeUm',
+] as const;
+
+interface LineFit {
+  slope: number;
+  r2: number | null;
+}
+
+/** Ordinary least squares of y on x; null when x does not vary. */
+function leastSquares(xs: readonly number[], ys: readonly number[]): LineFit | null {
+  const n = xs.length;
+  let mx = 0;
+  let my = 0;
+  for (let i = 0; i < n; i++) {
+    mx += xs[i];
+    my += ys[i];
+  }
+  mx /= n;
+  my /= n;
+  let sxx = 0;
+  let sxy = 0;
+  let syy = 0;
+  for (let i = 0; i < n; i++) {
+    const dx = xs[i] - mx;
+    const dy = ys[i] - my;
+    sxx += dx * dx;
+    sxy += dx * dy;
+    syy += dy * dy;
+  }
+  if (!(sxx > 0)) {
+    return null;
+  }
+  const slope = sxy / sxx;
+  return { slope, r2: syy > 0 ? (sxy * sxy) / (sxx * syy) : null };
+}
+
+/**
+ * Most observations Theil–Sen takes from one track. It sorts the slopes of
+ * every pair, n(n−1)/2 of them, on the Node loop: 400 points are 79 800
+ * slopes (a few ms); 2000 would be 2 million per track, and an export holds
+ * hundreds of tracks. A longer track uses every k-th observation, k =
+ * ceil(n / 400), first and last included; the least-squares fit always uses
+ * all of them.
+ */
+export const MT_TRACK_THEIL_SEN_MAX_POINTS = 400;
+
+/** Median of the slopes of every pair with distinct x; null when none. */
+function theilSen(
+  allXs: readonly number[],
+  allYs: readonly number[]
+): number | null {
+  const step = Math.ceil(allXs.length / MT_TRACK_THEIL_SEN_MAX_POINTS);
+  const pick = (_: number, i: number, a: readonly number[]): boolean =>
+    i % step === 0 || i === a.length - 1;
+  const xs = step > 1 ? allXs.filter(pick) : allXs;
+  const ys = step > 1 ? allYs.filter(pick) : allYs;
+  const n = xs.length;
+  const slopes = new Float64Array((n * (n - 1)) / 2);
+  let m = 0;
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 1; j < n; j++) {
+      const dx = xs[j] - xs[i];
+      if (dx !== 0) {
+        slopes[m++] = (ys[j] - ys[i]) / dx;
+      }
+    }
+  }
+  if (m === 0) {
+    return null;
+  }
+  const sorted = slopes.subarray(0, m).sort();
+  const mid = m >> 1;
+  return m % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+/**
+ * The per-track growth of every track of ONE video ({@link MTTrackGrowth}),
+ * ordered by first frame, then trackId. A track with fewer than
+ * {@link MT_TRACK_FIT_MIN_OBSERVATIONS} real observations is listed with blank
+ * fits, so the table names every track the per-row sheet does.
+ */
+export function computeMTTrackGrowth(
+  observations: readonly MTGrowthObservation[],
+  context: MTGrowthContext
+): MTTrackGrowth[] {
+  const clock = frameClock({
+    frameTimesMs: context.frameTimesMs,
+    frameIntervalMs: context.frameIntervalMs,
+    frameCount: context.frameCount,
+  });
+  const scale = positiveFinite(context.pixelToMicrometerScale);
+  const out: MTTrackGrowth[] = [];
+  for (const [trackId, real] of realObservationsByTrack(
+    observations,
+    context.copiedFrames
+  )) {
+    if (real.length === 0) {
+      continue;
+    }
+    const first = real[0];
+    const last = real[real.length - 1];
+    const span = clock.elapsedMs(first.frameIndex, last.frameIndex);
+    const row: MTTrackGrowth = {
+      trackId,
+      observations: real.length,
+      firstFrameIndex: first.frameIndex,
+      lastFrameIndex: last.frameIndex,
+      timeSpanS: span === null ? null : span / 1000,
+      growthSlopePxPerFrame: null,
+      growthSlopeUmPerMin: null,
+      growthSlopeR2: null,
+      growthTheilSenUmPerMin: null,
+      timeBasis: clock.basis,
+      pixelSizeUm: scale,
+    };
+    if (real.length >= MT_TRACK_FIT_MIN_OBSERVATIONS) {
+      const lengths = real.map(o => o.lengthPx);
+      const byFrame = leastSquares(
+        real.map(o => o.frameIndex),
+        lengths
+      );
+      row.growthSlopePxPerFrame = byFrame?.slope ?? null;
+      row.growthSlopeR2 = byFrame?.r2 ?? null;
+      const minutes = real.map(o => clock.frameTimeMs(o.frameIndex));
+      if (minutes.every((t): t is number => t !== null)) {
+        const tMin = minutes.map(t => t / 60_000);
+        const byTime = leastSquares(tMin, lengths);
+        row.growthSlopeR2 = byTime?.r2 ?? null;
+        if (scale !== null && byTime) {
+          row.growthSlopeUmPerMin = byTime.slope * scale;
+          const robust = theilSen(tMin, lengths);
+          row.growthTheilSenUmPerMin = robust === null ? null : robust * scale;
+        }
+      }
+    }
+    out.push(row);
+  }
+  return out.sort(
+    (a, b) =>
+      a.firstFrameIndex - b.firstFrameIndex ||
+      (a.trackId < b.trackId ? -1 : a.trackId > b.trackId ? 1 : 0)
+  );
 }
 
 /**

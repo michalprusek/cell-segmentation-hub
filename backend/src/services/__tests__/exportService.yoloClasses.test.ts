@@ -49,6 +49,7 @@ vi.mock('../metrics/metricsCalculator', () => ({
 vi.mock('../export/mtMetricsExporter', () => ({
   computeMTMetrics: vi.fn().mockResolvedValue({ rows: [], skipped: [] }),
   computeMTGeometry: vi.fn().mockReturnValue([]),
+  computeMTGeometryWithTracks: vi.fn().mockReturnValue({ rows: [], trackGrowth: [] }),
   writeMTMetrics: vi.fn().mockResolvedValue(undefined),
 }));
 

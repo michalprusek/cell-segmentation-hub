@@ -52,12 +52,13 @@ import {
 } from './export/exportFileOperations';
 import {
   computeMTMetrics,
-  computeMTGeometry,
+  computeMTGeometryWithTracks,
   writeMTMetrics,
   plausibleVideoScale,
   MT_MAX_VIDEO_UM_PER_PX,
   type MTMetricsRow,
   type MTChannelSummaryRow,
+  type MTTrackGrowthRow,
   type MTVideoTiming,
 } from './export/mtMetricsExporter';
 import {
@@ -2094,6 +2095,7 @@ export class ExportService {
             frameCount: true,
             pixelSizeUm: true,
             channels: true,
+            name: true,
           },
         })) ?? [];
       return new Map(
@@ -2105,6 +2107,7 @@ export class ExportService {
             frameCount: p.frameCount,
             pixelSizeUm: p.pixelSizeUm,
             channels: p.channels,
+            name: p.name,
           },
         ])
       );
@@ -2423,6 +2426,7 @@ export class ExportService {
     // Whole-video per-channel totals (independent of the MTs) → second sheet /
     // companion file. Empty on the geometry-only fallback.
     let channelSummaries: MTChannelSummaryRow[] = [];
+    let trackGrowth: MTTrackGrowthRow[] = [];
     // Cross-channel competition columns. Both stay empty unless a container
     // carried two or more FLUORESCENT channels, so a single-label export
     // writes exactly the sheet it always did.
@@ -2451,6 +2455,7 @@ export class ExportService {
       );
       rows = mtResult.rows;
       channelSummaries = mtResult.channelSummaries ?? [];
+      trackGrowth = mtResult.trackGrowth ?? [];
       // `??` for the same reason as `channelSummaries` above: a partial return
       // must degrade to "no competition columns", never to `undefined` flowing
       // into the writers.
@@ -2489,13 +2494,15 @@ export class ExportService {
       for (const label of await getMtTypeLabels(projectId)) {
         mtTypeNameById.set(label.id, label.name);
       }
-      rows = computeMTGeometry(
+      const geometry = computeMTGeometryWithTracks(
         frameInputs,
         scale,
         mtTypeNameById,
         await this.containerGrowthTiming(images),
         explicitScale
       );
+      rows = geometry.rows;
+      trackGrowth = geometry.trackGrowth;
     }
 
     if (!rows.length) {
@@ -2521,7 +2528,8 @@ export class ExportService {
       formats,
       channelSummaries,
       competition,
-      fluorescentChannels
+      fluorescentChannels,
+      trackGrowth
     );
 
     // ALWAYS stamp the outcome directly beside metrics.* — durable and

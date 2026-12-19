@@ -231,12 +231,70 @@ def fill_outside(img: np.ndarray, box: Box) -> np.ndarray:
     """``img`` with everything outside ``box`` replaced by a mirror image of
     the inside, so the network sees the local statistics it was trained on
     instead of a constant border (the reason ``_channels`` reflect-pads small
-    tiles). A valid side of one pixel cannot be mirrored and is repeated."""
+    tiles); returned as float64.
+
+    The mirror holds from ``FILL_TAPER_PX`` pixels off the box on. At the box
+    edge the fill is a POINT reflection, ``2 f(edge) - f(edge - k)``, blended
+    into the mirror over those ``FILL_TAPER_PX`` pixels. A plain mirror folds any intensity slope that
+    meets the edge into a V with a kink on the edge line: the cut flank of a
+    dark speck just outside the acquired region became a straight dark valley
+    along the box edge, which the model traced as a microtubule. The point
+    reflection continues the slope instead.
+
+    Measured with the production weights on synthetic drift-shifted frames
+    with dark specks centred just outside the box (2 bases x 7 shifts x 5
+    speck seeds, 2026-12-19). The detections of the same frame without the cut
+    are the reference:
+
+    ===========  ==================  ====================  ===========================
+    fill         spurious near edge  on the box-edge line  interior curves lost / new
+    ===========  ==================  ====================  ===========================
+    mirror       12                  2                     16 / 11 of 1764
+    point        0                   0                     38 / 13
+    taper 16 px  5                   0                     5 / 20
+    ===========  ==================  ====================  ===========================
+
+    Edge curves of the reference recovered: mirror 107, point 115, taper
+    114 of 118. A pure point reflection changes too much of the interior
+    (the fill feeds the 512 px tiles' instance norm); 32 and 64 px tapers
+    trade the edge for the interior between these rows.
+
+    The point reflection doubles pixel noise next to the edge and the fill
+    takes part in ``_normalize``'s percentiles. On the two IRM fixtures, with
+    strips of 6 to 60 px, the taper moves the 1st / 99th percentiles by at
+    most 1.2 % of their range against the mirror; against the unshifted
+    frame by up to 3.7 % (mirror 2.6 %) at a 60 x 40 px strip. On uniform
+    white noise with a 16 % strip much more.
+
+    A valid side of one pixel cannot be mirrored and is repeated."""
     r0, r1, c0, c1 = box
-    inside = img[r0:r1, c0:c1]
-    pads = ((r0, img.shape[0] - r1), (c0, img.shape[1] - c1))
-    mode = "reflect" if min(inside.shape) > 1 else "edge"
-    return np.pad(inside, pads, mode=mode)
+    inside = np.asarray(img, dtype=np.float64)[r0:r1, c0:c1]
+    if min(inside.shape) < 2:
+        pads = ((r0, img.shape[0] - r1), (c0, img.shape[1] - c1))
+        return np.pad(inside, pads, mode="edge")
+    out = _fill_axis0(inside, r0, img.shape[0] - r1)
+    return _fill_axis0(out.T, c0, img.shape[1] - c1).T
+
+
+# Width, in pixels, over which the fill outside the valid box turns from a
+# point reflection at the box edge into a plain mirror (see fill_outside).
+FILL_TAPER_PX = 16
+
+
+def _fill_axis0(x: np.ndarray, before: int, after: int) -> np.ndarray:
+    """Pad ``x`` along axis 0: a mirror (``np.pad`` reflect) whose first
+    ``FILL_TAPER_PX`` rows on each side are blended toward the point
+    reflection ``2 * x[edge] - x[edge -+ k]``, with weight ``cos^2(pi k / 2L)``
+    (1 at the edge, 0 from ``L`` on)."""
+    out = np.pad(x, ((before, after), (0, 0)), mode="reflect")
+    n = x.shape[0]
+    for k in range(1, min(FILL_TAPER_PX, n)):
+        w = np.cos(0.5 * np.pi * k / FILL_TAPER_PX) ** 2
+        if k <= before:
+            out[before - k] += w * 2.0 * (x[0] - x[k])
+        if k <= after:
+            out[before + n - 1 + k] += w * 2.0 * (x[n - 1] - x[n - 1 - k])
+    return out
 
 
 def eval_box(box: Box, native_hw: tuple[int, int], eval_hw: tuple[int, int]) -> Box:
@@ -600,7 +658,7 @@ class MicrotubuleModel:
         instancer thresholds; the reference fixture pins it.
 
         ``frame_shifts`` (see :func:`valid_box`): the frame's zero-filled border
-        is replaced by a mirror image of the inside BEFORE the percentile
+        is replaced by a continuation of the inside (:func:`fill_outside`) BEFORE the percentile
         stretch, so neither the network nor the stretch sees it, and every map
         is 0 outside the valid region (the eval map's region rounded inward).
         Without shifts, or with shifts that lose nothing, this is exactly the

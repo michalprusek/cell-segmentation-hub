@@ -51,6 +51,7 @@ import {
   writeMTMetrics,
   WIDE_CHANNEL_MEASURES,
   WIDE_SHARED_HEADERS,
+  MT_TRACK_GROWTH_HEADERS,
   type MTMetricsRow,
   type MTChannelSummaryRow,
 } from '../mtMetricsExporter';
@@ -491,6 +492,69 @@ describe('writeMTMetrics — wide files alongside the long ones', () => {
     expect(workbook.worksheets.map(w => w.name)).toEqual([
       'Microtubule Metrics',
     ]);
+  });
+
+  describe('the per-track growth table', () => {
+    const track = {
+      video: 'film,"a".nd2',
+      trackId: 'T1',
+      observations: 3,
+      firstFrameIndex: 0,
+      lastFrameIndex: 3,
+      timeSpanS: 6,
+      growthSlopeUmPerMin: 9.3214,
+      growthSlopeR2: 0.9984,
+      growthTheilSenUmPerMin: 9.25,
+      growthSlopePxPerFrame: 3.1071,
+      timeBasis: 'nominal' as const,
+      pixelSizeUm: 0.1,
+    };
+    const short = {
+      ...track,
+      trackId: 'T2',
+      observations: 2,
+      growthSlopeUmPerMin: null,
+      growthSlopeR2: null,
+      growthTheilSenUmPerMin: null,
+      growthSlopePxPerFrame: null,
+    };
+
+    it('writes metrics_tracks.csv / .json, one row per track, blanks for no fit', async () => {
+      await writeMTMetrics(rows(), dir, ['csv', 'json'], summaries, new Map(), [], [track, short]);
+      const lines = (await fsp.readFile(path.join(dir, 'metrics_tracks.csv'), 'utf8'))
+        .trimEnd()
+        .split('\n');
+      expect(lines[0].split(',')).toEqual([...MT_TRACK_GROWTH_HEADERS]);
+      expect(lines).toHaveLength(3);
+      expect(lines[1]).toBe(
+        '"film,""a"".nd2",T1,3,0,3,6,9.3214,0.9984,9.25,3.1071,nominal,0.1'
+      );
+      expect(lines[2]).toBe('"film,""a"".nd2",T2,2,0,3,6,,,,,nominal,0.1');
+      const json = JSON.parse(
+        await fsp.readFile(path.join(dir, 'metrics_tracks.json'), 'utf8')
+      ) as unknown[];
+      expect(json).toEqual([track, short]);
+    });
+
+    it('adds a "Track Growth" sheet to metrics.xlsx', async () => {
+      await writeMTMetrics(rows(), dir, ['excel'], summaries, new Map(), [], [track]);
+      const workbook = await readWorkbook(path.join(dir, 'metrics.xlsx'));
+      expect(workbook.worksheets.map(w => w.name)).toEqual([
+        'Microtubule Metrics',
+        'Microtubule Metrics (wide)',
+        'Channel Totals',
+        'Track Growth',
+      ]);
+      const sheet = workbook.getWorksheet('Track Growth');
+      expect(sheet?.getRow(1).values).toEqual([undefined, ...MT_TRACK_GROWTH_HEADERS]);
+      expect(sheet?.getRow(2).getCell(7).value).toBe(9.3214);
+    });
+
+    it('writes no track file when no microtubule is tracked', async () => {
+      await writeMTMetrics(rows(), dir, ['csv', 'json'], summaries);
+      const written = await fsp.readdir(dir);
+      expect(written.filter(f => f.startsWith('metrics_tracks'))).toEqual([]);
+    });
   });
 
   it('drops the sheet but keeps the numbers when the workbook would be too big', async () => {

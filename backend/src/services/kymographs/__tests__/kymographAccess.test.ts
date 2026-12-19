@@ -137,6 +137,27 @@ describe('checkContainerAccess', () => {
   });
 });
 
+describe('checkContainerAccess: the video scale', () => {
+  // The kymograph editor reads `pixelSizeUm` from here (the catalog's
+  // "calibrated" flag); a print resolution must look uncalibrated, as it does
+  // to the kymograph service and the MT metrics sheets.
+  it.each([
+    [0.0722, 0.0722],
+    [10, 10],
+    [25_400 / 2400, null],
+    [25_400 / 72, null],
+    [0, null],
+    [null, null],
+  ])('pixelSizeUm %s -> %s', async (stored, expected) => {
+    db.imageFindUnique.mockResolvedValueOnce(
+      containerRow({ pixelSizeUm: stored })
+    );
+    access.mockResolvedValueOnce({ hasAccess: true, isOwner: true });
+    const result = await checkContainerAccess('u1', 'c1');
+    expect(result.container?.pixelSizeUm).toBe(expected);
+  });
+});
+
 describe('checkProjectAccess', () => {
   it('no user -> 401, nothing is read', async () => {
     expect(await checkProjectAccess(undefined, 'p1')).toBe(401);
