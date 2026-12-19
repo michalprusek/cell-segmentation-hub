@@ -223,11 +223,31 @@ class TestSyntheticEquivalence:
             finite = np.isfinite(naive) & np.isfinite(fast)
             if finite.any() and not np.array_equal(naive[finite], fast[finite]):
                 return
-        pytest.fail(
-            "expected at least one seed to reproduce the documented ULP-level "
-            "float divergence; none did -- the numpy norm code paths this "
-            "test guards against may have changed"
-        )
+        # Every seed above was asserted equivalent and its assignment unchanged,
+        # but here the matrices were also bit-identical, so the ULP regime this
+        # test exists for never occurred. Whether it occurs depends on the
+        # machine, not on the code under test: on kajman's CPU with the image's
+        # numpy 1.26.4 none of the 20 seeds diverged (2026-12-19), and this
+        # used to fail there. Failing blamed the code for the machine; a skip
+        # would hide that the case went untested, since `make test-ml` does not
+        # print skip reasons. So the noise is made instead: every finite cell
+        # of the reference matrix moves by one ULP, up or down at random, and
+        # the assignment must still be the same at every threshold.
+        rng = np.random.default_rng(0)
+        for seed in range(40, 60):
+            prev = _random_filaments(80, seed)
+            nxt = _random_filaments(80, seed + 1000)
+            naive = _naive_build_link_cost(prev, nxt, _img_diag_for(prev, nxt), _DEFAULT_WEIGHTS)
+            finite = np.isfinite(naive)
+            towards = np.where(rng.random(naive.shape) < 0.5, np.inf, -np.inf)
+            noisy = naive.copy()
+            noisy[finite] = np.nextafter(naive[finite], towards[finite])
+            assert not np.array_equal(noisy[finite], naive[finite])
+            for thr in _THRESHOLDS:
+                assert _solve_link_lap(naive, thr) == _solve_link_lap(noisy, thr), (
+                    f"a one-ULP perturbation flipped the assignment: seed={seed}, "
+                    f"cost_threshold={thr}"
+                )
 
 
 # ---------------------------------------------------------------------------

@@ -95,7 +95,7 @@ docker run --rm --user root --entrypoint /bin/sh \
 
 `-v $PWD:/repo:ro -e REPO_ROOT=/repo` is for the one test that reads files
 outside `backend/`: `config/__tests__/uploadStagingNotServed.test.ts` checks
-`docker-compose.production.yml` and `docker/nginx/nginx.production.conf`.
+`docker-compose.production.yml` and `docker/nginx/spheroseg-app.conf`.
 Without it that test fails and says so; CI needs nothing, it runs from a full
 checkout.
 

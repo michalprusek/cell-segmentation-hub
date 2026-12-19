@@ -53,14 +53,23 @@ class TestParallelInferenceExecutor:
 
     @pytest.fixture
     def executor(self):
-        """Create an InferenceExecutor for testing"""
-        return InferenceExecutor(
+        """Create an InferenceExecutor for testing.
+
+        `_get_memory_usage` is pinned to 0: without CUDA it is the RSS of the
+        whole pytest process, already above this 1 GB limit by the time the
+        suite gets here (1.82 GB on a CPU run, 2026-12-19), so the proactive
+        check raised InferenceResourceError for mock models that allocate
+        nothing. See the same fixture in test_inference_executor.py.
+        """
+        executor = InferenceExecutor(
             max_workers=4,
             default_timeout=10.0,
             memory_limit_gb=1.0,  # Small limit for testing
             enable_monitoring=True,
             enable_cuda_streams=True
         )
+        with patch.object(executor, '_get_memory_usage', return_value=0):
+            yield executor
 
     def test_initialization_with_parallel_features(self, executor):
         """Test executor initialization with parallel processing features"""
