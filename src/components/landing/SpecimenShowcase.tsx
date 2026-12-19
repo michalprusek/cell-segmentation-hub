@@ -98,11 +98,11 @@ function SpecimenShowcase() {
   );
 
   return (
-    <div className="grid gap-8 lg:grid-cols-[minmax(0,40rem)_minmax(0,1fr)] lg:gap-10">
+    <div className="grid gap-8 lg:grid-cols-[minmax(0,40rem)_minmax(0,1fr)] lg:gap-10 xl:contents">
       <style>{SHOWCASE_CSS}</style>
 
       <figure
-        className={`m-0 w-full max-w-[40rem] ${hasSwitched ? 'specimen-frame' : ''}`}
+        className={`m-0 w-full min-w-0 max-w-[40rem] ${hasSwitched ? 'specimen-frame' : ''}`}
         id={`${baseId}-panel`}
         role="tabpanel"
         tabIndex={0}
@@ -140,7 +140,7 @@ function SpecimenShowcase() {
         </figcaption>
       </figure>
 
-      <div>
+      <div className="min-w-0">
         <p
           id={`${baseId}-tablist-label`}
           className="mb-3 font-mono text-[11px] uppercase tracking-[0.14em] text-gray-500 dark:text-gray-400"
@@ -193,7 +193,7 @@ function SpecimenShowcase() {
                 </span>
                 <span className="min-w-0">
                   <span
-                    className={`block truncate text-sm font-medium ${
+                    className={`block truncate text-sm font-medium xl:whitespace-normal ${
                       isActive
                         ? 'text-gray-900 dark:text-gray-50'
                         : 'text-gray-700 dark:text-gray-300'
