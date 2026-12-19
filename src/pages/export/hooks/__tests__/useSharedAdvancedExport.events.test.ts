@@ -85,6 +85,14 @@ vi.mock('@/contexts/useWebSocket', () => ({
   }),
 }));
 
+// The hook says the wait for tracking in the user's language. A plain
+// function, not vi.fn(): restoreAllMocks would empty a vi.fn() between tests.
+vi.mock('@/contexts/useLanguage', () => {
+  const t = (key: string, vars?: Record<string, unknown>) =>
+    vars ? `${key} ${JSON.stringify(vars)}` : key;
+  return { useLanguage: () => ({ t }) };
+});
+
 vi.mock('@/lib/logger', () => ({
   logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
@@ -153,6 +161,13 @@ import { retryWithBackoff } from '@/lib/retryUtils';
 // ── helpers ───────────────────────────────────────────────────────────────────
 
 const PROJECT = 'events-proj';
+
+/** A status answer as `apiClient.get` resolves it (the client leaves `data`
+ *  untyped). */
+const statusAnswer = (
+  data: unknown
+): Awaited<ReturnType<typeof apiClient.get>> =>
+  ({ data }) as Awaited<ReturnType<typeof apiClient.get>>;
 
 /** Passthrough wrapper; ExportContext is mocked above. */
 const wrapper: React.FC<{ children: React.ReactNode }> = ({ children }) =>
@@ -316,6 +331,26 @@ describe('WS export:progress', () => {
     unmount();
   });
 
+  it('says, in the user language, which videos the export waits for', async () => {
+    const { unmount } = hookWithActiveJob('job-tw');
+    const handler = await waitForSocketHandler('export:progress');
+
+    await act(async () => {
+      handler({
+        jobId: 'job-tw',
+        progress: 0,
+        stage: 'tracking',
+        message: 'Waiting for tracking to finish (1 video): a.nd2',
+        stageProgress: { current: 0, total: 1, currentItem: 'a.nd2' },
+      });
+    });
+
+    expect(mockExportStateMap.get(PROJECT)?.exportStatus).toBe(
+      'videoTracking.exportWaitStatus {"videos":"a.nd2"}'
+    );
+    unmount();
+  });
+
   it('ignores progress events for a different jobId', async () => {
     const { unmount } = hookWithActiveJob('job-mine');
     const handler = await waitForSocketHandler('export:progress');
@@ -371,6 +406,41 @@ describe('WS export:completed', () => {
       'Another warning',
       expect.any(Object)
     );
+    unmount();
+  });
+
+  it('names the videos exported without track ids because their tracking failed', async () => {
+    const { unmount } = hookWithActiveJob('job-tf');
+    const handler = await waitForSocketHandler('export:completed');
+
+    await act(async () => {
+      handler({
+        jobId: 'job-tf',
+        warnings: [],
+        trackingFailed: [
+          { containerId: 'c1', name: 'a.nd2' },
+          { containerId: 'c2', name: 'b.nd2' },
+        ],
+      });
+    });
+
+    expect(toast.warning).toHaveBeenCalledTimes(1);
+    expect(toast.warning).toHaveBeenCalledWith(
+      'videoTracking.exportFailedToast {"videos":"a.nd2, b.nd2"}',
+      { duration: 12000 }
+    );
+    unmount();
+  });
+
+  it('says nothing of tracking when no video failed it', async () => {
+    const { unmount } = hookWithActiveJob('job-tok');
+    const handler = await waitForSocketHandler('export:completed');
+
+    await act(async () => {
+      handler({ jobId: 'job-tok', warnings: [], trackingFailed: [] });
+    });
+
+    expect(toast.warning).not.toHaveBeenCalled();
     unmount();
   });
 
@@ -583,6 +653,57 @@ describe('resume on mount', () => {
 
     await waitFor(() => {
       expect(mockExportStateMap.get(PROJECT)?.exportProgress).toBe(65);
+    });
+  });
+
+  it('a job still waiting for tracking → says so instead of a percentage', async () => {
+    vi.mocked(ExportStateManager.getExportState).mockReturnValue({
+      projectId: PROJECT,
+      jobId: 'tracking-job',
+      status: 'processing',
+      progress: 0,
+      startedAt: Date.now(),
+    } as any);
+    vi.mocked(apiClient.get).mockResolvedValueOnce(
+      statusAnswer({
+        status: 'processing',
+        progress: 0,
+        waitingForTracking: [{ containerId: 'c1', name: 'a.nd2' }],
+      })
+    );
+
+    renderHook(() => useSharedAdvancedExport(PROJECT), { wrapper });
+
+    await waitFor(() => {
+      expect(mockExportStateMap.get(PROJECT)?.exportStatus).toBe(
+        'videoTracking.exportWaitStatus {"videos":"a.nd2"}'
+      );
+    });
+  });
+
+  it('a completed job whose tracking failed → names those videos', async () => {
+    vi.mocked(ExportStateManager.getExportState).mockReturnValue({
+      projectId: PROJECT,
+      jobId: 'tf-resume-job',
+      status: 'exporting',
+      progress: 50,
+      startedAt: Date.now(),
+    } as any);
+    vi.mocked(apiClient.get).mockResolvedValueOnce(
+      statusAnswer({
+        status: 'completed',
+        progress: 100,
+        trackingFailed: [{ containerId: 'c1', name: 'a.nd2' }],
+      })
+    );
+
+    renderHook(() => useSharedAdvancedExport(PROJECT), { wrapper });
+
+    await waitFor(() => {
+      expect(toast.warning).toHaveBeenCalledWith(
+        'videoTracking.exportFailedToast {"videos":"a.nd2"}',
+        { duration: 12000 }
+      );
     });
   });
 

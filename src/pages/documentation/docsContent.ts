@@ -770,6 +770,7 @@ export function buildDocsSections(t: Translate): DocsSection[] {
       title: s('docs.exportFeatures.title'),
       blocks: [
         { kind: 'paragraph', text: s('docs.exportFeatures.description') },
+        { kind: 'paragraph', text: s('docs.exportFeatures.trackingWait') },
         { kind: 'heading', text: s('docs.exportFeatures.packageContents') },
         {
           kind: 'cards',

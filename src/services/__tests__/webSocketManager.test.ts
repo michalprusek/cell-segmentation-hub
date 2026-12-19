@@ -284,6 +284,52 @@ describe('WebSocketManager', () => {
       expect(listener).not.toHaveBeenCalled();
     });
 
+    it('forwards videoTrackingState to video-tracking-state listeners', () => {
+      const listener = vi.fn();
+      wsManager.on('video-tracking-state', listener);
+
+      for (const state of ['pending', 'running', 'failed', 'done']) {
+        serverHandler('videoTrackingState')({
+          projectId: 'p1',
+          containerId: 'c1',
+          name: 'film.nd2',
+          state,
+          at: '2026-12-19T08:00:00.000Z',
+        });
+      }
+
+      expect(listener.mock.calls.map(c => c[0].state)).toEqual([
+        'pending',
+        'running',
+        'failed',
+        'done',
+      ]);
+    });
+
+    it('drops a malformed videoTrackingState instead of forwarding it', () => {
+      const listener = vi.fn();
+      wsManager.on('video-tracking-state', listener);
+      const good = {
+        projectId: 'p1',
+        containerId: 'c1',
+        name: 'film.nd2',
+        state: 'done',
+      };
+
+      for (const bad of [
+        null,
+        {},
+        { ...good, projectId: 1 },
+        { ...good, containerId: undefined },
+        { ...good, name: null },
+        { ...good, state: 'finished' },
+      ]) {
+        serverHandler('videoTrackingState')(bad);
+      }
+
+      expect(listener).not.toHaveBeenCalled();
+    });
+
     it('forwards kymographPreviewsUpdated to kymograph-previews-updated listeners', () => {
       const listener = vi.fn();
       wsManager.on('kymograph-previews-updated', listener);

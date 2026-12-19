@@ -2407,6 +2407,8 @@ export default {
       title: 'Export',
       description:
         'Exports run in the background and download themselves when finished. One export at a time per user; the result is a single ZIP.',
+      trackingWait:
+        'Microtubule and filopodia videos are tracked across frames once their last frame is segmented, which takes minutes for a long video. Once any of its frames has been segmented, an export that covers the video waits until its tracking has finished, and its progress line says so; after two hours it stops and asks you to export again. The project page lists these videos while they wait. A video whose tracking failed is exported without track IDs (and, for microtubules, growth rates), and the export says so.',
       packageContents: 'What is in the package',
       contents: {
         originalImages: {
@@ -4050,6 +4052,30 @@ export default {
       edited: 'Edited',
       needsReview: 'Needs review',
     },
+  },
+  videoTracking: {
+    panelTitle: 'Cross-frame tracking',
+    state: {
+      pending: 'Waiting',
+      running: 'Running',
+      failed: 'Failed',
+    },
+    exportsWait:
+      'An export of these videos waits until their tracking has finished, so that it includes track IDs (and microtubule growth rates).',
+    failedHint:
+      'A video whose tracking failed has no track IDs (and no microtubule growth rates). Segmenting any of its frames again tracks it again.',
+    doneToast:
+      'Tracking of {{name}} finished',
+    failedToast:
+      'Tracking of {{name}} failed: the video has no track IDs',
+    exportWaitStatus:
+      'Waiting for the tracking of {{videos}} to finish…',
+    exportNoticeRunning:
+      'Tracking of {{videos}} has not finished yet. The export waits for it, so that it includes track IDs (and microtubule growth rates).',
+    exportNoticeFailed:
+      'Tracking of {{videos}} failed: these videos are exported without track IDs (and microtubule growth rates).',
+    exportFailedToast:
+      'Exported without track IDs, because their tracking failed: {{videos}}',
   },
   admin: {
     navLabel: 'Administration',

@@ -551,6 +551,20 @@ vi.mock('@/components/project/ExportProgressPanel', () => ({
   ExportProgressPanel: () => <div data-testid="export-progress-panel" />,
 }));
 
+vi.mock('@/components/project/VideoTrackingPanel', () => ({
+  VideoTrackingPanel: ({
+    projectId,
+    projectType,
+  }: {
+    projectId?: string;
+    projectType?: string | null;
+  }) => (
+    <div data-testid="video-tracking-panel">
+      {projectId}:{projectType ?? ''}
+    </div>
+  ),
+}));
+
 vi.mock('@/components/project/SegmentChannelDialog', () => ({
   SegmentChannelDialog: ({
     open,
@@ -899,6 +913,14 @@ describe('ProjectDetail page', () => {
       expect(screen.getByTestId('project-images')).toBeInTheDocument();
       expect(screen.getByTestId('queue-stats-panel')).toBeInTheDocument();
       expect(screen.getByTestId('export-progress-panel')).toBeInTheDocument();
+    });
+
+    it("passes the project's id and type to the video tracking panel", () => {
+      wireHooks([makeImage()], { projectType: 'microtubules' });
+      renderPage();
+      expect(screen.getByTestId('video-tracking-panel')).toHaveTextContent(
+        'proj-1:microtubules'
+      );
     });
 
     it('shows the pagination info line when totalPages > 0', () => {

@@ -2425,6 +2425,8 @@ export default {
       title: 'Export',
       description:
         'Les exports s’exécutent en arrière-plan et se téléchargent d’eux-mêmes une fois terminés. Un seul à la fois par utilisateur ; le résultat est une archive ZIP unique.',
+      trackingWait:
+        'Les vidéos de microtubules et de filopodes sont suivies d’une image à l’autre dès que leur dernière image est segmentée, ce qui prend des minutes pour une longue vidéo. Dès qu’une de ses images a été segmentée, un export qui couvre la vidéo attend la fin de son suivi, et sa ligne de progression l’indique ; au bout de deux heures, il s’arrête et vous invite à exporter à nouveau. La page du projet affiche ces vidéos tant qu’elles attendent. Une vidéo dont le suivi a échoué est exportée sans trackId (et, pour les microtubules, sans vitesses de croissance), et l’export l’indique.',
       packageContents: 'Ce que contient l’archive',
       contents: {
         originalImages: {
@@ -4077,6 +4079,30 @@ export default {
       edited: 'Modifié',
       needsReview: 'À vérifier',
     },
+  },
+  videoTracking: {
+    panelTitle: 'Suivi d’une image à l’autre',
+    state: {
+      pending: 'En attente',
+      running: 'En cours',
+      failed: 'Échec',
+    },
+    exportsWait:
+      'Un export de ces vidéos attend la fin de leur suivi, afin d’inclure les trackId (et les vitesses de croissance des microtubules).',
+    failedHint:
+      'Une vidéo dont le suivi a échoué n’a pas de trackId (ni de vitesses de croissance des microtubules). Segmenter à nouveau l’une de ses images relance le suivi.',
+    doneToast:
+      'Le suivi de {{name}} est terminé',
+    failedToast:
+      'Le suivi de {{name}} a échoué : la vidéo n’a pas de trackId',
+    exportWaitStatus:
+      'En attente de la fin du suivi de {{videos}}…',
+    exportNoticeRunning:
+      'Le suivi de {{videos}} n’est pas encore terminé. L’export l’attend, afin d’inclure les trackId (et les vitesses de croissance des microtubules).',
+    exportNoticeFailed:
+      'Le suivi de {{videos}} a échoué : ces vidéos sont exportées sans trackId (ni vitesses de croissance des microtubules).',
+    exportFailedToast:
+      'Exporté sans trackId, car leur suivi a échoué : {{videos}}',
   },
   admin: {
     navLabel: 'Administration',

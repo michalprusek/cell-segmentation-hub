@@ -11,6 +11,10 @@ import {
 } from '@/types';
 import { logger } from '@/lib/logger';
 import config from '@/lib/config';
+import {
+  isVideoTrackingState,
+  type VideoTrackingEntry,
+} from '@/types/videoTracking';
 import { TIMEOUTS, FILE_LIMITS, videoUploadTimeoutMs } from '@/lib/constants';
 import { retryWithBackoff, RETRY_CONFIGS } from '@/lib/retryUtils';
 import {
@@ -2462,6 +2466,24 @@ class ApiClient {
         typeof raw === 'number' && Number.isFinite(raw) ? raw : null,
       ...(watchedFrame ? { watchedFrame } : {}),
     };
+  }
+
+  /** The project's videos that still owe cross-frame tracking, or whose
+   *  tracking failed (`GET /projects/:id/video-tracking`). Rows that are not
+   *  well formed are left out. */
+  async getVideoTracking(projectId: string): Promise<VideoTrackingEntry[]> {
+    const response = await this.instance.get(
+      `/projects/${projectId}/video-tracking`
+    );
+    const data = this.extractData(response);
+    const videos: unknown[] = Array.isArray(data?.videos) ? data.videos : [];
+    return videos.filter(
+      (v): v is VideoTrackingEntry =>
+        !!v &&
+        typeof (v as VideoTrackingEntry).containerId === 'string' &&
+        typeof (v as VideoTrackingEntry).name === 'string' &&
+        isVideoTrackingState((v as VideoTrackingEntry).state)
+    );
   }
 
   /** Read the project's microtubule type-label palette. */

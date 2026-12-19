@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { toast } from 'sonner';
 import apiClient from '@/lib/api';
 import { useWebSocket } from '@/contexts/useWebSocket';
+import { useLanguage } from '@/contexts/useLanguage';
 import { logger } from '@/lib/logger';
 import { EXPORT_DEFAULTS } from '@/lib/export-config';
 import ExportStateManager from '@/lib/exportStateManager';
@@ -20,6 +21,22 @@ const sanitizeFilename = (filename: string): string => {
     .replace(/^_+|_+$/g, '') // Remove leading/trailing underscores
     .substring(0, 100); // Limit length to prevent issues
 };
+
+/** The tracking-wait fields of an export job's status answer, which the API
+ *  client does not type. */
+const trackingOf = (
+  status: unknown
+): { waitingForTracking?: unknown; trackingFailed?: unknown } =>
+  typeof status === 'object' && status !== null ? status : {};
+
+/** Videos of the job's `waitingForTracking` / `trackingFailed`, by name. */
+const videoNames = (videos: unknown): string =>
+  Array.isArray(videos)
+    ? videos
+        .map(v => (v as { name?: unknown })?.name)
+        .filter((n): n is string => typeof n === 'string' && n.length > 0)
+        .join(', ')
+    : '';
 
 /**
  * How many consecutive 404s from the export-status poll prove the job is
@@ -182,6 +199,27 @@ export const useSharedAdvancedExport = (
   >(projectName);
 
   const { socket } = useWebSocket();
+  const { t } = useLanguage();
+  // The export waits on the server for the cross-frame tracking of the videos
+  // it covers (backend export/trackingWait.ts): what the status line says
+  // meanwhile, and what is said of videos exported without track ids.
+  const trackingWaitStatus = useCallback(
+    (videos: string) =>
+      String(t('videoTracking.exportWaitStatus', { videos })),
+    [t]
+  );
+  const warnTrackingFailed = useCallback(
+    (videos: unknown) => {
+      const names = videoNames(videos);
+      if (names) {
+        toast.warning(
+          String(t('videoTracking.exportFailedToast', { videos: names })),
+          { duration: 12000 }
+        );
+      }
+    },
+    [t]
+  );
 
   // Initialize AbortController for cancellable downloads
   const {
@@ -269,6 +307,7 @@ export const useSharedAdvancedExport = (
               }
             }
           }
+          warnTrackingFailed(trackingOf(status).trackingFailed);
         } else if (
           status.status === 'failed' ||
           status.status === 'cancelled'
@@ -287,9 +326,12 @@ export const useSharedAdvancedExport = (
           ExportStateManager.clearExportState(projectId);
         } else {
           // Still processing, continue monitoring
+          const waitingFor = videoNames(trackingOf(status).waitingForTracking);
           updateState({
             exportProgress: status.progress || 0,
-            exportStatus: `Processing... ${Math.round(status.progress || 0)}%`,
+            exportStatus: waitingFor
+              ? trackingWaitStatus(waitingFor)
+              : `Processing... ${Math.round(status.progress || 0)}%`,
             currentJob: {
               id: jobId,
               status: 'processing',
@@ -306,7 +348,7 @@ export const useSharedAdvancedExport = (
         ExportStateManager.clearExportState(projectId);
       }
     },
-    [projectId, updateState, currentJob]
+    [projectId, updateState, currentJob, trackingWaitStatus, warnTrackingFailed]
   );
 
   // Update project name when it changes
@@ -499,9 +541,14 @@ export const useSharedAdvancedExport = (
       stageProgress?: { current: number; total: number; currentItem?: string };
     }) => {
       if (data.jobId === currentJob.id) {
-        // Use server-provided message or construct one from stage progress
+        // Use server-provided message or construct one from stage progress.
+        // The wait for tracking is said in the user's language.
         let statusMessage = data.message;
-        if (!statusMessage && data.stageProgress) {
+        if (data.stage === 'tracking') {
+          statusMessage = trackingWaitStatus(
+            data.stageProgress?.currentItem ?? ''
+          );
+        } else if (!statusMessage && data.stageProgress) {
           const { current, total, currentItem } = data.stageProgress;
           statusMessage = `Processing ${current} of ${total}${currentItem ? `: ${currentItem}` : ''}... ${Math.round(data.progress)}%`;
         } else if (!statusMessage) {
@@ -517,7 +564,11 @@ export const useSharedAdvancedExport = (
       }
     };
 
-    const handleCompleted = (data: { jobId: string; warnings?: string[] }) => {
+    const handleCompleted = (data: {
+      jobId: string;
+      warnings?: string[];
+      trackingFailed?: Array<{ containerId: string; name: string }>;
+    }) => {
       if (data.jobId === currentJob.id) {
         updateState({
           currentJob: currentJob
@@ -537,6 +588,7 @@ export const useSharedAdvancedExport = (
             }
           }
         }
+        warnTrackingFailed(data.trackingFailed);
       }
     };
 
@@ -580,7 +632,14 @@ export const useSharedAdvancedExport = (
       socket.off('export:failed', handleFailed);
       socket.off('export:cancelled', handleCancelled);
     };
-  }, [socket, currentJob, projectId, updateState]);
+  }, [
+    socket,
+    currentJob,
+    projectId,
+    updateState,
+    trackingWaitStatus,
+    warnTrackingFailed,
+  ]);
 
   // Fallback polling mechanism when WebSocket is not connected
   useEffect(() => {
@@ -599,9 +658,12 @@ export const useSharedAdvancedExport = (
           consecutiveStatusNotFound.current = 0;
           const status = response.data;
           if (status) {
+            const waitingFor = videoNames(trackingOf(status).waitingForTracking);
             updateState({
               exportProgress: status.progress,
-              exportStatus: `Processing... ${Math.round(status.progress)}%`,
+              exportStatus: waitingFor
+                ? trackingWaitStatus(waitingFor)
+                : `Processing... ${Math.round(status.progress)}%`,
             });
 
             if (status.status === 'completed') {
@@ -685,6 +747,7 @@ export const useSharedAdvancedExport = (
     projectId,
     updateState,
     stopPolling,
+    trackingWaitStatus,
   ]);
 
   // Auto-download when export completes - FIXED VERSION with persistent tracking

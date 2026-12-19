@@ -16,6 +16,7 @@ import ProjectImages from '@/components/project/ProjectImages';
 import ProjectUploaderSection from '@/components/project/ProjectUploaderSection';
 import { QueueStatsPanel } from '@/components/project/QueueStatsPanel';
 import { ExportProgressPanel } from '@/components/project/ExportProgressPanel';
+import { VideoTrackingPanel } from '@/components/project/VideoTrackingPanel';
 import {
   SegmentChannelDialog,
   extractChannelsFromPaths,
@@ -1506,6 +1507,9 @@ const ProjectDetail = () => {
               currentUserId={user?.id}
               globalQueueStats={globalQueueStats}
             />
+
+            {/* Videos whose cross-frame tracking is still to come or failed */}
+            <VideoTrackingPanel projectId={id} projectType={projectType} />
 
             {/* Export Progress Panel */}
             <ExportProgressPanel

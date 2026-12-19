@@ -54,6 +54,7 @@ import {
   projectCanBuildKymograph,
 } from './utils/kymographGating';
 import { useKymographVideos } from '@/hooks/useKymographVideos';
+import { VideoTrackingExportNotice } from './components/VideoTrackingExportNotice';
 import { UniversalCancelButton } from '@/components/ui/universal-cancel-button';
 import { resolveScalePrefill } from './utils/scalePrefill';
 
@@ -296,6 +297,12 @@ export const AdvancedExportDialog: React.FC<AdvancedExportDialogProps> =
                   {t('export.configureSettings')}
                 </DialogDescription>
               </DialogHeader>
+
+              <VideoTrackingExportNotice
+                projectId={projectId}
+                projectType={projectType}
+                open={open}
+              />
 
               <Tabs
                 value={activeTab}
