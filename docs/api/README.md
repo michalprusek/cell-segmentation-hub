@@ -662,9 +662,13 @@ before sign-in. See [Sharing](../guides/sharing-and-collaboration.md).
   are answered; an answer whose question was asked again and answered is
   not named. A dispatch the worker refuses or cannot be reached for keeps
   them for the next Run again, and so does a folder that fails once read
-  again; a dispatch that times out leaves them with the worker, which
-  enqueues before it replies (a run lost so is failed by the watchdog, and
-  the list with it). Answers it takes with a further question left
+  again. A dispatch that times out keeps them too: the worker enqueues
+  before it replies, so the run may have them, and a run lost so (failed by
+  the watchdog) leaves them for Run again; a run that completes lets go of
+  them. A worker from before the channel questions that takes the run
+  without its answers (the job fails with
+  `automatedEssays.error.answersIgnored`) leaves them for Run again as well.
+  Answers it takes with a further question left
   are kept, the round marked the same way. When the folder fails without
   the answers too (a 422 or an `error`, in either reading), they are kept and
   the run is queued, reporting the reason itself; the background retry and
