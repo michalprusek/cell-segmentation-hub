@@ -224,6 +224,3 @@ venv/
 
 # Maintenance switch: present = all three sites answer 503 (docker/nginx/snippets/maintenance.conf)
 docker/nginx/snippets/maintenance.on
-# The same for SpheroSeg alone: closed / passed on to CERIT-SC (docker/nginx/snippets/spherosegapp-move.conf)
-docker/nginx/snippets/spherosegapp-closed.on
-docker/nginx/snippets/spherosegapp-cerit.on

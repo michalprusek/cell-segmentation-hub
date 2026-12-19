@@ -18,7 +18,7 @@ import path from 'path';
  *   through the API to the account that submitted the job (any of its keys).
  *
  * nginx serves UPLOAD_DIR itself as `/uploads/` and refuses each of these
- * with its own `location ^~` block in docker/nginx/nginx.production.conf;
+ * with its own `location ^~` block in docker/nginx/spheroseg-app.conf;
  * config/__tests__/uploadStagingNotServed.test.ts checks that it refuses
  * every prefix listed here. This list is also what the backend's own
  * `/uploads` route refuses (serveUploads), for a request that reaches the
