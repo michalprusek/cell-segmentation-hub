@@ -3849,6 +3849,7 @@ export default {
       previous: 'Previous',
       next: 'Next',
       position: 'Microtubule {{current}} of {{total}}',
+      goToTrack: 'Go to microtubule (1–{{total}})',
       saved: 'Saved',
       unsaved: 'Unsaved changes',
       saving: 'Saving…',

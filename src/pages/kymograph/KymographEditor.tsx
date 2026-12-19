@@ -1454,6 +1454,12 @@ export default function KymographEditor() {
             ? () => request({ kind: 'track', trackId: next.trackId })
             : undefined
         }
+        onGoToTrack={i => {
+          const target = list[i];
+          if (target && i !== index) {
+            request({ kind: 'track', trackId: target.trackId });
+          }
+        }}
       />
       {isTransient && shown && (
         <div className="border-b bg-amber-50 px-4 sm:px-6 py-1.5 text-sm text-amber-800 dark:bg-amber-950/40 dark:text-amber-200">

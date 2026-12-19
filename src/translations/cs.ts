@@ -3796,6 +3796,7 @@ export default {
       previous: 'Předchozí',
       next: 'Další',
       position: 'Mikrotubulus {{current}} z {{total}}',
+      goToTrack: 'Přejít na mikrotubulus (1–{{total}})',
       saved: 'Uloženo',
       unsaved: 'Neuložené změny',
       saving: 'Ukládám…',

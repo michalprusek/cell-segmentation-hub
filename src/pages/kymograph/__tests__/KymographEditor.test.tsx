@@ -692,6 +692,49 @@ describe('KymographEditor: saving', () => {
     expect(row(J1.id)).toBeInTheDocument();
   });
 
+  it('the counter opens a typed microtubule, through the unsaved-changes prompt', async () => {
+    renderPage();
+    await loaded();
+    const field = () =>
+      screen.getByRole('textbox', { name: 'Go to microtubule (1–2)' });
+    expect(field()).toHaveValue('1');
+    await deleteRow(J2.id); // an unsaved edit
+    act(() => field().focus());
+    fireEvent.change(field(), { target: { value: '2' } });
+    fireEvent.keyDown(field(), { key: 'Enter' });
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Discard changes' })
+    );
+    await waitFor(() => expect(probe()).toBe(URL_B));
+    await waitFor(() => expect(field()).toHaveValue('2'));
+  });
+
+  it('a number typed and left, or a move cancelled at the prompt, stays where it is', async () => {
+    renderPage();
+    await loaded();
+    const field = () =>
+      screen.getByRole('textbox', { name: 'Go to microtubule (1–2)' });
+    await deleteRow(J2.id); // an unsaved edit
+    act(() => field().focus());
+    fireEvent.change(field(), { target: { value: '2' } });
+    fireEvent.blur(field());
+    expect(
+      screen.queryByRole('button', { name: 'Discard changes' })
+    ).not.toBeInTheDocument();
+    expect(field()).toHaveValue('1');
+
+    fireEvent.change(field(), { target: { value: '2' } });
+    fireEvent.keyDown(field(), { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('button', { name: 'Discard changes' })
+      ).not.toBeInTheDocument()
+    );
+    expect(probe()).not.toBe(URL_B);
+    expect(field()).toHaveValue('1');
+  });
+
   it('a save that answers after the switch leaves the new MT alone', async () => {
     const a = holdPut();
     renderPage();
