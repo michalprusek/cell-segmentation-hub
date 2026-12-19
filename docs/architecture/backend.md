@@ -234,7 +234,7 @@ Video uploads are staged in `<UPLOAD_DIR>/videos/_staging`
 persisting one is a rename. Staged in the container's `/tmp` (the default until
 2026-12-05), every upload was copied in full across disks (EXDEV). The storage
 GC sweeps files left there for over a day. The dir is inside the tree nginx
-serves as `/uploads/`, so `nginx.production.conf` refuses
+serves as `/uploads/`, so `spheroseg-app.conf` refuses
 `/uploads/videos/_staging/` with a `^~` location, as it does the other
 private subtrees listed in `config/privateUploads.ts`: all of
 `/uploads/essays/` (the Automated Essays upload, each job's input and output;

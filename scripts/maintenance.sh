@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Maintenance page for the three public sites of this server (spherosegapp, maptimize, curator).
+# Maintenance page for the public sites this server still runs (maptimize, curator). spherosegapp is only passed on
+# to CERIT-SC from here since 2026-12-18, and its SpheroSeg containers stay stopped: this script must never start
+# spheroseg-backend again, so it is not listed below.
 #
-#   scripts/maintenance.sh on               every request to the three sites gets the static page with HTTP 503
+#   scripts/maintenance.sh on               every request to the two sites gets the static page with HTTP 503
 #   scripts/maintenance.sh on --stop-node   the same, then stop the Node containers (so the admin can be told Node is off)
 #   scripts/maintenance.sh off              start the Node containers if stopped, wait until healthy, then remove the page
 #   scripts/maintenance.sh status           HTTP code of each site, state of each Node container, switch on/off
@@ -9,17 +11,17 @@
 # The page is docker/nginx/snippets/maintenance.html, served by snippets/maintenance.conf while snippets/maintenance.on
 # exists; nginx checks the file per request, so no reload is needed either way.
 #
-# ORDER MATTERS. spheroseg-nginx resolves its upstream names (backend, maptimize-frontend, ...) when it loads its
-# config: with those containers stopped, a reload is refused and a restart FAILS TO START, taking all three sites down
+# ORDER MATTERS. spheroseg-nginx resolves its upstream names (maptimize-frontend, ...) when it loads its
+# config: with those containers stopped, a reload is refused and a restart FAILS TO START, taking every site down
 # hard. So this script never touches nginx, `on` puts the page up before it stops anything, and `off` removes the page
 # only after every Node container reports healthy. While they are stopped, do not reload or restart spheroseg-nginx.
 set -euo pipefail
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 FLAG=$REPO/docker/nginx/snippets/maintenance.on
-SITES=(spherosegapp.utia.cas.cz maptimize.utia.cas.cz curator.utia.cas.cz)
+SITES=(maptimize.utia.cas.cz curator.utia.cas.cz)
 # container -> restart policy it has in its compose file (restored by `off`)
-declare -A NODE=([spheroseg-backend]=always [maptimize-frontend]=unless-stopped [curator-backend]=unless-stopped)
+declare -A NODE=([maptimize-frontend]=unless-stopped [curator-backend]=unless-stopped)
 WAIT_S=${WAIT_S:-180}
 
 code() { curl -sk -o /dev/null -w '%{http_code}' --max-time 10 --resolve "$1:443:127.0.0.1" "https://$1/" || true; }

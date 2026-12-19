@@ -203,7 +203,7 @@ Zachycuje každý HTTP požadavek a loguje:
 
 ### Nginx Access Logger
 
-**Konfigurace**: `/docker/nginx/nginx.production.conf`
+**Konfigurace**: `docker/nginx/spheroseg-app.conf`. Od 2026-12-18 běží aplikace na CERIT-SC: konfigurace tamní proxy se z tohoto souboru generuje a proxy zapisuje access log na stdout, tedy do logů podu (`kubectl -n spheroseg-ns logs deploy/proxy`). `docker/nginx/nginx.production.conf` je front na cvat2 (MAPtimize, Curator a přeposílání spherosegapp na CERIT-SC) a zapisuje do `logs/nginx/access.log` na cvat2.
 
 Používá vlastní log formát `access_audit`:
 

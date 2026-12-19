@@ -10,7 +10,7 @@ import type {
 
 /** Cards per section before "show more". Each card's preview is a request to
  *  `/api`, which nginx limits to 30 r/s with a burst of 80
- *  (docker/nginx/nginx.production.conf, zone `api`). The backend renders
+ *  (docker/nginx/spheroseg-app.conf, zone `api`). The backend renders
  *  these first (`KYMO_PREVIEW_SHOWN_ITEMS` in
  *  backend/src/services/kymographs/kymographPreviewService.ts): keep the two
  *  equal. */
