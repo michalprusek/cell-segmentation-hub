@@ -374,7 +374,11 @@ describe('EssayChannelDialog', () => {
     const q6 = (target: string): ChannelQuestion => ({
       q: 'Q6',
       target,
-      params: { missing: ['TIRF_561'], traceMissing: false, mainMissing: false },
+      params: {
+        missing: ['TIRF_561'],
+        traceMissing: false,
+        mainMissing: false,
+      },
       options: ['measure', 'skip'],
       suggestion: null,
       suggestedBy: null,
@@ -409,7 +413,9 @@ describe('EssayChannelDialog', () => {
     expect(problem).toHaveTextContent('These answers do not fit this folder:');
     expect(problem).toHaveTextContent(REFUSAL);
     expect(onStarted).not.toHaveBeenCalled();
-    expect(screen.queryByTestId('essay-channel-notice')).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId('essay-channel-notice')
+    ).not.toBeInTheDocument();
     // The same round, as the user left it, and every choice still open.
     const asked = screen.getAllByTestId('essay-channel-question');
     expect(asked.map(q => q.getAttribute('data-q'))).toEqual(['Q6', 'Q6']);
@@ -423,7 +429,8 @@ describe('EssayChannelDialog', () => {
       'aria-checked',
       'true'
     );
-    for (const radio of screen.getAllByRole('radio')) expect(radio).toBeEnabled();
+    for (const radio of screen.getAllByRole('radio'))
+      expect(radio).toBeEnabled();
     expect(submit()).toBeEnabled();
     // The well the refusal names, measured: the run starts.
     mockAnswer.mockResolvedValueOnce({ status: 'queued' });
@@ -446,7 +453,9 @@ describe('EssayChannelDialog', () => {
         ],
       ],
     ]);
-    expect(screen.queryByTestId('essay-channel-problem')).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId('essay-channel-problem')
+    ).not.toBeInTheDocument();
   });
 
   it('Answer later closes without answering', async () => {
