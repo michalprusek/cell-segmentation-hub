@@ -44,7 +44,12 @@ import {
 } from '../../utils/instanceLabels';
 import { Semaphore, runGated } from '../../utils/concurrency';
 import { neutraliseCsvFormula } from './csvSafety';
-import { MT_MAX_VIDEO_UM_PER_PX, MT_ROW_SCALE_COLUMN } from './mtScale';
+import {
+  MT_MAX_VIDEO_UM_PER_PX,
+  MT_ROW_SCALE_COLUMN,
+  plausibleVideoScale,
+  usableScale,
+} from './mtScale';
 import {
   estimateMlRequestTimeoutMs,
   megapixelsFromFrames,
@@ -52,12 +57,16 @@ import {
 import {
   blankGrowth,
   computeMTGrowth,
+  computeMTTrackGrowth,
   copiedFrameIndices,
   MT_FRAME_TIME_COLUMNS,
   MT_GROWTH_COLUMNS,
   MT_GROWTH_RATE_COLUMNS,
+  MT_TRACK_GROWTH_COLUMNS,
+  type MTGrowthContext,
   type MTGrowthFields,
   type MTGrowthObservation,
+  type MTTrackGrowth,
 } from './mtGrowthRate';
 
 // ----------------------------------------------------------------------------
@@ -81,21 +90,9 @@ export interface MTMetricsOptions {
   pixelScaleOverride?: boolean;
 }
 
-function usableScale(v: number | null | undefined): number | null {
-  return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null;
-}
-
 // These live in a module without a DB import, so the README and guide
 // generator (`exportDocs.ts`) can quote them.
-export { MT_MAX_VIDEO_UM_PER_PX, MT_ROW_SCALE_COLUMN };
-
-/** A video's own pixel size when it is one a microscope could have given. */
-export function plausibleVideoScale(
-  videoPixelSizeUm: number | null | undefined
-): number | null {
-  const own = usableScale(videoPixelSizeUm);
-  return own !== null && own <= MT_MAX_VIDEO_UM_PER_PX ? own : null;
-}
+export { MT_MAX_VIDEO_UM_PER_PX, MT_ROW_SCALE_COLUMN, plausibleVideoScale };
 
 /** Log, once per video and export, a pixel size {@link videoPixelScale}
  *  passed over as a print resolution. */
@@ -239,6 +236,22 @@ export interface MTChannelSummaryRow {
   pixelCount: number;
   frames: number;
 }
+
+/**
+ * One row of the per-track growth table (`metrics_tracks.*`, the "Track
+ * Growth" sheet): one tracked microtubule of one video, its length fitted
+ * against time over every real observation (`computeMTTrackGrowth`).
+ */
+export interface MTTrackGrowthRow extends MTTrackGrowth {
+  /** Source video container's file name (or id fallback), as the channel
+   *  totals' `video`. */
+  video: string;
+}
+
+/** Column order of the per-track growth table; typed here, so a column the
+ *  row does not have fails to compile. */
+export const MT_TRACK_GROWTH_HEADERS: readonly (keyof MTTrackGrowthRow)[] =
+  MT_TRACK_GROWTH_COLUMNS;
 
 /**
  * The columns that genuinely differ between channels — everything the raw
@@ -654,6 +667,8 @@ export async function computeMTMetrics(
   /** Fluorescent channel names that produced pair columns, in first-seen order.
    *  Empty when fewer than two exist, so the sheet keeps its previous shape. */
   fluorescentChannels: string[];
+  /** One row per tracked microtubule per video (`metrics_tracks.*`). */
+  trackGrowth: MTTrackGrowthRow[];
 }> {
   const skipped: string[] = [];
 
@@ -718,6 +733,7 @@ export async function computeMTMetrics(
       channelSummaries: [],
       competition: new Map(),
       fluorescentChannels: [],
+      trackGrowth: [],
     };
   }
 
@@ -757,6 +773,7 @@ export async function computeMTMetrics(
   const mlUrl = `${mlBaseUrl}/api/v1/mt-metrics`;
   const allRows: MTMetricsRow[] = [];
   const allChannelSummaries: MTChannelSummaryRow[] = [];
+  const allTrackGrowth: MTTrackGrowthRow[] = [];
   // identity key -> { columnName: value }. Filled only for containers with two
   // or more fluorescent channels; empty otherwise, which is what keeps the
   // ordinary single-label export byte-identical to before.
@@ -1118,13 +1135,17 @@ export async function computeMTMetrics(
     }
     // Growth against the previous observation of the same trackId. Per video,
     // here, because the rows carry no video id once they leave this loop.
-    const growth = computeMTGrowth(observations, {
+    const growthContext: MTGrowthContext = {
       frameIntervalMs: container.frameIntervalMs,
       frameTimesMs: container.frameTimesMs,
       frameCount: container.frameCount,
       pixelToMicrometerScale: scale,
       copiedFrames: copiedFrameIndices(container.channels, frames),
-    });
+    };
+    const growth = computeMTGrowth(observations, growthContext);
+    for (const track of computeMTTrackGrowth(observations, growthContext)) {
+      allTrackGrowth.push({ video: container.name ?? videoId, ...track });
+    }
     videoRows.forEach((r, i) => {
       Object.assign(r, growth.get(rowKeys[i]) ?? blankGrowth());
     });
@@ -1187,6 +1208,7 @@ export async function computeMTMetrics(
     // Only a pair can produce a column, so a lone fluorescent channel reports
     // none and the sheet keeps its previous shape exactly.
     fluorescentChannels: allFluorescent.length >= 2 ? allFluorescent : [],
+    trackGrowth: allTrackGrowth,
   };
 }
 
@@ -1217,6 +1239,8 @@ export interface MTVideoTiming {
   /** The video's own µm/px (`videoPixelScale`). */
   pixelSizeUm?: number | null;
   channels: unknown;
+  /** The container's file name, for the per-track table's `video`. */
+  name?: string | null;
 }
 
 /**
@@ -1242,7 +1266,29 @@ export function computeMTGeometry(
   /** The scale was typed by the user: it replaces each video's own. */
   pixelScaleOverride = false
 ): MTMetricsRow[] {
+  return computeMTGeometryWithTracks(
+    frameImages,
+    pixelToMicrometerScale,
+    mtTypeNameById,
+    videos,
+    pixelScaleOverride
+  ).rows;
+}
+
+/**
+ * {@link computeMTGeometry} plus the per-track growth table of the same
+ * videos (`metrics_tracks.*`), from the same observations, so the
+ * geometry-only export carries it too.
+ */
+export function computeMTGeometryWithTracks(
+  frameImages: FrameImageInput[],
+  pixelToMicrometerScale: number | null,
+  mtTypeNameById: Map<string, string> = new Map(),
+  videos: ReadonlyMap<string, MTVideoTiming> = new Map(),
+  pixelScaleOverride = false
+): { rows: MTMetricsRow[]; trackGrowth: MTTrackGrowthRow[] } {
   const rows: MTMetricsRow[] = [];
+  const trackGrowth: MTTrackGrowthRow[] = [];
   // Per video: the rows emitted for it and the observation behind each row,
   // so the growth fields can be stamped once the whole video has been read.
   const perVideo = new Map<
@@ -1336,7 +1382,7 @@ export function computeMTGeometry(
   }
   for (const [videoId, video] of perVideo) {
     const timing = videos.get(videoId);
-    const growth = computeMTGrowth(video.observations, {
+    const growthContext: MTGrowthContext = {
       frameIntervalMs: timing?.frameIntervalMs ?? null,
       frameTimesMs: timing?.frameTimesMs,
       frameCount: timing?.frameCount ?? null,
@@ -1346,15 +1392,22 @@ export function computeMTGeometry(
         pixelScaleOverride
       ),
       copiedFrames: copiedFrameIndices(timing?.channels, video.frames),
-    });
+    };
+    const growth = computeMTGrowth(video.observations, growthContext);
     video.rows.forEach((row, i) => {
       Object.assign(
         row,
         growth.get(video.observations[i].key) ?? blankGrowth()
       );
     });
+    for (const track of computeMTTrackGrowth(
+      video.observations,
+      growthContext
+    )) {
+      trackGrowth.push({ video: timing?.name ?? videoId, ...track });
+    }
   }
-  return rows;
+  return { rows, trackGrowth };
 }
 
 // ----------------------------------------------------------------------------
@@ -1753,6 +1806,17 @@ function channelSummariesToCSV(rows: MTChannelSummaryRow[]): string {
   return lines.join('\n') + '\n';
 }
 
+function trackGrowthToCSV(rows: readonly MTTrackGrowthRow[]): string {
+  const lines: string[] = [MT_TRACK_GROWTH_HEADERS.join(',')];
+  for (const row of rows) {
+    lines.push(MT_TRACK_GROWTH_HEADERS.map(h => csvCell(row[h])).join(','));
+  }
+  return lines.join('\n') + '\n';
+}
+
+/** Excel sheet name of the per-track growth table. */
+const TRACK_GROWTH_SHEET_NAME = 'Track Growth';
+
 /**
  * Excel sheet name for the wide view. Kept under Excel's 31-character sheet
  * name limit (26 characters).
@@ -1810,7 +1874,8 @@ async function writeXLSX(
     rows: MTMetricsWideRow[];
     fluorescent: string[];
   },
-  includeWideSheet: boolean
+  includeWideSheet: boolean,
+  trackGrowth: readonly MTTrackGrowthRow[] = []
 ): Promise<void> {
   // exceljs is CJS; mirror the dynamic-import idiom used by exportService.
   const excelMod = (await import('exceljs')) as unknown as {
@@ -1856,6 +1921,20 @@ async function writeXLSX(
     summary.getRow(1).font = { bold: true };
   }
 
+  // Fourth sheet: one row per tracked microtubule, its fitted growth rate.
+  if (trackGrowth.length) {
+    const tracks = workbook.addWorksheet(TRACK_GROWTH_SHEET_NAME);
+    tracks.columns = MT_TRACK_GROWTH_HEADERS.map(h => ({
+      header: h,
+      key: h,
+      width: 20,
+    }));
+    for (const row of trackGrowth) {
+      tracks.addRow(row);
+    }
+    tracks.getRow(1).font = { bold: true };
+  }
+
   await workbook.xlsx.writeFile(filePath);
 }
 
@@ -1879,6 +1958,10 @@ async function writeXLSX(
  * @param channelSummaries  Whole-video per-channel totals. In Excel these go on
  *                          a "Channel Totals" sheet; in CSV/JSON they get
  *                          a companion `metrics_channel_totals.*` file.
+ * @param trackGrowth       One row per tracked microtubule and video, its
+ *                          length fitted against time. In Excel a "Track
+ *                          Growth" sheet; in CSV/JSON `metrics_tracks.*`.
+ *                          Nothing is written when there is no tracked MT.
  */
 export async function writeMTMetrics(
   rows: MTMetricsRow[],
@@ -1886,7 +1969,8 @@ export async function writeMTMetrics(
   formats: ReadonlyArray<'excel' | 'csv' | 'json'>,
   channelSummaries: MTChannelSummaryRow[] = [],
   competition: ReadonlyMap<string, Record<string, number | null>> = new Map(),
-  fluorescentChannels: readonly string[] = []
+  fluorescentChannels: readonly string[] = [],
+  trackGrowth: readonly MTTrackGrowthRow[] = []
 ): Promise<void> {
   if (!rows.length || !formats.length) {
     return;
@@ -1937,6 +2021,13 @@ export async function writeMTMetrics(
           'utf8'
         );
       }
+      if (trackGrowth.length) {
+        await fs.writeFile(
+          path.join(destDir, 'metrics_tracks.csv'),
+          trackGrowthToCSV(trackGrowth),
+          'utf8'
+        );
+      }
     } else if (fmt === 'json') {
       await fs.writeFile(
         path.join(destDir, 'metrics.json'),
@@ -1961,13 +2052,21 @@ export async function writeMTMetrics(
           'utf8'
         );
       }
+      if (trackGrowth.length) {
+        await fs.writeFile(
+          path.join(destDir, 'metrics_tracks.json'),
+          JSON.stringify(trackGrowth, null, 2),
+          'utf8'
+        );
+      }
     } else if (fmt === 'excel') {
       await writeXLSX(
         rows,
         channelSummaries,
         path.join(destDir, 'metrics.xlsx'),
         wide,
-        writeWide && !wideSheetTooBig
+        writeWide && !wideSheetTooBig,
+        trackGrowth
       );
       if (wideSheetTooBig) {
         await fs.writeFile(

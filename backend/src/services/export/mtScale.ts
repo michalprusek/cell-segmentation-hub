@@ -1,7 +1,8 @@
 /**
- * MT pixel-scale constants shared by the metrics exporter and the export
- * documentation. No imports, so `exportDocs.ts` (a pure string generator)
- * can quote them without pulling in the database client.
+ * MT pixel-scale rules shared by the metrics exporter, the kymographs and the
+ * export documentation. No imports, so `exportDocs.ts` (a pure string
+ * generator) and the kymograph container loaders can use them without pulling
+ * in the database client or the exporter.
  */
 
 /**
@@ -21,3 +22,24 @@ export const MT_MAX_VIDEO_UM_PER_PX = 10;
  * that shipped before it, so no column a script reads by position moves.
  */
 export const MT_ROW_SCALE_COLUMN = 'pixelSizeUm' as const;
+
+/** A pixel size that is a number at all: finite and above zero. */
+export function usableScale(v: number | null | undefined): number | null {
+  return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null;
+}
+
+/**
+ * A video's own pixel size when it is one a microscope could have given
+ * ({@link MT_MAX_VIDEO_UM_PER_PX}), otherwise `null` -- the video is then
+ * treated as uncalibrated. The ONE rule for every place that turns a video's
+ * pixels into µm: the MT metrics sheets (`videoPixelScale`) and every
+ * kymograph (the container loaders in `kymographs/kymographContext.ts` and
+ * `kymographs/kymographAccess.ts`), so a 72 dpi TIFF cannot give a kymograph
+ * velocity ~4800x too fast while its metrics sheet passes the same number over.
+ */
+export function plausibleVideoScale(
+  videoPixelSizeUm: number | null | undefined
+): number | null {
+  const own = usableScale(videoPixelSizeUm);
+  return own !== null && own <= MT_MAX_VIDEO_UM_PER_PX ? own : null;
+}

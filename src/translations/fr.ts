@@ -2470,7 +2470,7 @@ export default {
         sperm:
           'Sperm Metrics — longueurs de la tête, de la pièce intermédiaire, du flagelle et totale, une ligne par cellule. Chaque image est convertie avec sa propre taille de pixel (colonne Pixel Size) : celle d’un JPEG ou TIFF Olympus cellSens est lue au téléversement, et la valeur saisie à l’export couvre les images qui n’en ont pas',
         microtubules:
-          'Microtubule Metrics + Channel Totals — longueur, intensité par canal et, pour les vidéos, la vitesse de croissance depuis l’observation précédente du même microtubule (px/image et µm/min), une ligne par image, filament et canal',
+          'Microtubule Metrics + Channel Totals + Track Growth — longueur, intensité par canal et, pour les vidéos, la variation depuis l’observation précédente du même microtubule (px/image et µm/min), une ligne par image, filament et canal ; Track Growth donne à chaque microtubule suivi sa vitesse de croissance, une droite ajustée à sa longueur au cours du temps (µm/min, avec R² et une estimation robuste)',
         microcapsule:
           'Microcapsule Metrics + Summary — une ligne par capsule complète ; celles coupées par le bord sont exclues',
         neurite:

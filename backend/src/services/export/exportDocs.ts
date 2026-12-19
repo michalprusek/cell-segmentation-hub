@@ -17,6 +17,10 @@ import {
 } from '../../types/validation';
 import { buildYoloClassMap } from './formatConverter';
 import { MT_MAX_VIDEO_UM_PER_PX } from './mtScale';
+import {
+  MT_TRACK_FIT_MIN_OBSERVATIONS,
+  MT_TRACK_THEIL_SEN_MAX_POINTS,
+} from './mtGrowthRate';
 
 type ReadmeScaleOptions = Pick<
   ExportOptions,
@@ -56,7 +60,9 @@ function readmeScaleLine(
  * The README's scale line for a microtubule export, saying what
  * `videoPixelScale` (mtMetricsExporter.ts) does: each video is converted with
  * its own pixel size unless the user typed one; the export's (or else the
- * project's) value only fills in; the kymograph sheets never take either.
+ * project's) value only fills in; the kymograph sheets never take either,
+ * and pass over a print resolution as the metrics sheets do
+ * (`plausibleVideoScale`, the kymograph container loaders).
  * The fill-in mirrors `exportService`, which passes the project's pixel size
  * when the request carries none, as a prefill.
  */
@@ -69,7 +75,8 @@ function microtubuleReadmeScaleLine(
   const rows =
     'the `pixelSizeUm` column of `metrics.*` and `metrics_wide.*` gives the scale each row used';
   const kymographs =
-    "the kymograph sheets always use the video's own pixel size from its file (their `pixel_size_um` column)";
+    "the kymograph sheets always use the video's own pixel size from its file, " +
+    `never this export's, and above ${MT_MAX_VIDEO_UM_PER_PX} um/pixel none (their \`pixel_size_um\` column)`;
   if (typed !== null && options.pixelScalePrefilled !== true) {
     return (
       `- **Scale**: ${typed} um/pixel entered for this export converts every ` +
@@ -319,7 +326,7 @@ function microtubuleScaleInfo(options?: ExportOptions): string {
       : null;
   const rule =
     scale !== null && options?.pixelScalePrefilled !== true
-      ? `- **This export overrides it:** ${scale} µm/px was entered for this export (typed in the export dialog, or sent with the request) and converts **every** video in the Microtubule Metrics sheets, whatever its file says. The kymograph sheets do not take it: they keep each video's own pixel size (their \`pixel_size_um\` column).`
+      ? `- **This export overrides it:** ${scale} µm/px was entered for this export (typed in the export dialog, or sent with the request) and converts **every** video in the Microtubule Metrics sheets, whatever its file says. The kymograph sheets do not take it: they keep each video's own pixel size (their \`pixel_size_um\` column), under the same ${MT_MAX_VIDEO_UM_PER_PX} µm/px limit.`
       : scale !== null && scale <= MT_MAX_VIDEO_UM_PER_PX
         ? `- A video without a usable pixel size of its own uses ${scale} µm/px (the export dialog's prefilled value).`
         : scale !== null
@@ -329,7 +336,7 @@ function microtubuleScaleInfo(options?: ExportOptions): string {
 ## Scale (µm per pixel)
 
 - Each **video** is converted with its **own** pixel size, read from its ND2 / TIFF at upload: a project can hold videos with different pixel sizes, and each gets its own. This applies to \`lengthUm\`, \`areaUm2\` and \`growthRateUmPerMin\`.
-- A stored pixel size above ${MT_MAX_VIDEO_UM_PER_PX} µm/px is not a microscope's but a print resolution (a TIFF saved at 72 dpi reads as 352.78 µm/px). It is passed over, and the video is treated as one without a pixel size.
+- A stored pixel size above ${MT_MAX_VIDEO_UM_PER_PX} µm/px is not a microscope's but a print resolution (a TIFF saved at 72 dpi reads as 352.78 µm/px). It is passed over, and the video is treated as one without a pixel size. The kymographs of such a video follow the same rule: their µm and µm/s columns are blank and \`pixel_size_um\` is empty, while the px and px/frame columns are filled.
 ${rule}
 - The last column of both metrics sheets, \`pixelSizeUm\`, is the scale that row was converted with (blank when there was none).
 - Ratios and pixel columns do not depend on the scale.
@@ -509,14 +516,22 @@ blank, never a wrong value). Consequences:
   alike). Export the whole video, or make sure the source frame is tracked, if
   you propagated.
 
-**Per-frame values are noisy.** The detector traces each filament afresh on
-every frame and may cover a slightly different stretch of it, so the length of
-a microtubule that is not changing still varies a little from frame to frame,
-and a single \`growthRatePxPerFrame\` mixes that noise with real growth.
-Average the rate over several frames of a growth or shrinkage phase — or fit a
-line to \`lengthPx\` against time — rather than reading one frame. A
-catastrophe (rapid shrinkage) shows up as a run of large negative values on
-one \`trackId\`.
+**Per-frame values are noisy; for a track's growth rate use \`metrics_tracks\`.**
+The detector traces each filament afresh on every frame and may cover a
+slightly different stretch of it, so the length of a microtubule that is not
+changing still varies a little from frame to frame. A single step's rate is
+the difference of two such lengths, so it carries both errors undivided: on two
+real dynamic films the median single-step |\`growthRateUmPerMin\`| was
+1.5–2.7 µm/min, while the fitted growth of the growing tracks of one of them
+was about 0.56 µm/min. So:
+
+- **How fast does this microtubule grow?** Read \`growthSlopeUmPerMin\` in
+  \`metrics_tracks\` (below): one straight line through every observation of
+  the track, which averages the length noise away.
+- **When does it change?** Read the per-frame columns here. A catastrophe
+  (rapid shrinkage) shows up as a run of large negative values on one
+  \`trackId\`; a rescue as the sign turning back. One line over the whole
+  track cannot show either.
 
 ### Which channel do the intensity numbers come from?
 
@@ -694,6 +709,46 @@ them would divide the real signal by the full frame count and report a mean the
 channel never had. (A timepoint the microscope skipped **entirely**, every
 channel blank, still counts here — it dilutes every channel of that video
 equally, so the columns stay comparable with each other.)
+
+### Growth per microtubule — \`metrics_tracks.csv\` / \`.json\`, or the "Track Growth" sheet
+
+One row per tracked microtubule (\`trackId\`) of each video: its length fitted
+against time over **every** observation of the track. Written whenever some
+microtubule is tracked, on the geometry-only fallback too. It uses exactly the
+observations the per-frame growth columns compare: copies and frames holding
+two polylines of the track are left out (see "Growth rate between frames").
+
+- **video**, **trackId** — which microtubule.
+- **observations** — how many real observations the fit used.
+- **firstFrameIndex**, **lastFrameIndex**, **timeSpanS** — where the track
+  starts and ends, and the seconds between (on the video's clock, the
+  recorded times when it has them; blank without a clock).
+- **growthSlopeUmPerMin** — the **growth rate of the microtubule**: the
+  least-squares slope of length (µm) on time (min). Positive = grows. Use
+  this one to compare microtubules or conditions.
+- **growthSlopeR2** — how well a straight line describes the track (0–1). Near
+  1: steady growth or shrinkage. Low: the length did not change steadily (a
+  catastrophe, a pause, or mostly noise), so read the per-frame columns before
+  trusting one number. Blank when the length never changed.
+- **growthTheilSenUmPerMin** — the same rate estimated robustly (Theil–Sen:
+  the median of the slopes between every pair of observations). Up to ~29 %
+  of the observations can be wrong (one mis-traced length, a mis-linked frame)
+  without moving it, so where it differs much from \`growthSlopeUmPerMin\`, a
+  few outliers are pulling the line. Past ${MT_TRACK_THEIL_SEN_MAX_POINTS}
+  observations it uses every k-th one (k = observations ÷
+  ${MT_TRACK_THEIL_SEN_MAX_POINTS}, rounded up).
+- **growthSlopePxPerFrame** — the least-squares slope of length (px) on the
+  frame index. Filled without a clock or a scale, where the µm/min columns are
+  blank.
+- **timeBasis**, **pixelSizeUm** — the clock and the µm/px the row used, as in
+  \`metrics.csv\`.
+
+The four fitted values are blank for a track with fewer than
+${MT_TRACK_FIT_MIN_OBSERVATIONS} observations (two points always lie on a
+line), and the µm/min ones without a clock or a scale. A straight line assumes
+the microtubule grew (or shrank) at one rate the whole time: for a track that
+switches between growth and catastrophe, fit each phase on the per-frame rows
+instead.
 
 ### Geometry-only fallback
 
