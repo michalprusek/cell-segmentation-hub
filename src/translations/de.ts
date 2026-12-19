@@ -3883,6 +3883,7 @@ export default {
       previous: 'Vorheriger',
       next: 'Nächster',
       position: 'Mikrotubulus {{current}} von {{total}}',
+      goToTrack: 'Zu Mikrotubulus springen (1–{{total}})',
       saved: 'Gespeichert',
       unsaved: 'Ungespeicherte Änderungen',
       saving: 'Wird gespeichert…',

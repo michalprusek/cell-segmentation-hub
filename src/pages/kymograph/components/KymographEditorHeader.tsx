@@ -6,7 +6,9 @@ import {
   FolderOpen,
   Home,
 } from 'lucide-react';
+import { useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { useLanguage } from '@/contexts/useLanguage';
 import { kymographShortcutKeys } from '../hooks/useKymographShortcuts';
 
@@ -34,6 +36,10 @@ export interface KymographEditorHeaderProps {
   /** Undefined: there is no microtubule before (after) this one. */
   onPrevTrack?: () => void;
   onNextTrack?: () => void;
+  /** Opens the microtubule at this 0-based place among the video's. Given, the
+   *  counter's number is a field to type the place into, as the video editor's
+   *  frame number is; absent, it is only read. */
+  onGoToTrack?: (index: number) => void;
 }
 
 const H = 'kymographEditor.header';
@@ -46,7 +52,8 @@ const CHEVRON = 'h-4 w-4 shrink-0 text-slate-400';
  * (`EditorHeader`): on the left where the user is (dashboard › project ›
  * video › microtubule), on the right where they can go (the video editor, the
  * microtubules before and after) with the counter "3 / 20" between, as the
- * video editor counts its images. Its own component, not `EditorHeader`:
+ * video editor counts its frames: the number is a field to type another one
+ * into (`onGoToTrack`). Its own component, not `EditorHeader`:
  * every way out of this page goes through the page's unsaved-changes guard,
  * while `EditorHeader` navigates and asks by itself. What the kymograph is
  * made from, the history and Save are in the toolbar above the kymograph
@@ -65,12 +72,27 @@ export function KymographEditorHeader({
   onOpenVideoEditor,
   onPrevTrack,
   onNextTrack,
+  onGoToTrack,
 }: KymographEditorHeaderProps) {
   const { t } = useLanguage();
   const label = (key: string, options?: Record<string, unknown>) =>
     String(t(key, options));
   const { index, total } = position;
   const listed = index >= 0 && index < total;
+  // What is typed into the counter, until Enter opens it. Not on every
+  // keystroke, as the video editor's frame field does: here each move can stop
+  // at the unsaved-changes prompt, and typing 12 would first ask to open
+  // microtubule 1. Leaving the field or Escape puts the shown number back:
+  // focus also leaves when another move starts (Back, a click on Previous, the
+  // prompt taking focus), and that must not become a move to the typed number.
+  const [draft, setDraft] = useState<string | null>(null);
+  const commit = () => {
+    const typed = draft;
+    setDraft(null);
+    if (!typed || !onGoToTrack) return;
+    const target = Math.max(1, Math.min(total, Number(typed))) - 1;
+    if (target !== index) onGoToTrack(target);
+  };
 
   return (
     <header className="z-20 flex h-12 w-full shrink-0 items-center justify-between gap-3 border-b border-gray-200 bg-white px-4 shadow-sm sm:px-6 dark:border-gray-700 dark:bg-gray-900">
@@ -179,9 +201,40 @@ export function KymographEditorHeader({
             }
           >
             <div className="flex items-center gap-2 text-sm tabular-nums text-slate-600 dark:text-slate-300">
-              <span className="min-w-[2ch] text-right text-base font-semibold text-blue-600 dark:text-blue-400">
-                {listed ? index + 1 : '–'}
-              </span>
+              {onGoToTrack ? (
+                // Text with a numeric keyboard, not type="number": that one
+                // takes "-", "e" and "1e400", and a stray character it cannot
+                // parse stays on screen after the value is put back.
+                <Input
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  value={draft ?? (listed ? String(index + 1) : '')}
+                  placeholder="–"
+                  onChange={e =>
+                    setDraft(e.target.value.replace(/\D/g, '').slice(0, 6))
+                  }
+                  onFocus={e => e.currentTarget.select()}
+                  onBlur={() => setDraft(null)}
+                  onKeyDown={e => {
+                    // The field keeps focus, so the next number can be typed
+                    // and Tab moves on from here.
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      commit();
+                    } else if (e.key === 'Escape') {
+                      e.preventDefault();
+                      setDraft(null);
+                    }
+                  }}
+                  aria-label={label(`${H}.goToTrack`, { total })}
+                  className="h-8 w-16 px-1 text-center text-base font-semibold tabular-nums text-blue-600 dark:text-blue-400"
+                />
+              ) : (
+                <span className="min-w-[2ch] text-right text-base font-semibold text-blue-600 dark:text-blue-400">
+                  {listed ? index + 1 : '–'}
+                </span>
+              )}
               <span className="text-slate-400">/</span>
               <span className="min-w-[2ch]">{total}</span>
             </div>
