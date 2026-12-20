@@ -174,6 +174,12 @@ const statusAnswer = (
 ): Awaited<ReturnType<typeof apiClient.get>> =>
   ({ data }) as Awaited<ReturnType<typeof apiClient.get>>;
 
+/** A start answer as `apiClient.post` resolves it. */
+const postAnswer = (
+  data: unknown
+): Awaited<ReturnType<typeof apiClient.post>> =>
+  ({ data }) as Awaited<ReturnType<typeof apiClient.post>>;
+
 /** Passthrough wrapper; ExportContext is mocked above. */
 const wrapper: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   React.createElement(React.Fragment, null, children);
@@ -846,9 +852,9 @@ describe('a job the backend lost to a restart', () => {
     persisted('lost-job');
     requestOf('lost-job', { waitingForTracking: true });
     vi.mocked(apiClient.get).mockRejectedValueOnce(notFound());
-    vi.mocked(apiClient.post).mockResolvedValueOnce({
-      data: { jobId: 'new-job' },
-    });
+    vi.mocked(apiClient.post).mockResolvedValueOnce(
+      postAnswer({ jobId: 'new-job' })
+    );
 
     renderHook(() => useSharedAdvancedExport(PROJECT), { wrapper });
 
@@ -919,9 +925,9 @@ describe('a job the backend lost to a restart', () => {
     expect(mockExportStateMap.get(PROJECT)?.isExporting).toBe(false);
     expect(ExportStateManager.clearExportState).toHaveBeenCalledWith(PROJECT);
 
-    vi.mocked(apiClient.post).mockResolvedValueOnce({
-      data: { jobId: 'again-job' },
-    });
+    vi.mocked(apiClient.post).mockResolvedValueOnce(
+      postAnswer({ jobId: 'again-job' })
+    );
     const [, opts] = vi.mocked(toast.error).mock.calls[0] as unknown as [
       string,
       { action: { onClick: () => void } },

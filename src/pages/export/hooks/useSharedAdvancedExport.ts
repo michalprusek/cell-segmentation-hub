@@ -816,9 +816,7 @@ export const useSharedAdvancedExport = (
             const waitingFor = videoNames(
               jobFieldsOf(status).waitingForTracking
             );
-            if (status.status === 'processing' || status.status === 'pending') {
-              noteWaitingForTracking(currentJob.id, Boolean(waitingFor));
-            }
+            noteWaitingForTracking(currentJob.id, Boolean(waitingFor));
             updateState({
               exportProgress: status.progress,
               exportStatus: waitingFor
