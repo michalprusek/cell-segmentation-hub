@@ -953,7 +953,7 @@ export const useSharedAdvancedExport = (
                 isExporting: false,
               });
               stopPolling();
-            } else if (status.status === 'cancelled') {
+            } else if ((status as { status?: string }).status === 'cancelled') {
               // With the socket down no `export:cancelled` comes: this is
               // how a cancel ends here.
               ExportStateManager.clearExportState(projectId, currentJob.id);
