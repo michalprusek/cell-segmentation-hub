@@ -212,10 +212,13 @@ _GPU_OOM_MARKERS = ("out of memory", "nvml_success == r internal assert")
 DEFAULT_INFERENCE_HEADROOM_GB = 1.5
 
 #: Per-model headroom (GB) where the default is known to be too small. MEDUSA
-#: runs two EoMT/DINOv3 ViT-L networks over 320 px windows upsampled 2x; 3 GB
-#: is a conservative ESTIMATE of its activation peak, not a measurement.
+#: runs two EoMT/DINOv3 ViT-L networks over 320 px windows upsampled 2x.
+#: Measured 2026-12-20 on the CERIT MIG 1g.10gb (torch 2.6, 1024x1024 frame,
+#: 0.1 um/px): weights 2.35 GiB, inference peak +0.90 GiB allocated and
+#: +1.40 GiB reserved by the caching allocator. 2 GB covers that reserve with
+#: margin; the windows are tiled, so the peak does not grow with frame size.
 MODEL_INFERENCE_HEADROOM_GB: Dict[str, float] = {
-    'medusa': 3.0,
+    'medusa': 2.0,
 }
 
 

@@ -102,6 +102,7 @@ def _frame():
 # --------------------------------------------------------------------------
 
 def test_headroom_evicts_lru_idle_models_and_skips_in_use(monkeypatch, loader):
+    monkeypatch.setenv("ML_INFERENCE_HEADROOM_GB_MEDUSA", "3")  # pin, independent of the default
     medusa = _FakeMedusa()
     gpu = _install(
         monkeypatch, loader,
@@ -131,6 +132,7 @@ def test_headroom_evicts_in_lru_order_and_stops_once_enough_is_free(monkeypatch,
         return name
 
     monkeypatch.setattr(loader, "_pop_lru_idle_model_locked", spy)
+    monkeypatch.setenv("ML_INFERENCE_HEADROOM_GB_MEDUSA", "3")  # pin, independent of the default
     _install(monkeypatch, loader,
              {"c": object(), "a": object(), "b": object(), "medusa": _FakeMedusa()},
              free_gb=1.2)
@@ -177,10 +179,10 @@ def test_headroom_never_fails_the_request(monkeypatch, loader):
 
 def test_headroom_configuration(monkeypatch, loader):
     assert loader.inference_headroom_gb("hrnet") == _ml.DEFAULT_INFERENCE_HEADROOM_GB
-    assert loader.inference_headroom_gb("medusa") == 3.0
+    assert loader.inference_headroom_gb("medusa") == 2.0
     monkeypatch.setenv("ML_INFERENCE_HEADROOM_GB", "2.5")
     assert loader.inference_headroom_gb("hrnet") == 2.5
-    assert loader.inference_headroom_gb("medusa") == 3.0  # per-model value wins
+    assert loader.inference_headroom_gb("medusa") == 2.0  # per-model value wins
     monkeypatch.setenv("ML_INFERENCE_HEADROOM_GB_MEDUSA", "4")
     assert loader.inference_headroom_gb("medusa") == 4.0
     monkeypatch.setenv("ML_INFERENCE_HEADROOM_GB_HRNET", "nonsense")
