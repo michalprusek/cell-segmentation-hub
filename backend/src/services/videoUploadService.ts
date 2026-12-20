@@ -42,6 +42,7 @@ import { config } from '../utils/config';
 import { logger } from '../utils/logger';
 import { assertSafeStorageSegment } from '../utils/storagePath';
 import { extractVideoSafe } from './video/videoExtractor';
+import { isFfmpegFormat } from './video/ffmpegExtractor';
 import {
   EXIT_DRIFT_REWRITE_FAILED,
   buildFlatFieldInContainers,
@@ -618,7 +619,16 @@ export async function uploadVideoFromFile(options: {
   });
   const isMtProject = isMicrotubuleProject(project?.type);
   const registerChannels = Boolean(requestedRegisterChannels) && isMtProject;
-  const correctDrift = isMtProject;
+  // Not for ffmpeg formats (mp4, avi, ...) for now. Until #737 their RGB
+  // frames crashed the estimator, so they were never corrected; measured on
+  // 2026-12-20 (synthetic stacks with filament-like lines and known drift),
+  // the estimator puts intermediate frames off by up to 39 px on small
+  // frames (320x256) and up to 7 px at 1024x1280 with 2 px/frame drift, while
+  // slow drift on large frames stays within 1 px. Videos are typically small,
+  // so they stay uncorrected (as before #737) until the estimator is fixed.
+  // ND2 and TIFF stacks are corrected as before.
+  const correctDrift =
+    isMtProject && !isFfmpegFormat(path.extname(originalName));
   const flatFieldRefs =
     isMtProject && flatFieldReferences?.length ? flatFieldReferences : null;
 
