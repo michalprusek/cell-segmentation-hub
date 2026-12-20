@@ -452,21 +452,34 @@ def _prepare_at(frames, i: int, decim: int):
     return prepare_frame(_estimation_plane(arr))
 
 
-def _png_rewrite_is_lossy(im) -> bool:
-    """Whether decoding ``im`` with Pillow and writing it back loses data.
+#: PNG colour types whose 16-bit form Pillow decodes into an 8-bit mode:
+#: 2 = RGB, 4 = gray + alpha, 6 = RGBA. (0 = gray decodes losslessly to I;16.)
+_PNG_COLOUR_TYPES_TRUNCATED_AT_16_BIT = {2: "RGB", 4: "LA", 6: "RGBA"}
 
-    Pillow decodes a 16-bit-per-sample COLOUR PNG (raw mode ``RGB;16B``,
-    ``RGBA;16B``, ``LA;16B``) into an 8-bit mode, so a rewrite would truncate
-    every sample (16-bit ``LA`` even comes back as ``RGBA``). 16-bit GRAYSCALE
-    decodes losslessly (``I;16``) and is the normal ND2/TIFF case; it is
-    deliberately not caught here.
 
-    Reads the raw mode off ``im.tile``, which Pillow clears once the pixels are
-    loaded — so call it on a freshly opened image, before any decode.
+def _png_rewrite_is_lossy(path) -> str | None:
+    """The PNG kind, if decoding ``path`` with Pillow and writing it back loses
+    data; ``None`` when the rewrite is lossless.
+
+    Pillow decodes a 16-bit-per-sample COLOUR PNG into an 8-bit mode (16-bit
+    gray + alpha even comes back as ``RGBA``), so a rewrite would truncate every
+    sample. ffmpeg writes exactly that (``rgb48be``) for a 10-bit video. 16-bit
+    GRAYSCALE decodes losslessly (``I;16``) and is the normal ND2/TIFF case; it
+    is deliberately not caught here.
+
+    Reads the IHDR bytes rather than asking Pillow, so the answer does not
+    depend on the Pillow version the backend image happens to ship (Alpine's
+    ``py3-pillow``, unpinned). A file that is not a PNG returns ``None``: it is
+    for the estimate to fail on, as it always has.
     """
-    if im.mode not in ("LA", "RGB", "RGBA"):
-        return False
-    return any(";16" in str(tile.args) for tile in im.tile)
+    with open(path, "rb") as fh:
+        head = fh.read(26)
+    if len(head) < 26 or head[:8] != b"\x89PNG\r\n\x1a\n" or head[12:16] != b"IHDR":
+        return None
+    bit_depth, colour_type = head[24], head[25]
+    if bit_depth != 16:
+        return None
+    return _PNG_COLOUR_TYPES_TRUNCATED_AT_16_BIT.get(colour_type)
 
 
 def _write_shifted(
@@ -617,22 +630,20 @@ def correct_drift_in_place(
     if len(indices) < 2:
         return _declined(source_channel, REASON_TOO_SHORT)
 
-    # Header reads only (Pillow decodes lazily), before ANY work: a frame the
-    # rewrite cannot write back losslessly must stop the pass while every PNG
-    # is still untouched — finding it half-way through the rewrite would leave
-    # the stack in mixed coordinate spaces, and skipping it would truncate it.
+    # 26 header bytes per PNG, before ANY work: a frame the rewrite cannot
+    # write back losslessly must stop the pass while every PNG is still
+    # untouched — finding it half-way through the rewrite would leave the stack
+    # in mixed coordinate spaces, and skipping it would truncate it.
     for t in indices:
         for channel in channel_names:
             path = frames_dir / f"{t:04d}" / f"{channel}.png"
             if not path.exists():
                 continue  # the rewrite reports this one, fatally, if it gets there
             try:
-                with Image.open(path) as im:
-                    lossy = _png_rewrite_is_lossy(im)
-                    mode = im.mode
-            except Exception:  # noqa: BLE001 - unreadable: estimation reports it
-                continue
-            if lossy:
+                mode = _png_rewrite_is_lossy(path)
+            except OSError:
+                continue  # unreadable: the estimate or the rewrite reports it
+            if mode:
                 sys.stderr.write(
                     f"drift: {path.name} of frame {t} is a 16-bit {mode} PNG, "
                     f"which cannot be rewritten without truncating it to 8 "

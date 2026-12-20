@@ -50,6 +50,7 @@ from drift_correction import (  # noqa: E402
     REASON_UNMATCHABLE,
     REASON_UNSUPPORTED_PNG,
     _estimation_plane,
+    _png_rewrite_is_lossy,
     apply_drift,
     compose_into_registration_offsets,
     correct_drift_in_place,
@@ -1000,6 +1001,28 @@ def test_a_16_bit_rgb_video_is_declined_rather_than_truncated_to_8_bits():
         assert (out["corrected"], out["reason"]) == (False, REASON_UNSUPPORTED_PNG)
         assert raw == _png_bytes(root, n, channel="video"), "nothing may be rewritten"
         assert "16-bit RGB PNG" in err.getvalue()
+
+
+def test_only_16_bit_colour_pngs_count_as_lossy_to_rewrite():
+    # Read off the IHDR, not Pillow, so the backend's unpinned Alpine Pillow
+    # cannot switch the guard off. 16-bit GRAY is the normal ND2/TIFF frame
+    # and must never be refused.
+    from frame_png import save_frame_png
+
+    with tempfile.TemporaryDirectory() as d:
+        root = pathlib.Path(d)
+        save_frame_png(np.full((4, 5), 40000, np.uint16), root / "g16.png")
+        save_frame_png(np.zeros((4, 5), np.uint8), root / "g8.png")
+        save_frame_png(np.zeros((4, 5, 3), np.uint8), root / "rgb8.png")
+        save_frame_png(np.zeros((4, 5, 4), np.uint8), root / "rgba8.png")
+        _write_png_rgb48(np.zeros((4, 5, 3), np.uint16), root / "rgb16.png")
+        (root / "junk.png").write_bytes(b"not a png")
+        assert _png_rewrite_is_lossy(root / "g16.png") is None
+        assert _png_rewrite_is_lossy(root / "g8.png") is None
+        assert _png_rewrite_is_lossy(root / "rgb8.png") is None
+        assert _png_rewrite_is_lossy(root / "rgba8.png") is None
+        assert _png_rewrite_is_lossy(root / "junk.png") is None
+        assert _png_rewrite_is_lossy(root / "rgb16.png") == "RGB"
 
 
 if __name__ == "__main__":
