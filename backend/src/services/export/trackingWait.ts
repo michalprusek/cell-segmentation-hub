@@ -18,7 +18,9 @@
  * video). Looks back off from `EXPORT_TRACKING_POLL_MS` to
  * `EXPORT_TRACKING_MAX_POLL_MS`, and a change of a covered video's tracking
  * in this process (trackingEvents.ts) ends the sleep at once, so a sparse poll
- * does not delay the export when the tracking ends.
+ * does not delay the export when the tracking ends. The wait listens from
+ * before its first read to its end, so a change between a read and the sleep
+ * after it is not missed; a cancelled export's `signal` ends the sleep too.
  *
  * A container whose tracking failed does not hold the export: it is exported
  * as it is, and named in the job's result (`trackingFailed`), which the page
@@ -157,8 +159,11 @@ export interface TrackingWaitOptions {
   checkCancellation: () => void;
   /** The videos still owing tracking, on every look that finds some. */
   onWaiting: (videos: TrackingWaitVideo[]) => void;
-  /** Seams for tests. `sleep` gets the containers whose change of tracking
-   *  state may end it early. */
+  /** Aborted when the job is cancelled: ends a sleep at once, and the
+   *  cancellation check then ends the wait. */
+  signal?: AbortSignal;
+  /** Seams for tests. `sleep` replaces the default one (which wakes on a
+   *  tracking change or `signal`) and gets the containers being waited for. */
   sleep?: (ms: number, containerIds: readonly string[]) => Promise<void>;
   now?: () => number;
   resume?: (containerId: string) => unknown;
@@ -180,27 +185,61 @@ export interface TrackingWaitResult {
   failed: TrackingWaitVideo[];
 }
 
-/** Sleeps `ms`, or until the tracking state of one of `containerIds`
- *  changes in this process, whichever comes first. */
-export const sleepUntilTrackingChange = (
-  ms: number,
-  containerIds: readonly string[]
-): Promise<void> =>
-  new Promise(resolve => {
-    const watched = new Set(containerIds);
-    const unsubscribe = onTrackingStateChange(containerId => {
-      if (watched.has(containerId)) {
-        done();
-      }
-    });
-    const timer = setTimeout(() => done(), ms);
-    timer.unref?.();
-    function done(): void {
-      clearTimeout(timer);
-      unsubscribe();
-      resolve();
+export interface TrackingChangeWatch {
+  /** Call right before reading the debts: forgets the changes seen so far. */
+  beginRead(): void;
+  /** Sleeps `ms`, or less: returns at once when a watched container changed
+   *  since `beginRead`, and ends early on such a change or on `signal`. */
+  sleep(ms: number, containerIds: readonly string[]): Promise<void>;
+  /** Stops listening. */
+  close(): void;
+}
+
+/**
+ * Listens for tracking changes from now until `close`. Until the first
+ * `sleep` names the containers it waits for, a change of any container
+ * counts (at worst one extra read of the debt table).
+ */
+export function watchTrackingChanges(
+  signal?: AbortSignal
+): TrackingChangeWatch {
+  let watched: Set<string> | null = null;
+  let changed = false;
+  let wake: (() => void) | null = null;
+  const unsubscribe = onTrackingStateChange(containerId => {
+    if (watched === null || watched.has(containerId)) {
+      changed = true;
+      wake?.();
     }
   });
+  return {
+    beginRead(): void {
+      changed = false;
+    },
+    sleep(ms: number, containerIds: readonly string[]): Promise<void> {
+      watched = new Set(containerIds);
+      if (changed || signal?.aborted) {
+        return Promise.resolve();
+      }
+      return new Promise(resolve => {
+        const done = (): void => {
+          clearTimeout(timer);
+          signal?.removeEventListener('abort', done);
+          wake = null;
+          resolve();
+        };
+        const timer = setTimeout(done, ms);
+        timer.unref?.();
+        signal?.addEventListener('abort', done);
+        wake = done;
+      });
+    },
+    close(): void {
+      unsubscribe();
+      wake?.();
+    },
+  };
+}
 
 /** Waits until no video the export covers owes tracking ('pending' or
  *  'running'). Throws `ExportTrackingTimeoutError` past the ceiling, and
@@ -213,7 +252,7 @@ export async function waitForExportTracking(
     selectedImageIds,
     checkCancellation,
     onWaiting,
-    sleep = sleepUntilTrackingChange,
+    signal,
     now = Date.now,
     resume = resumeTrackingIfIdle,
     pollMs = EXPORT_TRACKING_POLL_MS,
@@ -240,47 +279,57 @@ export async function waitForExportTracking(
     return { waited: false, failed: [] };
   }
 
-  let waited = false;
-  let interval = pollMs;
-  // When the last kick was; null: none yet, so the first look kicks.
-  let kickedAt: number | null = null;
-  for (;;) {
-    checkCancellation();
-    let debts: TrackingDebt[];
-    try {
-      debts = await readTrackingDebts(projectId, containerIds);
-    } catch (err) {
-      debtsUnreadable(projectId, err);
-      return { waited, failed: [] };
-    }
-    const owing = debts.filter(d => d.state !== 'failed');
-    if (owing.length === 0) {
-      return {
-        waited,
-        failed: debts.filter(d => d.state === 'failed').map(asVideo),
-      };
-    }
-    if (now() >= deadline) {
-      throw new ExportTrackingTimeoutError(owing.map(d => d.name));
-    }
-    // Who moves each one on: the pass in flight, the armed re-run, the queue
-    // (the batch gate waits for it), or the pass this starts. Not on every
-    // look: a kick of a container nothing moves runs the batch gate.
-    const t = now();
-    if (kickedAt === null || t - kickedAt >= resumeMs) {
-      kickedAt = t;
-      for (const d of owing) {
-        await resume(d.containerId);
+  const watch = watchTrackingChanges(signal);
+  const sleep =
+    options.sleep ??
+    ((ms: number, ids: readonly string[]): Promise<void> =>
+      watch.sleep(ms, ids));
+  try {
+    let waited = false;
+    let interval = pollMs;
+    // When the last kick was; null: none yet, so the first look kicks.
+    let kickedAt: number | null = null;
+    for (;;) {
+      checkCancellation();
+      let debts: TrackingDebt[];
+      watch.beginRead();
+      try {
+        debts = await readTrackingDebts(projectId, containerIds);
+      } catch (err) {
+        debtsUnreadable(projectId, err);
+        return { waited, failed: [] };
       }
+      const owing = debts.filter(d => d.state !== 'failed');
+      if (owing.length === 0) {
+        return {
+          waited,
+          failed: debts.filter(d => d.state === 'failed').map(asVideo),
+        };
+      }
+      if (now() >= deadline) {
+        throw new ExportTrackingTimeoutError(owing.map(d => d.name));
+      }
+      // Who moves each one on: the pass in flight, the armed re-run, the queue
+      // (the batch gate waits for it), or the pass this starts. Not on every
+      // look: a kick of a container nothing moves runs the batch gate.
+      const t = now();
+      if (kickedAt === null || t - kickedAt >= resumeMs) {
+        kickedAt = t;
+        for (const d of owing) {
+          await resume(d.containerId);
+        }
+      }
+      waited = true;
+      onWaiting(owing.map(asVideo));
+      // Never past the deadline: the look there gives up on time.
+      await sleep(
+        Math.max(0, Math.min(interval, deadline - t)),
+        owing.map(d => d.containerId)
+      );
+      interval = Math.min(interval * 2, maxPollMs);
     }
-    waited = true;
-    onWaiting(owing.map(asVideo));
-    // Never past the deadline: the look there gives up on time.
-    await sleep(
-      Math.max(0, Math.min(interval, deadline - t)),
-      owing.map(d => d.containerId)
-    );
-    interval = Math.min(interval * 2, maxPollMs);
+  } finally {
+    watch.close();
   }
 }
 

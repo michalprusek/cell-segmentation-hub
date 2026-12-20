@@ -25,12 +25,15 @@ vi.mock('../../../db/prismaClient', () => ({
 import {
   ExportTrackingTimeoutError,
   exportedContainerIds,
-  sleepUntilTrackingChange,
+  watchTrackingChanges,
   trackingStillOwedWarning,
   videosOwingTracking,
   waitForExportTracking,
 } from '../trackingWait';
-import { emitTrackingStateChange } from '../../tracking/trackingEvents';
+import {
+  emitTrackingStateChange,
+  trackingListenerCount,
+} from '../../tracking/trackingEvents';
 
 type State = 'pending' | 'running' | 'failed';
 const debt = (containerId: string, state: State, name = `${containerId}.tif`) => ({
@@ -362,15 +365,17 @@ describe('one deadline for all the waits of a job', () => {
   });
 });
 
-describe('sleepUntilTrackingChange', () => {
+describe('watchTrackingChanges', () => {
   afterEach(() => {
     vi.useRealTimers();
   });
 
-  it('ends at once when a watched video changes state, not at the timeout', async () => {
+  it('a sleep ends at once when a watched video changes state, not at the timeout', async () => {
     vi.useFakeTimers();
+    const watch = watchTrackingChanges();
+    watch.beginRead();
     let ended = false;
-    const sleeping = sleepUntilTrackingChange(30_000, ['vid']).then(() => {
+    const sleeping = watch.sleep(30_000, ['vid']).then(() => {
       ended = true;
     });
 
@@ -381,14 +386,51 @@ describe('sleepUntilTrackingChange', () => {
     emitTrackingStateChange('vid', 'done');
     await sleeping;
     expect(ended).toBe(true);
-    // Nothing is left armed: no timer, no listener.
     expect(vi.getTimerCount()).toBe(0);
+    watch.close();
+    expect(trackingListenerCount()).toBe(0);
   });
 
-  it('ends at the timeout when nothing changes, and stops listening', async () => {
+  it('a change between the read and the sleep is not missed', async () => {
     vi.useFakeTimers();
+    const watch = watchTrackingChanges();
+    watch.beginRead();
+    // ... the debt table is read; meanwhile the pass settles:
+    emitTrackingStateChange('vid', 'done');
     let ended = false;
-    const sleeping = sleepUntilTrackingChange(30_000, ['vid']).then(() => {
+    void watch.sleep(30_000, ['vid']).then(() => {
+      ended = true;
+    });
+    await Promise.resolve();
+    expect(ended).toBe(true);
+    watch.close();
+  });
+
+  it('a sleep ends on the abort signal (the export was cancelled)', async () => {
+    vi.useFakeTimers();
+    const cancel = new AbortController();
+    const watch = watchTrackingChanges(cancel.signal);
+    watch.beginRead();
+    let ended = false;
+    const sleeping = watch.sleep(30_000, ['vid']).then(() => {
+      ended = true;
+    });
+    await Promise.resolve();
+    expect(ended).toBe(false);
+
+    cancel.abort();
+    await sleeping;
+    expect(ended).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+    watch.close();
+  });
+
+  it('ends at the timeout when nothing changes', async () => {
+    vi.useFakeTimers();
+    const watch = watchTrackingChanges();
+    watch.beginRead();
+    let ended = false;
+    const sleeping = watch.sleep(30_000, ['vid']).then(() => {
       ended = true;
     });
 
@@ -397,7 +439,73 @@ describe('sleepUntilTrackingChange', () => {
     await vi.advanceTimersByTimeAsync(1);
     await sleeping;
     expect(ended).toBe(true);
-    // A later change of the video finds no listener of this sleep.
-    expect(() => emitTrackingStateChange('vid', 'done')).not.toThrow();
+    watch.close();
+    expect(trackingListenerCount()).toBe(0);
+  });
+});
+
+describe('waitForExportTracking with its own sleep', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('a pass that settles while the table is read ends the wait without a sleep', async () => {
+    vi.useFakeTimers();
+    let reads = 0;
+    readTrackingDebts.mockImplementation(async () => {
+      reads += 1;
+      if (reads === 1) return [debt('vid', 'running')]; // the gate
+      if (reads === 2) {
+        // Settled between this read and the sleep after it.
+        emitTrackingStateChange('vid', 'done');
+        return [debt('vid', 'running')];
+      }
+      return [];
+    });
+    let settled = false;
+    const waiting = waitForExportTracking({
+      projectId: 'proj',
+      selectedImageIds: undefined,
+      checkCancellation: () => {},
+      onWaiting: () => {},
+      resume: () => {},
+    }).then(r => {
+      settled = true;
+      return r;
+    });
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(settled).toBe(true);
+    await expect(waiting).resolves.toEqual({ waited: true, failed: [] });
+    // The wait stopped listening.
+    expect(trackingListenerCount()).toBe(0);
+  });
+
+  it('a cancelled export stops sleeping at once, not at the next poll', async () => {
+    vi.useFakeTimers();
+    readTrackingDebts.mockResolvedValue([debt('vid', 'running')]);
+    const cancel = new AbortController();
+    const cancelled = new Error('cancelled');
+    const waiting = waitForExportTracking({
+      projectId: 'proj',
+      selectedImageIds: undefined,
+      signal: cancel.signal,
+      checkCancellation: () => {
+        if (cancel.signal.aborted) throw cancelled;
+      },
+      onWaiting: () => {},
+      resume: () => {},
+    });
+    const outcome = waiting.catch(e => e);
+    await vi.advanceTimersByTimeAsync(0); // first look done, asleep
+
+    cancel.abort();
+    await vi.advanceTimersByTimeAsync(0);
+
+    await expect(outcome).resolves.toBe(cancelled);
+    expect(trackingListenerCount()).toBe(0);
   });
 });

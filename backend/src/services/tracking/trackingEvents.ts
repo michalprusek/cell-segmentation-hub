@@ -7,6 +7,13 @@
  *
  * A module of its own, with no imports of the database or the socket server,
  * so the wait can listen without pulling either into its graph.
+ *
+ * In-process only: it reaches the exports waiting in THIS backend process.
+ * That is enough because the backend runs as one replica (CERIT
+ * `replicas: 1`, `strategy: Recreate`), which the tracker's in-flight guard
+ * assumes as well. With more replicas, an export waiting in one would not
+ * hear a change made in another until its next poll (at most
+ * `EXPORT_TRACKING_MAX_POLL_MS`), which is late but still correct.
  */
 
 import { EventEmitter } from 'events';
@@ -42,4 +49,9 @@ export function onTrackingStateChange(listener: Listener): () => void {
   return (): void => {
     emitter.off(EVENT, listener);
   };
+}
+
+/** How many listeners are subscribed (tests: a finished wait leaves none). */
+export function trackingListenerCount(): number {
+  return emitter.listenerCount(EVENT);
 }
