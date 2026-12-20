@@ -23,6 +23,26 @@ from enum import Enum
 from typing import Any, Dict, Optional, List
 import torch
 import psutil
+
+#: Substrings (lower-cased) that mark a CUDA allocation failure in an exception
+#: message. ``nvml_success == r internal assert`` is what torch 2.6 raises on a
+#: MIG slice: on the OOM path the caching allocator asks NVML for the device's
+#: usage, has no permission to, and fails with that assert instead of raising
+#: ``torch.cuda.OutOfMemoryError``. The cuBLAS/cuDNN ones are allocation
+#: failures when a worker thread first creates its handle on a nearly full card.
+GPU_OOM_MARKERS = (
+    "out of memory",
+    "nvml_success == r internal assert",
+    "cublas_status_alloc_failed",
+    "cudnn_status_alloc_failed",
+    "cublas_status_not_initialized",
+)
+
+
+def message_is_gpu_oom(message: str) -> bool:
+    """True if an exception message names a GPU allocation failure."""
+    lowered = message.lower()
+    return any(marker in lowered for marker in GPU_OOM_MARKERS)
 import os
 import gc
 
@@ -296,7 +316,10 @@ class InferenceExecutor:
                         return output
 
             except RuntimeError as e:
-                if "out of memory" in str(e).lower():
+                # Every GPU OOM spelling, not only "out of memory": the MIG
+                # assert must become InferenceResourceError too, or
+                # predict_batch's batch-size-1 fallback never sees it.
+                if message_is_gpu_oom(str(e)):
                     # Emergency memory cleanup
                     self._emergency_memory_cleanup()
                     raise InferenceResourceError(f"GPU out of memory during inference: {str(e)}")
