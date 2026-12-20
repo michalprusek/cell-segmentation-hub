@@ -342,4 +342,127 @@ describe('restart rules', () => {
     expect(storedState()).toBeNull();
     unmount();
   });
+
+  it('a restart the backend still refuses is offered again, with the same options', async () => {
+    const { result, unmount } = renderHook(
+      () => useSharedAdvancedExport(PROJECT),
+      { wrapper }
+    );
+    vi.mocked(apiClient.post).mockResolvedValueOnce(
+      axiosOk({ jobId: 'job-old' })
+    );
+    await act(async () => {
+      await result.current.startExport('Films');
+    });
+    ExportStateManager.setJobWaitingForTracking(PROJECT, 'job-old', true);
+    vi.mocked(apiClient.get).mockRejectedValue(httpError(404));
+    vi.mocked(apiClient.post).mockRejectedValueOnce(httpError(503)); // restart
+
+    await tick(4);
+
+    expect(toast.info).toHaveBeenCalledWith(
+      'export.lostJobRestarted',
+      expect.anything()
+    );
+    expect(vi.mocked(apiClient.post).mock.calls).toHaveLength(2);
+    expect(result.current.isExporting).toBe(false);
+    const [, offer] = vi.mocked(toast.error).mock.calls[0] as unknown as [
+      string,
+      { action: { label: string; onClick: () => void } },
+    ];
+    expect(offer.action.label).toBe('export.startAgain');
+
+    vi.mocked(apiClient.get).mockResolvedValue(
+      axiosOk({ status: 'processing', progress: 0 })
+    );
+    vi.mocked(apiClient.post).mockResolvedValueOnce(
+      axiosOk({ jobId: 'job-again' })
+    );
+    await act(async () => {
+      offer.action.onClick();
+    });
+
+    const posts = vi.mocked(apiClient.post).mock.calls;
+    expect(posts).toHaveLength(3);
+    expect(posts[2]).toEqual(posts[0]);
+    expect(result.current.currentJob?.id).toBe('job-again');
+    unmount();
+  });
+});
+
+describe('cancelling, as the backend answers it', () => {
+  async function startAndLose() {
+    const hook = renderHook(() => useSharedAdvancedExport(PROJECT), {
+      wrapper,
+    });
+    vi.mocked(apiClient.post).mockResolvedValueOnce(
+      axiosOk({ jobId: 'job-old' })
+    );
+    await act(async () => {
+      await hook.result.current.startExport('Films');
+    });
+    // Seen waiting just now: lost, it would be started again by itself.
+    ExportStateManager.setJobWaitingForTracking(PROJECT, 'job-old', true);
+    vi.mocked(apiClient.get).mockRejectedValue(httpError(404));
+    return hook;
+  }
+
+  it('a cancel answered 200 for a job the backend lost ends cancelled, not restarted', async () => {
+    const { result, unmount } = await startAndLose();
+    // The backend answers 200 to a cancel of a job it does not have.
+    vi.mocked(apiClient.post).mockResolvedValueOnce(axiosOk({}));
+
+    await act(async () => {
+      await result.current.cancelExport();
+    });
+    await tick(4);
+
+    expect(result.current.isExporting).toBe(false);
+    expect(result.current.currentJob).toBeNull();
+    expect(result.current.exportStatus).toBe('Export cancelled');
+    expect(vi.mocked(apiClient.post).mock.calls).toHaveLength(2);
+    expect(toast.info).not.toHaveBeenCalled();
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(storedRequest()).toBeNull();
+    expect(storedState()).toBeNull();
+    unmount();
+  });
+
+  it('a cancel that failed (5xx) for a job then found gone ends cancelled too', async () => {
+    const { result, unmount } = await startAndLose();
+    vi.mocked(apiClient.post).mockRejectedValueOnce(httpError(502));
+
+    await act(async () => {
+      await result.current.cancelExport();
+    });
+    expect(result.current.exportStatus).toBe('Failed to cancel export');
+    await tick(4);
+
+    expect(result.current.isExporting).toBe(false);
+    expect(result.current.currentJob).toBeNull();
+    expect(result.current.exportStatus).toBe('Export cancelled');
+    expect(vi.mocked(apiClient.post).mock.calls).toHaveLength(2);
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(storedRequest()).toBeNull();
+    unmount();
+  });
+
+  it('with the socket down, a cancelled status from the poll ends the export', async () => {
+    const { result, unmount } = await startAndLose();
+    vi.mocked(apiClient.post).mockResolvedValueOnce(axiosOk({}));
+    vi.mocked(apiClient.get).mockResolvedValue(
+      axiosOk({ status: 'cancelled', progress: 0 })
+    );
+
+    await act(async () => {
+      await result.current.cancelExport();
+    });
+    await tick(1);
+
+    expect(result.current.isExporting).toBe(false);
+    expect(result.current.currentJob).toBeNull();
+    expect(result.current.exportStatus).toBe('Export cancelled');
+    expect(storedRequest()).toBeNull();
+    unmount();
+  });
 });

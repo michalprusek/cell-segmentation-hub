@@ -76,10 +76,20 @@ const handledLostJobs = new Set<string>();
 /** The "Start again" toast open per project: dismissed once an export starts. */
 const lostJobToasts = new Map<string, string | number>();
 
+/**
+ * Job ids the user asked to cancel, noted before the cancel request goes
+ * out. The backend answers 200 to a cancel of a job it no longer has (a
+ * restart lost it), and sends no `export:cancelled` for it: the poll then
+ * finds the job gone, and that job must end as cancelled, not be started
+ * again or offered a restart. Also covers a cancel that failed (5xx).
+ */
+const cancelledJobs = new Set<string>();
+
 /** For tests: forget which lost jobs were handled. */
 export const resetLostExportJobsForTests = (): void => {
   handledLostJobs.clear();
   lostJobToasts.clear();
+  cancelledJobs.clear();
 };
 
 const isNotFound = (error: unknown): boolean =>
@@ -456,14 +466,45 @@ export const useSharedAdvancedExport = (
       const request = ExportStateManager.getJobRequest(projectId, jobId);
       // Used once: another tab that sees the same loss finds nothing.
       if (request) ExportStateManager.clearJobRequest(projectId, jobId);
-      const restart = (resubmittedFrom?: string) =>
-        submitExport(
-          request?.options as ExportOptions,
-          request?.projectName,
-          resubmittedFrom
-        ).catch(() => {
-          // submitExport has said it on the status line.
+
+      if (cancelledJobs.has(jobId)) {
+        // The user cancelled it: gone is what they asked for.
+        updateState({
+          currentJob: null,
+          exportStatus: 'Export cancelled',
+          isExporting: false,
+          isCancelling: false,
+          completedJobId: null,
         });
+        return;
+      }
+
+      const lost = String(t('export.lostJob'));
+      /** The only place that offers the restart, until dismissed or another
+       *  export starts. The request was taken from storage above; this
+       *  closure keeps its options. */
+      const offerRestart = (): void => {
+        if (!request) return;
+        const offer = toast.error(lost, {
+          duration: Infinity,
+          action: {
+            label: String(t('export.startAgain')),
+            onClick: () => {
+              lostJobToasts.delete(projectId);
+              // One export per user: starting this beside a running one
+              // would be refused (429) and detach the page from that one.
+              if (live.current.isExporting) return;
+              void submitExport(
+                request.options as ExportOptions,
+                request.projectName
+              ).catch(() => {
+                // submitExport has said it on the status line.
+              });
+            },
+          },
+        });
+        lostJobToasts.set(projectId, offer);
+      };
 
       const lostWhileWaiting =
         request?.waitingForTracking === true &&
@@ -475,34 +516,22 @@ export const useSharedAdvancedExport = (
           projectId,
         });
         toast.info(String(t('export.lostJobRestarted')), { duration: 12000 });
-        void restart(jobId);
+        // A backend just back up may still refuse it: then the restart is
+        // offered, with the options, instead of lost with them.
+        void submitExport(
+          request.options as ExportOptions,
+          request.projectName,
+          jobId
+        ).catch(offerRestart);
         return;
       }
 
-      const lost = String(t('export.lostJob'));
       updateState({
         currentJob: { id: jobId, status: 'failed', progress: 0, message: lost },
         exportStatus: `Export failed: ${lost}`,
         isExporting: false,
       });
-      if (request) {
-        const offer = toast.error(lost, {
-          // Until dismissed or another export starts: the only place that
-          // offers the restart.
-          duration: Infinity,
-          action: {
-            label: String(t('export.startAgain')),
-            onClick: () => {
-              lostJobToasts.delete(projectId);
-              // One export per user: starting this beside a running one
-              // would be refused (429) and detach the page from that one.
-              if (live.current.isExporting) return;
-              void restart();
-            },
-          },
-        });
-        lostJobToasts.set(projectId, offer);
-      }
+      offerRestart();
     },
     [projectId, stopPolling, submitExport, updateState, t]
   );
@@ -924,6 +953,19 @@ export const useSharedAdvancedExport = (
                 isExporting: false,
               });
               stopPolling();
+            } else if (status.status === 'cancelled') {
+              // With the socket down no `export:cancelled` comes: this is
+              // how a cancel ends here.
+              ExportStateManager.clearExportState(projectId, currentJob.id);
+              ExportStateManager.clearJobRequest(projectId, currentJob.id);
+              updateState({
+                currentJob: null,
+                exportStatus: 'Export cancelled',
+                isExporting: false,
+                isCancelling: false,
+                completedJobId: null,
+              });
+              stopPolling();
             }
           }
         } catch (error) {
@@ -1287,6 +1329,9 @@ export const useSharedAdvancedExport = (
       isDownloading: false,
     });
 
+    // Noted first: whatever the request answers, a job of this id that the
+    // poll later finds gone was cancelled (see `cancelledJobs`).
+    cancelledJobs.add(currentJob.id);
     try {
       // Send cancel request via HTTP API
       await apiClient.post(

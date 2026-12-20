@@ -444,8 +444,13 @@ describe('ExportService — waits for video tracking before it reads the project
   });
 
   it('a wait that gives up fails the job with its message instead of exporting without tracks', async () => {
-    mockWaitForExportTracking.mockRejectedValueOnce(
-      new Error('Tracking of film.tif had not finished after 120 min; export again once it has.')
+    mockWaitForExportTracking.mockImplementationOnce(
+      async (opts: { onWaiting: (v: unknown[]) => void }) => {
+        opts.onWaiting([{ containerId: 'vid', name: 'film.tif', state: 'running' }]);
+        throw new Error(
+          'Tracking of film.tif had not finished after 120 min; export again once it has.'
+        );
+      }
     );
 
     const jobId = await service.startExportJob('proj-1', 'user-1', {}, 'Test Project');
@@ -456,6 +461,8 @@ describe('ExportService — waits for video tracking before it reads the project
       error: expect.stringContaining('film.tif'),
     });
     expect(getJobs(service).get(jobId)!.status).toBe('failed');
+    // A wait that throws says it no longer waits, too.
+    expect(getJobs(service).get(jobId)!.waitingForTracking).toBeUndefined();
     expect(prisma.project.findUnique).not.toHaveBeenCalled();
     expect(lastCall('export:completed')).toBeUndefined();
   });

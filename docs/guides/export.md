@@ -74,10 +74,12 @@ The export job itself lives in the backend's memory, so a restart loses it.
 The page then starts an export again by itself, with the same settings and
 only once, when it was lost within 5 minutes of last being seen **waiting for
 tracking** (the tracking it waited for is kept and resumed; the server says
-when the wait is over). Any other lost export ends as failed, with a **Start
-again** button that repeats it with the same settings; the button does nothing
-while another export runs. Cancelling an export the server no longer has
-cancels it. The page keeps following a running export for up to 24 hours (the
+when the wait is over). If the server refuses that new start too (it is still
+starting), the **Start again** button is offered instead. Any other lost export
+ends as failed, with a **Start again** button that repeats it with the same
+settings; the button does nothing while another export runs. An export you
+cancelled is never started again: when the server turns out not to have it any
+more, it ends as cancelled, whatever the cancel request answered. The page keeps following a running export for up to 24 hours (the
 backend's own job lifetime), across reloads, and asks the server whether the
 job is still alive rather than forgetting it after a fixed time.
 

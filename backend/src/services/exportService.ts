@@ -556,9 +556,11 @@ export class ExportService {
           });
         } finally {
           this.trackingWaitAborts.delete(jobId);
+          // Also when the wait throws (cancelled, or the export failed): the
+          // job's status must not keep saying it waits.
+          delete job.waitingForTracking;
         }
         const { waited, failed } = outcome;
-        delete job.waitingForTracking;
         if (waited) {
           // The wait is over and the reading starts: said at once, so that a
           // page does not take a job lost from here on for one lost while it
