@@ -157,7 +157,10 @@ vi.mock('@/lib/retryUtils', async importOriginal => {
 
 // ── imports (after mocks) ─────────────────────────────────────────────────────
 
-import { useSharedAdvancedExport } from '../useSharedAdvancedExport';
+import {
+  useSharedAdvancedExport,
+  resetLostExportJobsForTests,
+} from '../useSharedAdvancedExport';
 import apiClient from '@/lib/api';
 import ExportStateManager from '@/lib/exportStateManager';
 import { toast } from 'sonner';
@@ -235,6 +238,7 @@ async function waitForSocketHandler(event: string) {
 // ── setup ─────────────────────────────────────────────────────────────────────
 
 beforeEach(() => {
+  resetLostExportJobsForTests();
   vi.clearAllMocks();
   mockExportStateMap.clear();
   (mockSocket.on as ReturnType<typeof vi.fn>).mockImplementation(() => {});
@@ -533,7 +537,10 @@ describe('WS export:failed', () => {
     const state = mockExportStateMap.get(PROJECT);
     expect(state?.isExporting).toBe(false);
     expect(state?.exportStatus as string).toContain('Disk full');
-    expect(ExportStateManager.clearExportState).toHaveBeenCalledWith(PROJECT);
+    expect(ExportStateManager.clearExportState).toHaveBeenCalledWith(
+      PROJECT,
+      'job-f1'
+    );
     unmount();
   });
 
@@ -566,7 +573,10 @@ describe('WS export:cancelled', () => {
     expect(state?.currentJob).toBeNull();
     expect(state?.isCancelling).toBe(false);
     expect(state?.isExporting).toBe(false);
-    expect(ExportStateManager.clearExportState).toHaveBeenCalledWith(PROJECT);
+    expect(ExportStateManager.clearExportState).toHaveBeenCalledWith(
+      PROJECT,
+      'job-can1'
+    );
     unmount();
   });
 
@@ -669,7 +679,10 @@ describe('resume on mount', () => {
     renderHook(() => useSharedAdvancedExport(PROJECT), { wrapper });
 
     await waitFor(() => {
-      expect(ExportStateManager.clearExportState).toHaveBeenCalledWith(PROJECT);
+      expect(ExportStateManager.clearExportState).toHaveBeenCalledWith(
+      PROJECT,
+      'fail-resume-job'
+    );
     });
     expect(mockExportStateMap.get(PROJECT)?.isExporting).toBe(false);
   });
@@ -857,7 +870,10 @@ describe('a job the backend lost to a restart', () => {
 
   it('one that was waiting for tracking is started again with the same options, once', async () => {
     persisted('lost-job');
-    requestOf('lost-job', { waitingForTracking: true });
+    requestOf('lost-job', {
+      waitingForTracking: true,
+      waitingSeenAt: Date.now(),
+    });
     vi.mocked(apiClient.get).mockRejectedValueOnce(notFound());
     vi.mocked(apiClient.post).mockResolvedValueOnce(
       postAnswer({ jobId: 'new-job' })
@@ -897,6 +913,7 @@ describe('a job the backend lost to a restart', () => {
     persisted('restarted-job');
     requestOf('restarted-job', {
       waitingForTracking: true,
+      waitingSeenAt: Date.now(),
       resubmittedFrom: 'lost-job',
     });
     vi.mocked(apiClient.get).mockRejectedValueOnce(notFound());
@@ -930,7 +947,10 @@ describe('a job the backend lost to a restart', () => {
     });
     expect(apiClient.post).not.toHaveBeenCalled();
     expect(mockExportStateMap.get(PROJECT)?.isExporting).toBe(false);
-    expect(ExportStateManager.clearExportState).toHaveBeenCalledWith(PROJECT);
+    expect(ExportStateManager.clearExportState).toHaveBeenCalledWith(
+      PROJECT,
+      'busy-job'
+    );
 
     vi.mocked(apiClient.post).mockResolvedValueOnce(
       postAnswer({ jobId: 'again-job' })
@@ -1332,11 +1352,28 @@ describe('state persistence effect', () => {
     unmount();
   });
 
-  it('clears persisted state when neither exporting nor downloading', () => {
+  it('knowing no job (a first render), clears nothing: the state may be another job’s', () => {
     const { unmount } = renderHook(() => useSharedAdvancedExport(PROJECT), {
       wrapper,
     });
-    expect(ExportStateManager.clearExportState).toHaveBeenCalled();
+    expect(ExportStateManager.clearExportState).not.toHaveBeenCalled();
+    unmount();
+  });
+
+  it('clears the state of the job it knew once that job is neither exporting nor downloading', () => {
+    mockExportStateMap.set(PROJECT, {
+      isExporting: false,
+      isDownloading: false,
+      currentJob: { id: 'ended-job', status: 'failed', progress: 0 },
+      completedJobId: null,
+    });
+    const { unmount } = renderHook(() => useSharedAdvancedExport(PROJECT), {
+      wrapper,
+    });
+    expect(ExportStateManager.clearExportState).toHaveBeenCalledWith(
+      PROJECT,
+      'ended-job'
+    );
     unmount();
   });
 });

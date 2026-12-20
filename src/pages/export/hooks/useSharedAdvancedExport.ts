@@ -51,8 +51,36 @@ const videoNames = (videos: unknown): string =>
  */
 const EXPORT_STATUS_NOT_FOUND_LIMIT = 3;
 
-/** Whether a job was last seen waiting for video tracking. */
-type WaitingNote = { jobId: string; waiting: boolean };
+/** Whether a job was last seen waiting for video tracking, and when that
+ *  was last written to its stored request. */
+type WaitingNote = { jobId: string; waiting: boolean; at: number };
+
+/** How often a job still waiting re-stamps `waitingSeenAt`. */
+const WAITING_STAMP_MS = 60_000;
+
+/** A job lost within this long of last being seen waiting for tracking is
+ *  started again by itself: the backend's restart (pod recreated, migrations)
+ *  fits in it, reading a project's data after the wait mostly does not. A
+ *  tab that was closed meanwhile has an older stamp and only offers a
+ *  restart. */
+export const LOST_WHILE_WAITING_MS = 5 * 60_000;
+
+/**
+ * Lost job ids this tab has already handled. The project page and its export
+ * dialog each run this hook, and both restore, poll and see the same loss;
+ * the first one handles it, the second must not fail the restart the first
+ * one started.
+ */
+const handledLostJobs = new Set<string>();
+
+/** The "Start again" toast open per project: dismissed once an export starts. */
+const lostJobToasts = new Map<string, string | number>();
+
+/** For tests: forget which lost jobs were handled. */
+export const resetLostExportJobsForTests = (): void => {
+  handledLostJobs.clear();
+  lostJobToasts.clear();
+};
 
 const isNotFound = (error: unknown): boolean =>
   (error as { response?: { status?: number } })?.response?.status === 404;
@@ -312,12 +340,24 @@ export const useSharedAdvancedExport = (
   const noteWaitingForTracking = useCallback(
     (jobId: string, waiting: boolean) => {
       const last = lastWaitingForTracking.current;
-      if (last?.jobId === jobId && last.waiting === waiting) return;
-      lastWaitingForTracking.current = { jobId, waiting };
+      const now = Date.now();
+      if (
+        last?.jobId === jobId &&
+        last.waiting === waiting &&
+        (!waiting || now - last.at < WAITING_STAMP_MS)
+      ) {
+        return;
+      }
+      lastWaitingForTracking.current = { jobId, waiting, at: now };
       ExportStateManager.setJobWaitingForTracking(projectId, jobId, waiting);
     },
     [projectId]
   );
+
+  /** The job and export flag of the latest render, for callbacks that run
+   *  later (a poll's closure, a toast's button). */
+  const live = useRef({ currentJob, isExporting });
+  live.current = { currentJob, isExporting };
 
   /** Starts an export job with `options`, and keeps what it was started
    *  with, so that a job the backend loses can be started again. */
@@ -335,6 +375,13 @@ export const useSharedAdvancedExport = (
         // Clear downloaded job tracking for new export
         clearDownloadedJobs();
         downloadInProgress.current = false;
+
+        // A "Start again" offer for an earlier lost job is moot now.
+        const offer = lostJobToasts.get(projectId);
+        if (offer !== undefined) {
+          toast.dismiss(offer);
+          lostJobToasts.delete(projectId);
+        }
 
         // Clear any previous job when starting a new export. `currentJob` too:
         // while the POST is out, the persist effect would otherwise save the
@@ -388,19 +435,27 @@ export const useSharedAdvancedExport = (
 
   /**
    * The backend no longer knows the job: export jobs live in its memory, so
-   * a restart loses them. A job that was still waiting for video tracking had
-   * read no data yet, so it cannot have brought the backend down itself, and
-   * the tracking it waited for is kept in the database and resumed by the
-   * backend: it is started again with the same options, once. Any other lost
-   * job ends as failed, with a one-click way to start it again.
+   * a restart loses them. A job lost soon after it was last seen waiting for
+   * video tracking (`LOST_WHILE_WAITING_MS`) had at most begun reading its
+   * data, and the tracking it waited for is kept in the database and resumed
+   * by the backend: it is started again with the same options, once. Any
+   * other lost job ends as failed, with a one-click way to start it again.
+   *
+   * Handled once per job id in this tab (`handledLostJobs`), and only while
+   * it is the job this tab follows; everything it clears is scoped to that
+   * job, so a stale tab cannot wipe a newer job another tab started.
    */
   const handleLostJob = useCallback(
     (jobId: string) => {
+      if (handledLostJobs.has(jobId)) return;
+      const following = live.current.currentJob;
+      if (following && following.id !== jobId) return;
+      handledLostJobs.add(jobId);
       stopPolling();
-      ExportStateManager.clearExportState(projectId);
+      ExportStateManager.clearExportState(projectId, jobId);
       const request = ExportStateManager.getJobRequest(projectId, jobId);
       // Used once: another tab that sees the same loss finds nothing.
-      ExportStateManager.clearJobRequest(projectId);
+      if (request) ExportStateManager.clearJobRequest(projectId, jobId);
       const restart = (resubmittedFrom?: string) =>
         submitExport(
           request?.options as ExportOptions,
@@ -410,7 +465,11 @@ export const useSharedAdvancedExport = (
           // submitExport has said it on the status line.
         });
 
-      if (request?.waitingForTracking && !request.resubmittedFrom) {
+      const lostWhileWaiting =
+        request?.waitingForTracking === true &&
+        request.waitingSeenAt !== undefined &&
+        Date.now() - request.waitingSeenAt <= LOST_WHILE_WAITING_MS;
+      if (lostWhileWaiting && !request.resubmittedFrom) {
         logger.info('Restarting an export the server lost while it waited', {
           jobId,
           projectId,
@@ -427,16 +486,22 @@ export const useSharedAdvancedExport = (
         isExporting: false,
       });
       if (request) {
-        toast.error(lost, {
-          // Until dismissed: the only place that offers the restart.
+        const offer = toast.error(lost, {
+          // Until dismissed or another export starts: the only place that
+          // offers the restart.
           duration: Infinity,
           action: {
             label: String(t('export.startAgain')),
             onClick: () => {
+              lostJobToasts.delete(projectId);
+              // One export per user: starting this beside a running one
+              // would be refused (429) and detach the page from that one.
+              if (live.current.isExporting) return;
               void restart();
             },
           },
         });
+        lostJobToasts.set(projectId, offer);
       }
     },
     [projectId, stopPolling, submitExport, updateState, t]
@@ -480,7 +545,7 @@ export const useSharedAdvancedExport = (
             exportStatus: `Export ${status.status}: ${status.message || 'Unknown error'}`,
             isExporting: false,
           });
-          ExportStateManager.clearExportState(projectId);
+          ExportStateManager.clearExportState(projectId, jobId);
         } else {
           // Still processing, continue monitoring
           const waitingFor = videoNames(jobFieldsOf(status).waitingForTracking);
@@ -657,8 +722,14 @@ export const useSharedAdvancedExport = (
         exportStatus: 'Download ready',
       });
     } else if (!isExporting && !isDownloading) {
-      // Clear state when neither exporting nor downloading
-      ExportStateManager.clearExportState(projectId);
+      // Clear the state of the job this page knew, once it is neither
+      // exporting nor downloading. Only that job's: on a first render, before
+      // the restore lands, this page knows no job, and an unscoped clear
+      // wiped the state of a job running in another tab (or this one).
+      const known = currentJob?.id ?? completedJobId;
+      if (known) {
+        ExportStateManager.clearExportState(projectId, known);
+      }
     }
   }, [
     isExporting,
@@ -762,7 +833,7 @@ export const useSharedAdvancedExport = (
           isExporting: false,
         });
         // Clear persisted state on failure
-        ExportStateManager.clearExportState(projectId);
+        ExportStateManager.clearExportState(projectId, data.jobId);
       }
     };
 
@@ -777,7 +848,7 @@ export const useSharedAdvancedExport = (
           completedJobId: null,
         });
         // Clear persisted state on cancellation
-        ExportStateManager.clearExportState(projectId);
+        ExportStateManager.clearExportState(projectId, data.jobId);
       }
     };
 
@@ -886,7 +957,12 @@ export const useSharedAdvancedExport = (
         }
       }, 5000);
 
-      return () => clearTimeout(backupPollingTimeout);
+      // The backup poll too: left running, its closure kept polling the job
+      // of an earlier render (and could declare that one lost).
+      return () => {
+        clearTimeout(backupPollingTimeout);
+        stopPolling();
+      };
     }
 
     return () => {
@@ -1234,12 +1310,37 @@ export const useSharedAdvancedExport = (
       logger.info('Export cancellation requested', { jobId: currentJob.id });
     } catch (error) {
       logger.error('Failed to cancel export', error);
+      if (isNotFound(error)) {
+        // The server no longer has the job (a restart lost it): nothing is
+        // left to cancel, so it is cancelled. Marked as handled, or the poll's
+        // 404s would start the export the user just cancelled again.
+        handledLostJobs.add(currentJob.id);
+        stopPolling();
+        ExportStateManager.clearExportState(projectId, currentJob.id);
+        ExportStateManager.clearJobRequest(projectId, currentJob.id);
+        updateState({
+          currentJob: null,
+          exportStatus: 'Export cancelled',
+          isExporting: false,
+          isCancelling: false,
+          completedJobId: null,
+        });
+        return;
+      }
       updateState({
         isCancelling: false,
         exportStatus: 'Failed to cancel export',
       });
     }
-  }, [projectId, currentJob, updateState, socket, abort, isAborted]);
+  }, [
+    projectId,
+    currentJob,
+    updateState,
+    socket,
+    abort,
+    isAborted,
+    stopPolling,
+  ]);
 
   const getExportStatus = useCallback(
     async (jobId: string) => {

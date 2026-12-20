@@ -124,7 +124,10 @@ vi.mock('@/lib/api', () => ({
 // ---- imports after mocks --------------------------------------------------
 
 import { ExportProvider } from '@/contexts/ExportContext';
-import { useSharedAdvancedExport } from '../useSharedAdvancedExport';
+import {
+  useSharedAdvancedExport,
+  resetLostExportJobsForTests,
+} from '../useSharedAdvancedExport';
 import apiClient from '@/lib/api';
 import ExportStateManager from '@/lib/exportStateManager';
 import { toast } from 'sonner';
@@ -149,6 +152,7 @@ const axiosOk = (data: unknown): AxiosResponse<unknown> => ({
 });
 
 beforeEach(() => {
+  resetLostExportJobsForTests();
   vi.clearAllMocks();
   vi.useFakeTimers();
   vi.mocked(localStorage.getItem).mockReturnValue(null);
@@ -204,7 +208,7 @@ describe('useSharedAdvancedExport – polling a job the server has forgotten', (
 
     await tick(3);
 
-    expect(clearExportState).toHaveBeenCalledWith(PROJECT);
+    expect(clearExportState).toHaveBeenCalledWith(PROJECT, 'job-lost');
     unmount();
   });
 
@@ -228,6 +232,7 @@ describe('useSharedAdvancedExport – polling a job the server has forgotten', (
             jobId,
             options: { includeDocumentation: true },
             waitingForTracking: true,
+            waitingSeenAt: Date.now(),
           }
         : null
     );
@@ -253,7 +258,12 @@ describe('useSharedAdvancedExport – polling a job the server has forgotten', (
     const { result, unmount } = await startExporting();
     getJobRequest.mockImplementation((_p: string, jobId: string) =>
       jobId === 'job-lost'
-        ? { jobId, options: {}, waitingForTracking: true }
+        ? {
+            jobId,
+            options: {},
+            waitingForTracking: true,
+            waitingSeenAt: Date.now(),
+          }
         : null
     );
     vi.mocked(apiClient.get).mockRejectedValue(httpError(404));

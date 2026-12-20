@@ -32,9 +32,12 @@ export interface ExportJobRequest {
   jobId: string;
   options: unknown;
   projectName?: string;
-  /** The job was last seen waiting for video tracking, before it read any
-   *  data: losing it then cannot have been its own doing. */
+  /** The job was last seen waiting for video tracking. */
   waitingForTracking?: boolean;
+  /** When it was last seen waiting (ms since epoch). Only a job lost soon
+   *  after this, before it can have read much of its data, counts as lost
+   *  while waiting. */
+  waitingSeenAt?: number;
   /** This job is itself the automatic restart of that lost job. */
   resubmittedFrom?: string;
 }
@@ -87,6 +90,8 @@ class ExportStateManager {
   private static readonly CLEANUP_INTERVAL = STORAGE.EXPORT_STATE_CLEANUP;
   private static cleanupTimer: NodeJS.Timeout | null = null;
   private static throttledSaves: Map<string, NodeJS.Timeout> = new Map();
+  /** The job each pending throttled save is for, per project. */
+  private static throttledSaveJobs: Map<string, string> = new Map();
   private static isInitialized = false;
   // Request deduplication cache: jobId -> Promise
   private static pendingRequests: Map<string, Promise<any>> = new Map();
@@ -209,9 +214,11 @@ class ExportStateManager {
     const timeout = setTimeout(() => {
       this.saveExportState(projectId, state);
       this.throttledSaves.delete(projectId);
+      this.throttledSaveJobs.delete(projectId);
     }, 500);
 
     this.throttledSaves.set(projectId, timeout);
+    this.throttledSaveJobs.set(projectId, state.jobId);
   }
 
   /**
@@ -254,23 +261,30 @@ class ExportStateManager {
   }
 
   /**
-   * Clear export state for a project
+   * Clear export state for a project. With `jobId`, only what belongs to
+   * that job: the stored state and a pending save of another job (one another
+   * tab, or this one, started since) are left alone.
    */
-  static clearExportState(projectId: string): void {
+  static clearExportState(projectId: string, jobId?: string): void {
     try {
       // Clear any pending throttled saves
       const pendingSave = this.throttledSaves.get(projectId);
-      if (pendingSave) {
+      if (
+        pendingSave &&
+        (jobId === undefined ||
+          this.throttledSaveJobs.get(projectId) === jobId)
+      ) {
         clearTimeout(pendingSave);
         this.throttledSaves.delete(projectId);
+        this.throttledSaveJobs.delete(projectId);
       }
 
       const key = this.getStorageKey(projectId);
-      const existed = localStorage.getItem(key) !== null;
+      const stored = localStorage.getItem(key);
+      if (stored === null) return;
+      if (jobId !== undefined && this.storedJobId(stored) !== jobId) return;
       localStorage.removeItem(key);
-      if (existed) {
-        notifySameTab(key, null);
-      }
+      notifySameTab(key, null);
       logger.debug('Export state cleared', { projectId });
     } catch (error) {
       logger.warn('Failed to clear export state:', error);
@@ -325,15 +339,34 @@ class ExportStateManager {
     waiting: boolean
   ): void {
     const request = this.getJobRequest(projectId, jobId);
-    if (!request || Boolean(request.waitingForTracking) === waiting) return;
-    this.saveJobRequest(projectId, { ...request, waitingForTracking: waiting });
+    if (!request) return;
+    // Waiting is stamped every time: a job is restarted only when it was lost
+    // soon after it was last seen waiting.
+    if (!waiting && !request.waitingForTracking) return;
+    this.saveJobRequest(projectId, {
+      ...request,
+      waitingForTracking: waiting,
+      waitingSeenAt: waiting ? Date.now() : request.waitingSeenAt,
+    });
   }
 
-  static clearJobRequest(projectId: string): void {
+  /** Forgets the project's job request; with `jobId`, only that job's. */
+  static clearJobRequest(projectId: string, jobId?: string): void {
     try {
+      if (jobId !== undefined && !this.getJobRequest(projectId, jobId)) return;
       localStorage.removeItem(`${this.REQUEST_PREFIX}${projectId}`);
     } catch (error) {
       logger.warn('Failed to clear export job request:', error);
+    }
+  }
+
+  /** The job of a stored state; undefined when it cannot be read (such a
+   *  state belongs to nobody and any clear may remove it). */
+  private static storedJobId(stored: string): string | undefined {
+    try {
+      return (JSON.parse(stored) as StoredExportState).state?.jobId;
+    } catch {
+      return undefined;
     }
   }
 
@@ -612,6 +645,7 @@ class ExportStateManager {
     // Clear all pending throttled saves
     this.throttledSaves.forEach(timeout => clearTimeout(timeout));
     this.throttledSaves.clear();
+    this.throttledSaveJobs.clear();
   }
 }
 

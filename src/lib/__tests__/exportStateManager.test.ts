@@ -411,6 +411,31 @@ describe('ExportStateManager', () => {
     });
   });
 
+  describe('clearExportState with a job id', () => {
+    it('clears only that job’s stored state and pending save', () => {
+      ExportStateManager.saveExportState('proj-1', makeState({ jobId: 'job-new' }));
+
+      ExportStateManager.clearExportState('proj-1', 'job-old');
+      expect(ExportStateManager.getExportState('proj-1')?.jobId).toBe('job-new');
+
+      ExportStateManager.saveExportStateThrottled(
+        'proj-1',
+        makeState({ jobId: 'job-new', progress: 50 })
+      );
+      ExportStateManager.clearExportState('proj-1', 'job-old');
+      vi.advanceTimersByTime(600);
+      expect(ExportStateManager.getExportState('proj-1')?.progress).toBe(50);
+
+      ExportStateManager.saveExportStateThrottled(
+        'proj-1',
+        makeState({ jobId: 'job-new', progress: 70 })
+      );
+      ExportStateManager.clearExportState('proj-1', 'job-new');
+      vi.advanceTimersByTime(600);
+      expect(ExportStateManager.getExportState('proj-1')).toBeNull();
+    });
+  });
+
   describe('subscribeToChanges', () => {
     it('hears this tab’s own save and clear, which no storage event reports', () => {
       const callback = vi.fn();
@@ -576,28 +601,39 @@ describe('ExportStateManager', () => {
       expect(ExportStateManager.getJobRequest('proj-2', 'job-1')).toBeNull();
     });
 
-    it('records whether the job waits for tracking, writing only on a change', () => {
+    it('stamps when the job was last seen waiting; another job changes nothing', () => {
       ExportStateManager.saveJobRequest('proj-1', request);
-      let writes = 0;
-      installLocalStorageWithSetItem((key, val) => {
-        writes += 1;
-        store[key] = val;
+      const t0 = Date.now();
+
+      ExportStateManager.setJobWaitingForTracking('proj-1', 'job-1', true);
+      expect(ExportStateManager.getJobRequest('proj-1', 'job-1')).toMatchObject({
+        waitingForTracking: true,
+        waitingSeenAt: t0,
       });
 
+      vi.setSystemTime(t0 + 90_000);
       ExportStateManager.setJobWaitingForTracking('proj-1', 'job-1', true);
-      ExportStateManager.setJobWaitingForTracking('proj-1', 'job-1', true);
-      // Another job's progress changes nothing.
       ExportStateManager.setJobWaitingForTracking('proj-1', 'job-9', false);
-
       expect(
-        ExportStateManager.getJobRequest('proj-1', 'job-1')?.waitingForTracking
-      ).toBe(true);
-      expect(writes).toBe(1);
+        ExportStateManager.getJobRequest('proj-1', 'job-1')?.waitingSeenAt
+      ).toBe(t0 + 90_000);
 
+      // Done waiting: the flag goes, the stamp of the last sighting stays.
       ExportStateManager.setJobWaitingForTracking('proj-1', 'job-1', false);
-      expect(
-        ExportStateManager.getJobRequest('proj-1', 'job-1')?.waitingForTracking
-      ).toBe(false);
+      expect(ExportStateManager.getJobRequest('proj-1', 'job-1')).toMatchObject({
+        waitingForTracking: false,
+        waitingSeenAt: t0 + 90_000,
+      });
+    });
+
+    it('clearJobRequest with a job id leaves another job’s request', () => {
+      ExportStateManager.saveJobRequest('proj-1', request);
+      ExportStateManager.clearJobRequest('proj-1', 'job-old');
+      expect(ExportStateManager.getJobRequest('proj-1', 'job-1')).toEqual(
+        request
+      );
+      ExportStateManager.clearJobRequest('proj-1', 'job-1');
+      expect(ExportStateManager.getJobRequest('proj-1', 'job-1')).toBeNull();
     });
 
     it('a request older than any live job is dropped, by a read and by the cleanup', () => {

@@ -71,11 +71,13 @@ video's tracking wakes it at once. Projects of other types, and videos with
 nothing owed, are exported without any wait.
 
 The export job itself lives in the backend's memory, so a restart loses it.
-The page then starts an export that was still **waiting for tracking** again,
-with the same settings, once (it had read no data yet, and the tracking it
-waited for is kept and resumed). An export lost after it started reading data
-ends as failed, with a **Start again** button that repeats it with the same
-settings. The page keeps following a running export for up to 24 hours (the
+The page then starts an export again by itself, with the same settings and
+only once, when it was lost within 5 minutes of last being seen **waiting for
+tracking** (the tracking it waited for is kept and resumed; the server says
+when the wait is over). Any other lost export ends as failed, with a **Start
+again** button that repeats it with the same settings; the button does nothing
+while another export runs. Cancelling an export the server no longer has
+cancels it. The page keeps following a running export for up to 24 hours (the
 backend's own job lifetime), across reloads, and asks the server whether the
 job is still alive rather than forgetting it after a fixed time.
 
