@@ -656,6 +656,35 @@ describe('videoUploadService.uploadVideoFromFile (round-2 GAP-1)', () => {
     ).resolves.toBeTruthy();
   });
 
+  it('does not correct drift on an ffmpeg video (mp4) even in a microtubule project', async () => {
+    // The estimator misplaces intermediate frames on small, fast-drifting
+    // stacks (measured 2026-12-20); mp4 uploads stay uncorrected for now.
+    prismaProjectFindUnique.mockResolvedValue({ type: 'microtubules' });
+    prismaImageCreate.mockResolvedValue({ id: 'container-1' });
+    prismaImageCreateMany.mockResolvedValue({ count: 1 });
+    extractMock.mockResolvedValue({
+      kind: 'single',
+      result: {
+        frameCount: 3,
+        durationMs: 1500,
+        frameIntervalMs: 500,
+        pixelSizeUm: null,
+        channels: [{ name: 'video', type: 'fluorescent', isSegmentationSource: false }],
+        width: 320,
+        height: 256,
+      },
+    });
+
+    await uploadVideoFromFile({
+      projectId: 'proj-1',
+      originalName: 'clip.MP4',
+      mimeType: 'video/mp4',
+      tempFilePath: '/tmp/multer/clip.MP4',
+    });
+
+    expect(correctDriftMock).not.toHaveBeenCalled();
+  });
+
   it('does not correct drift on a non-microtubule project', async () => {
     // The gate is the service's, not the caller's: no argument can turn drift
     // correction on for a project type whose frames are not measured against
