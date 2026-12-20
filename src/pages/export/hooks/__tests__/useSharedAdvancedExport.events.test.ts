@@ -902,7 +902,10 @@ describe('a job the backend lost to a restart', () => {
     expect(toast.info).toHaveBeenCalledWith('export.lostJobRestarted', {
       duration: 12000,
     });
-    expect(ExportStateManager.clearJobRequest).toHaveBeenCalledWith(PROJECT);
+    expect(ExportStateManager.clearJobRequest).toHaveBeenCalledWith(
+      PROJECT,
+      'lost-job'
+    );
     expect(mockExportStateMap.get(PROJECT)).toMatchObject({
       isExporting: true,
       currentJob: { id: 'new-job' },
@@ -935,7 +938,9 @@ describe('a job the backend lost to a restart', () => {
     requestOf('busy-job', { waitingForTracking: false });
     vi.mocked(apiClient.get).mockRejectedValueOnce(notFound());
 
-    renderHook(() => useSharedAdvancedExport(PROJECT), { wrapper });
+    const { rerender } = renderHook(() => useSharedAdvancedExport(PROJECT), {
+      wrapper,
+    });
 
     await waitFor(() => {
       expect(toast.error).toHaveBeenCalledWith(
@@ -952,6 +957,9 @@ describe('a job the backend lost to a restart', () => {
       'busy-job'
     );
 
+    // The mocked context does not re-render on write; the real one would,
+    // and the button reads the export flag of the latest render.
+    rerender();
     vi.mocked(apiClient.post).mockResolvedValueOnce(
       postAnswer({ jobId: 'again-job' })
     );

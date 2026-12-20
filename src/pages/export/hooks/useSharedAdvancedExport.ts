@@ -593,16 +593,18 @@ export const useSharedAdvancedExport = (
     }
   }, [projectName, currentProjectName]);
 
-  // Initialize from persisted state on mount
+  // Initialize from persisted state on mount, once per project. The effect
+  // re-runs whenever `checkResumedExportStatus` changes, which is on every
+  // new `currentJob`; restoring again then re-applied the stored state, whose
+  // new job object changed `currentJob` again: a render loop for as long as
+  // a running export's state was stored.
+  const restoredProject = useRef<string | null>(null);
   useEffect(() => {
     if (!projectId) return;
 
-    // Prevent multiple restorations
-    let hasRestored = false;
-
     const restore = () => {
-      if (hasRestored) return;
-      hasRestored = true;
+      if (restoredProject.current === projectId) return;
+      restoredProject.current = projectId;
 
       // Load downloaded jobs from localStorage
       const persistedDownloaded = getDownloadedJobs();
