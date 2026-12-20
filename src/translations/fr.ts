@@ -1634,6 +1634,11 @@ export default {
     imagesDeleted_other: '{{count}} images supprimées',
   },
   export: {
+    lostJob:
+      'Le serveur ne connaît plus cet export : il a très probablement été interrompu par un redémarrage.',
+    lostJobRestarted:
+      'Le serveur a redémarré pendant que cet export attendait le suivi des vidéos ; il a été relancé avec les mêmes paramètres.',
+    startAgain: 'Relancer',
     // Neurite-only metric controls.
     neuriteMetrics: {
       title: 'Métriques des neurites',

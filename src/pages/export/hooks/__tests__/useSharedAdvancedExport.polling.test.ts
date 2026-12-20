@@ -84,13 +84,15 @@ vi.mock('sonner', () => ({
     loading: vi.fn(() => 'tid'),
     dismiss: vi.fn(),
     warning: vi.fn(),
+    info: vi.fn(),
   },
 }));
 
 // `vi.mock` factories are hoisted above every top-level binding, so the spy
 // has to be created by `vi.hoisted` to exist by the time the factory runs.
-const { clearExportState } = vi.hoisted(() => ({
+const { clearExportState, getJobRequest } = vi.hoisted(() => ({
   clearExportState: vi.fn(),
+  getJobRequest: vi.fn(),
 }));
 vi.mock('@/lib/exportStateManager', () => ({
   default: class {
@@ -98,6 +100,10 @@ vi.mock('@/lib/exportStateManager', () => ({
     static saveExportState = vi.fn();
     static saveExportStateThrottled = vi.fn();
     static clearExportState = clearExportState;
+    static saveJobRequest = vi.fn();
+    static getJobRequest = getJobRequest;
+    static setJobWaitingForTracking = vi.fn();
+    static clearJobRequest = vi.fn();
     static deduplicateRequest = vi.fn(
       async (_: string, fn: () => Promise<unknown>) => fn()
     );
@@ -118,8 +124,12 @@ vi.mock('@/lib/api', () => ({
 // ---- imports after mocks --------------------------------------------------
 
 import { ExportProvider } from '@/contexts/ExportContext';
-import { useSharedAdvancedExport } from '../useSharedAdvancedExport';
+import {
+  useSharedAdvancedExport,
+  resetLostExportJobsForTests,
+} from '../useSharedAdvancedExport';
 import apiClient from '@/lib/api';
+import ExportStateManager from '@/lib/exportStateManager';
 import { toast } from 'sonner';
 
 const wrapper: React.FC<{ children: React.ReactNode }> = ({ children }) =>
@@ -142,11 +152,13 @@ const axiosOk = (data: unknown): AxiosResponse<unknown> => ({
 });
 
 beforeEach(() => {
+  resetLostExportJobsForTests();
   vi.clearAllMocks();
   vi.useFakeTimers();
   vi.mocked(localStorage.getItem).mockReturnValue(null);
   vi.mocked(localStorage.setItem).mockImplementation(() => {});
   vi.mocked(localStorage.removeItem).mockImplementation(() => {});
+  getJobRequest.mockReturnValue(null);
 });
 
 afterEach(() => {
@@ -196,7 +208,7 @@ describe('useSharedAdvancedExport – polling a job the server has forgotten', (
 
     await tick(3);
 
-    expect(clearExportState).toHaveBeenCalledWith(PROJECT);
+    expect(clearExportState).toHaveBeenCalledWith(PROJECT, 'job-lost');
     unmount();
   });
 
@@ -209,6 +221,77 @@ describe('useSharedAdvancedExport – polling a job the server has forgotten', (
     await tick(5);
 
     expect(vi.mocked(apiClient.get).mock.calls.length).toBe(callsAtGiveUp);
+    unmount();
+  });
+
+  it('a job lost while it waited for tracking is started again instead', async () => {
+    const { result, unmount } = await startExporting();
+    getJobRequest.mockImplementation((_p: string, jobId: string) =>
+      jobId === 'job-lost'
+        ? {
+            jobId,
+            options: { includeDocumentation: true },
+            waitingForTracking: true,
+            waitingSeenAt: Date.now(),
+          }
+        : null
+    );
+    vi.mocked(apiClient.get).mockRejectedValue(httpError(404));
+    vi.mocked(apiClient.post).mockResolvedValueOnce(
+      axiosOk({ jobId: 'job-again' })
+    );
+
+    await tick(3);
+
+    expect(apiClient.post).toHaveBeenLastCalledWith(
+      `/projects/${PROJECT}/export`,
+      { options: { includeDocumentation: true }, projectName: undefined }
+    );
+    expect(result.current.isExporting).toBe(true);
+    expect(result.current.currentJob?.id).toBe('job-again');
+    unmount();
+  });
+
+  it('while the restart is being sent, the lost job is never saved as the running one', async () => {
+    // Saved, a restore that ran before the new id arrived would act on the
+    // lost id, find it gone again, and fail the export being started.
+    const { result, unmount } = await startExporting();
+    getJobRequest.mockImplementation((_p: string, jobId: string) =>
+      jobId === 'job-lost'
+        ? {
+            jobId,
+            options: {},
+            waitingForTracking: true,
+            waitingSeenAt: Date.now(),
+          }
+        : null
+    );
+    vi.mocked(apiClient.get).mockRejectedValue(httpError(404));
+    let answer: (value: unknown) => void = () => {};
+    vi.mocked(apiClient.post).mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          answer = resolve;
+        }) as never
+    );
+
+    await tick(3); // lost; the restart's POST is out
+    const lostAt = Math.max(...clearExportState.mock.invocationCallOrder);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+
+    const saves = vi.mocked(ExportStateManager.saveExportStateThrottled).mock;
+    const savedLostLater = saves.calls.some(
+      ([, state], i) =>
+        state.jobId === 'job-lost' && saves.invocationCallOrder[i] > lostAt
+    );
+    expect(savedLostLater).toBe(false);
+
+    await act(async () => {
+      answer(axiosOk({ jobId: 'job-again' }));
+    });
+    expect(result.current.currentJob?.id).toBe('job-again');
     unmount();
   });
 

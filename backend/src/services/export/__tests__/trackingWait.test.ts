@@ -5,7 +5,7 @@
  * for ever.
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const { readTrackingDebts, imageFindMany, logWarn } = vi.hoisted(() => ({
   readTrackingDebts: vi.fn(),
@@ -25,10 +25,15 @@ vi.mock('../../../db/prismaClient', () => ({
 import {
   ExportTrackingTimeoutError,
   exportedContainerIds,
+  watchTrackingChanges,
   trackingStillOwedWarning,
   videosOwingTracking,
   waitForExportTracking,
 } from '../trackingWait';
+import {
+  emitTrackingStateChange,
+  trackingListenerCount,
+} from '../../tracking/trackingEvents';
 
 type State = 'pending' | 'running' | 'failed';
 const debt = (containerId: string, state: State, name = `${containerId}.tif`) => ({
@@ -56,13 +61,13 @@ const run = (overrides: Partial<Parameters<typeof waitForExportTracking>[0]> = {
   // The clock moves by the poll; a test may replace what a sleep does.
   const pause =
     overrides.sleep ??
-    (async (ms: number) => {
+    (async (ms: number, _containerIds?: readonly string[]) => {
       clock += ms;
     });
-  const sleep = vi.fn(async (ms: number) => {
+  const sleep = vi.fn(async (ms: number, containerIds: readonly string[]) => {
     // A wait that never ends fails the test instead of hanging the runner.
     if (++sleeps > 100) throw new Error('the wait never ended');
-    await pause(ms);
+    await pause(ms, containerIds);
   });
   const resume = vi.fn();
   const onWaiting = vi.fn();
@@ -75,6 +80,8 @@ const run = (overrides: Partial<Parameters<typeof waitForExportTracking>[0]> = {
     resume,
     now: () => clock,
     pollMs: 5_000,
+    // A fixed interval unless a test asks for the back-off.
+    maxPollMs: 5_000,
     maxWaitMs: 60_000,
     ...overrides,
     sleep,
@@ -117,18 +124,56 @@ describe('waitForExportTracking', () => {
     ]);
   });
 
-  it('every look moves on a video that nothing else is moving', async () => {
+  it('the first look moves on a video that nothing else is moving, then once a minute', async () => {
     const t = table([debt('vid', 'pending'), debt('vid-2', 'running')]);
+    let clock = 0;
     let looks = 0;
     const { result, resume } = run({
-      sleep: async () => {
-        if (++looks === 2) t.rows = [];
+      now: () => clock,
+      resumeMs: 60_000,
+      maxWaitMs: 10 * 60_000,
+      sleep: async ms => {
+        clock += ms;
+        // Looks at 0, 5, ..., 60 s and 65 s; settled after that one.
+        if (++looks === 14) t.rows = [];
       },
     });
 
     await result;
 
+    // A kick runs the tracker's batch gate (every frame row of the video):
+    // at 0 s and at 60 s, not on each of the 14 looks.
     expect(resume.mock.calls).toEqual([['vid'], ['vid-2'], ['vid'], ['vid-2']]);
+  });
+
+  it('looks back off from the first interval to the longest one', async () => {
+    const t = table([debt('vid', 'running')]);
+    let looks = 0;
+    const { result, sleep } = run({
+      maxPollMs: 30_000,
+      maxWaitMs: 10 * 60_000,
+      sleep: async () => {
+        if (++looks === 6) t.rows = [];
+      },
+    });
+
+    await result;
+
+    expect(sleep.mock.calls.map(([ms]) => ms)).toEqual([
+      5_000, 10_000, 20_000, 30_000, 30_000, 30_000,
+    ]);
+  });
+
+  it('a sleep is told which videos may end it, and never runs past the deadline', async () => {
+    table([debt('vid', 'running'), debt('vid-2', 'pending')]);
+    const { result, sleep } = run({ maxPollMs: 30_000, deadline: 12_000 });
+
+    await expect(result).rejects.toBeInstanceOf(ExportTrackingTimeoutError);
+    // 5 s, then 7 s up to the deadline (not 10 s); the look at 12 s gives up.
+    expect(sleep.mock.calls).toEqual([
+      [5_000, ['vid', 'vid-2']],
+      [7_000, ['vid', 'vid-2']],
+    ]);
   });
 
   it('a tracking that failed does not hold the export, and is reported', async () => {
@@ -317,5 +362,150 @@ describe('one deadline for all the waits of a job', () => {
 
     await expect(result).rejects.toBeInstanceOf(ExportTrackingTimeoutError);
     expect(sleep).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('watchTrackingChanges', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('a sleep ends at once when a watched video changes state, not at the timeout', async () => {
+    vi.useFakeTimers();
+    const watch = watchTrackingChanges();
+    watch.beginRead();
+    let ended = false;
+    const sleeping = watch.sleep(30_000, ['vid']).then(() => {
+      ended = true;
+    });
+
+    emitTrackingStateChange('other', 'done');
+    await Promise.resolve();
+    expect(ended).toBe(false);
+
+    emitTrackingStateChange('vid', 'done');
+    await sleeping;
+    expect(ended).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+    watch.close();
+    expect(trackingListenerCount()).toBe(0);
+  });
+
+  it('a change between the read and the sleep is not missed', async () => {
+    vi.useFakeTimers();
+    const watch = watchTrackingChanges();
+    watch.beginRead();
+    // ... the debt table is read; meanwhile the pass settles:
+    emitTrackingStateChange('vid', 'done');
+    let ended = false;
+    void watch.sleep(30_000, ['vid']).then(() => {
+      ended = true;
+    });
+    await Promise.resolve();
+    expect(ended).toBe(true);
+    watch.close();
+  });
+
+  it('a sleep ends on the abort signal (the export was cancelled)', async () => {
+    vi.useFakeTimers();
+    const cancel = new AbortController();
+    const watch = watchTrackingChanges(cancel.signal);
+    watch.beginRead();
+    let ended = false;
+    const sleeping = watch.sleep(30_000, ['vid']).then(() => {
+      ended = true;
+    });
+    await Promise.resolve();
+    expect(ended).toBe(false);
+
+    cancel.abort();
+    await sleeping;
+    expect(ended).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+    watch.close();
+  });
+
+  it('ends at the timeout when nothing changes', async () => {
+    vi.useFakeTimers();
+    const watch = watchTrackingChanges();
+    watch.beginRead();
+    let ended = false;
+    const sleeping = watch.sleep(30_000, ['vid']).then(() => {
+      ended = true;
+    });
+
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(ended).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await sleeping;
+    expect(ended).toBe(true);
+    watch.close();
+    expect(trackingListenerCount()).toBe(0);
+  });
+});
+
+describe('waitForExportTracking with its own sleep', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('a pass that settles while the table is read ends the wait without a sleep', async () => {
+    vi.useFakeTimers();
+    let reads = 0;
+    readTrackingDebts.mockImplementation(async () => {
+      reads += 1;
+      if (reads === 1) return [debt('vid', 'running')]; // the gate
+      if (reads === 2) {
+        // Settled between this read and the sleep after it.
+        emitTrackingStateChange('vid', 'done');
+        return [debt('vid', 'running')];
+      }
+      return [];
+    });
+    let settled = false;
+    const waiting = waitForExportTracking({
+      projectId: 'proj',
+      selectedImageIds: undefined,
+      checkCancellation: () => {},
+      onWaiting: () => {},
+      resume: () => {},
+    }).then(r => {
+      settled = true;
+      return r;
+    });
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(settled).toBe(true);
+    await expect(waiting).resolves.toEqual({ waited: true, failed: [] });
+    // The wait stopped listening.
+    expect(trackingListenerCount()).toBe(0);
+  });
+
+  it('a cancelled export stops sleeping at once, not at the next poll', async () => {
+    vi.useFakeTimers();
+    readTrackingDebts.mockResolvedValue([debt('vid', 'running')]);
+    const cancel = new AbortController();
+    const cancelled = new Error('cancelled');
+    const waiting = waitForExportTracking({
+      projectId: 'proj',
+      selectedImageIds: undefined,
+      signal: cancel.signal,
+      checkCancellation: () => {
+        if (cancel.signal.aborted) throw cancelled;
+      },
+      onWaiting: () => {},
+      resume: () => {},
+    });
+    const outcome = waiting.catch(e => e);
+    await vi.advanceTimersByTimeAsync(0); // first look done, asleep
+
+    cancel.abort();
+    await vi.advanceTimersByTimeAsync(0);
+
+    await expect(outcome).resolves.toBe(cancelled);
+    expect(trackingListenerCount()).toBe(0);
   });
 });

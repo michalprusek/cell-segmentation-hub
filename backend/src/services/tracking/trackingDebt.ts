@@ -41,6 +41,7 @@ import {
   type VideoTrackingStateData,
 } from '../../types/websocket';
 import { FILOPODIA_PROJECT_TYPE } from './filopodiaPolygons';
+import { emitTrackingStateChange } from './trackingEvents';
 
 export type TrackingState = 'pending' | 'running' | 'failed';
 
@@ -76,6 +77,8 @@ async function announce(
   containerId: string,
   state: VideoTrackingStateData['state']
 ): Promise<void> {
+  // An export waiting in this process wakes on it (trackingEvents.ts).
+  emitTrackingStateChange(containerId, state);
   try {
     const container = await prisma.image.findUnique({
       where: { id: containerId },

@@ -104,6 +104,7 @@ vi.mock('sonner', () => ({
     loading: vi.fn(() => 'tid'),
     dismiss: vi.fn(),
     warning: vi.fn(),
+    info: vi.fn(),
   },
 }));
 
@@ -113,6 +114,10 @@ vi.mock('@/lib/exportStateManager', () => ({
     static saveExportState = vi.fn();
     static saveExportStateThrottled = vi.fn();
     static clearExportState = vi.fn();
+    static saveJobRequest = vi.fn();
+    static getJobRequest = vi.fn(() => null);
+    static setJobWaitingForTracking = vi.fn();
+    static clearJobRequest = vi.fn();
     static deduplicateRequest = vi.fn(
       async (_: string, fn: () => Promise<unknown>) => fn()
     );
@@ -152,7 +157,10 @@ vi.mock('@/lib/retryUtils', async importOriginal => {
 
 // ── imports (after mocks) ─────────────────────────────────────────────────────
 
-import { useSharedAdvancedExport } from '../useSharedAdvancedExport';
+import {
+  useSharedAdvancedExport,
+  resetLostExportJobsForTests,
+} from '../useSharedAdvancedExport';
 import apiClient from '@/lib/api';
 import ExportStateManager from '@/lib/exportStateManager';
 import { toast } from 'sonner';
@@ -168,6 +176,12 @@ const statusAnswer = (
   data: unknown
 ): Awaited<ReturnType<typeof apiClient.get>> =>
   ({ data }) as Awaited<ReturnType<typeof apiClient.get>>;
+
+/** A start answer as `apiClient.post` resolves it. */
+const postAnswer = (
+  data: unknown
+): Awaited<ReturnType<typeof apiClient.post>> =>
+  ({ data }) as Awaited<ReturnType<typeof apiClient.post>>;
 
 /** Passthrough wrapper; ExportContext is mocked above. */
 const wrapper: React.FC<{ children: React.ReactNode }> = ({ children }) =>
@@ -224,6 +238,7 @@ async function waitForSocketHandler(event: string) {
 // ── setup ─────────────────────────────────────────────────────────────────────
 
 beforeEach(() => {
+  resetLostExportJobsForTests();
   vi.clearAllMocks();
   mockExportStateMap.clear();
   (mockSocket.on as ReturnType<typeof vi.fn>).mockImplementation(() => {});
@@ -522,7 +537,10 @@ describe('WS export:failed', () => {
     const state = mockExportStateMap.get(PROJECT);
     expect(state?.isExporting).toBe(false);
     expect(state?.exportStatus as string).toContain('Disk full');
-    expect(ExportStateManager.clearExportState).toHaveBeenCalledWith(PROJECT);
+    expect(ExportStateManager.clearExportState).toHaveBeenCalledWith(
+      PROJECT,
+      'job-f1'
+    );
     unmount();
   });
 
@@ -555,7 +573,10 @@ describe('WS export:cancelled', () => {
     expect(state?.currentJob).toBeNull();
     expect(state?.isCancelling).toBe(false);
     expect(state?.isExporting).toBe(false);
-    expect(ExportStateManager.clearExportState).toHaveBeenCalledWith(PROJECT);
+    expect(ExportStateManager.clearExportState).toHaveBeenCalledWith(
+      PROJECT,
+      'job-can1'
+    );
     unmount();
   });
 
@@ -658,7 +679,10 @@ describe('resume on mount', () => {
     renderHook(() => useSharedAdvancedExport(PROJECT), { wrapper });
 
     await waitFor(() => {
-      expect(ExportStateManager.clearExportState).toHaveBeenCalledWith(PROJECT);
+      expect(ExportStateManager.clearExportState).toHaveBeenCalledWith(
+      PROJECT,
+      'fail-resume-job'
+    );
     });
     expect(mockExportStateMap.get(PROJECT)?.isExporting).toBe(false);
   });
@@ -733,7 +757,9 @@ describe('resume on mount', () => {
     });
   });
 
-  it('network error while resuming → resets isExporting', async () => {
+  it('network error while resuming → keeps the job; the status poll decides', async () => {
+    // A blip, or a 5xx while the backend restarts, says nothing about the
+    // job. Dropping it here forgot exports the server was still running.
     vi.mocked(ExportStateManager.getExportState).mockReturnValue({
       projectId: PROJECT,
       jobId: 'error-resume-job',
@@ -746,8 +772,20 @@ describe('resume on mount', () => {
     renderHook(() => useSharedAdvancedExport(PROJECT), { wrapper });
 
     await waitFor(() => {
-      expect(mockExportStateMap.get(PROJECT)?.isExporting).toBe(false);
+      expect(apiClient.get).toHaveBeenCalledWith(
+        `/projects/${PROJECT}/export/error-resume-job/status`
+      );
     });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(mockExportStateMap.get(PROJECT)?.isExporting).toBe(true);
+    expect(mockExportStateMap.get(PROJECT)?.currentJob).toMatchObject({
+      id: 'error-resume-job',
+    });
+    // (clearExportState is called once at mount by the persist effect, which
+    // sees the context before the restore lands; the mocked context never
+    // re-renders to save it again, so it is not asserted here.)
   });
 
   it('stale "downloading" state → cleared and presented as completed-ready-to-download', async () => {
@@ -788,6 +826,195 @@ describe('resume on mount', () => {
     await waitFor(() => {
       expect(ExportStateManager.clearExportState).toHaveBeenCalledWith(PROJECT);
     });
+  });
+});
+
+// ── a job the backend lost (restart) ──────────────────────────────────────────
+
+describe('a job the backend lost to a restart', () => {
+  const notFound = () =>
+    Object.assign(new Error('HTTP 404'), { response: { status: 404 } });
+  // Read once, as after a reload: handleLostJob clears it, and a restore that
+  // runs again (the hook re-renders when it starts the new job) finds nothing.
+  const persisted = (jobId: string) =>
+    vi
+      .mocked(ExportStateManager.getExportState)
+      .mockReturnValue(null)
+      .mockReturnValueOnce({
+        projectId: PROJECT,
+        jobId,
+        status: 'exporting',
+        progress: 0,
+        startedAt: Date.now(),
+      } as any);
+  const requestOf = (
+    jobId: string,
+    extra: Record<string, unknown> = {}
+  ): void => {
+    vi.mocked(ExportStateManager.getJobRequest).mockImplementation(
+      (_projectId: string, id: string) =>
+        id === jobId
+          ? ({
+              jobId,
+              options: { selectedImageIds: ['f1'], includeDocumentation: true },
+              projectName: 'Films',
+              ...extra,
+            } as any)
+          : null
+    );
+  };
+
+  afterEach(() => {
+    vi.mocked(ExportStateManager.getJobRequest).mockImplementation(() => null);
+  });
+
+  it('one that was waiting for tracking is started again with the same options, once', async () => {
+    persisted('lost-job');
+    requestOf('lost-job', {
+      waitingForTracking: true,
+      waitingSeenAt: Date.now(),
+    });
+    vi.mocked(apiClient.get).mockRejectedValueOnce(notFound());
+    vi.mocked(apiClient.post).mockResolvedValueOnce(
+      postAnswer({ jobId: 'new-job' })
+    );
+
+    renderHook(() => useSharedAdvancedExport(PROJECT), { wrapper });
+
+    await waitFor(() => {
+      expect(apiClient.post).toHaveBeenCalledWith(
+        `/projects/${PROJECT}/export`,
+        {
+          options: { selectedImageIds: ['f1'], includeDocumentation: true },
+          projectName: 'Films',
+        }
+      );
+    });
+    await waitFor(() => {
+      expect(ExportStateManager.saveJobRequest).toHaveBeenCalledWith(PROJECT, {
+        jobId: 'new-job',
+        options: { selectedImageIds: ['f1'], includeDocumentation: true },
+        projectName: 'Films',
+        // So that losing the new one does not start it yet again.
+        resubmittedFrom: 'lost-job',
+      });
+    });
+    expect(toast.info).toHaveBeenCalledWith('export.lostJobRestarted', {
+      duration: 12000,
+    });
+    expect(ExportStateManager.clearJobRequest).toHaveBeenCalledWith(
+      PROJECT,
+      'lost-job'
+    );
+    expect(mockExportStateMap.get(PROJECT)).toMatchObject({
+      isExporting: true,
+      currentJob: { id: 'new-job' },
+    });
+  });
+
+  it('an automatic restart lost again is not started a third time', async () => {
+    persisted('restarted-job');
+    requestOf('restarted-job', {
+      waitingForTracking: true,
+      waitingSeenAt: Date.now(),
+      resubmittedFrom: 'lost-job',
+    });
+    vi.mocked(apiClient.get).mockRejectedValueOnce(notFound());
+
+    renderHook(() => useSharedAdvancedExport(PROJECT), { wrapper });
+
+    await waitFor(() => {
+      expect(mockExportStateMap.get(PROJECT)?.isExporting).toBe(false);
+    });
+    expect(apiClient.post).not.toHaveBeenCalled();
+    expect(mockExportStateMap.get(PROJECT)?.exportStatus).toBe(
+      'Export failed: export.lostJob'
+    );
+  });
+
+  it('one that had started reading data fails, with a one-click restart', async () => {
+    // It may have been what brought the backend down: not restarted unasked.
+    persisted('busy-job');
+    requestOf('busy-job', { waitingForTracking: false });
+    vi.mocked(apiClient.get).mockRejectedValueOnce(notFound());
+
+    const { rerender } = renderHook(() => useSharedAdvancedExport(PROJECT), {
+      wrapper,
+    });
+
+    await waitFor(() => {
+      expect(toast.error).toHaveBeenCalledWith(
+        'export.lostJob',
+        expect.objectContaining({
+          action: expect.objectContaining({ label: 'export.startAgain' }),
+        })
+      );
+    });
+    expect(apiClient.post).not.toHaveBeenCalled();
+    expect(mockExportStateMap.get(PROJECT)?.isExporting).toBe(false);
+    expect(ExportStateManager.clearExportState).toHaveBeenCalledWith(
+      PROJECT,
+      'busy-job'
+    );
+
+    // The mocked context does not re-render on write; the real one would,
+    // and the button reads the export flag of the latest render.
+    rerender();
+    vi.mocked(apiClient.post).mockResolvedValueOnce(
+      postAnswer({ jobId: 'again-job' })
+    );
+    const [, opts] = vi.mocked(toast.error).mock.calls[0] as unknown as [
+      string,
+      { action: { onClick: () => void } },
+    ];
+    await act(async () => {
+      opts.action.onClick();
+    });
+
+    await waitFor(() => {
+      expect(apiClient.post).toHaveBeenCalledWith(
+        `/projects/${PROJECT}/export`,
+        {
+          options: { selectedImageIds: ['f1'], includeDocumentation: true },
+          projectName: 'Films',
+        }
+      );
+    });
+  });
+
+  it('one this page knows nothing about ends as failed, without a restart', async () => {
+    persisted('unknown-job');
+    vi.mocked(apiClient.get).mockRejectedValueOnce(notFound());
+
+    renderHook(() => useSharedAdvancedExport(PROJECT), { wrapper });
+
+    await waitFor(() => {
+      expect(mockExportStateMap.get(PROJECT)?.isExporting).toBe(false);
+    });
+    expect(mockExportStateMap.get(PROJECT)?.exportStatus).toBe(
+      'Export failed: export.lostJob'
+    );
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(apiClient.post).not.toHaveBeenCalled();
+  });
+
+  it('a progress event records whether the job waits for tracking, once per change', async () => {
+    const { unmount } = hookWithActiveJob('job-w');
+    const handler = await waitForSocketHandler('export:progress');
+
+    await act(async () => {
+      handler({ jobId: 'job-w', progress: 0, stage: 'tracking' });
+      handler({ jobId: 'job-w', progress: 0, stage: 'tracking' });
+      handler({ jobId: 'job-w', progress: 12, stage: 'images' });
+    });
+
+    expect(
+      vi.mocked(ExportStateManager.setJobWaitingForTracking).mock.calls
+    ).toEqual([
+      [PROJECT, 'job-w', true],
+      [PROJECT, 'job-w', false],
+    ]);
+    unmount();
   });
 });
 
@@ -1133,11 +1360,28 @@ describe('state persistence effect', () => {
     unmount();
   });
 
-  it('clears persisted state when neither exporting nor downloading', () => {
+  it('knowing no job (a first render), clears nothing: the state may be another job’s', () => {
     const { unmount } = renderHook(() => useSharedAdvancedExport(PROJECT), {
       wrapper,
     });
-    expect(ExportStateManager.clearExportState).toHaveBeenCalled();
+    expect(ExportStateManager.clearExportState).not.toHaveBeenCalled();
+    unmount();
+  });
+
+  it('clears the state of the job it knew once that job is neither exporting nor downloading', () => {
+    mockExportStateMap.set(PROJECT, {
+      isExporting: false,
+      isDownloading: false,
+      currentJob: { id: 'ended-job', status: 'failed', progress: 0 },
+      completedJobId: null,
+    });
+    const { unmount } = renderHook(() => useSharedAdvancedExport(PROJECT), {
+      wrapper,
+    });
+    expect(ExportStateManager.clearExportState).toHaveBeenCalledWith(
+      PROJECT,
+      'ended-job'
+    );
     unmount();
   });
 });

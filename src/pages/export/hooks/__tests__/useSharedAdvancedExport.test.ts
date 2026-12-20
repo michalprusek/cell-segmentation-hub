@@ -96,6 +96,10 @@ vi.mock('@/lib/exportStateManager', () => ({
     static saveExportState = vi.fn();
     static saveExportStateThrottled = vi.fn();
     static clearExportState = vi.fn();
+    static saveJobRequest = vi.fn();
+    static getJobRequest = vi.fn(() => null);
+    static setJobWaitingForTracking = vi.fn();
+    static clearJobRequest = vi.fn();
     static deduplicateRequest = vi.fn(
       async (_: string, fn: () => Promise<unknown>) => fn()
     );

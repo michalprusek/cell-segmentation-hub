@@ -171,8 +171,14 @@ export const FILE_LIMITS = {
  * Cache and storage configurations
  */
 export const STORAGE = {
-  /** Export state expiration time (2 hours) */
+  /** Export state expiration time (2 hours): a finished export's state. */
   EXPORT_STATE_EXPIRATION: 2 * 60 * 60 * 1000,
+  /** How long the state of an export still running is kept (24 hours): the
+   *  backend's own job TTL (`JOB_TTL_MS` in exportService.ts), past which no
+   *  job can be alive there. Shorter, and an export that waits long for
+   *  video tracking is forgotten by the page while the server still runs it;
+   *  whether a younger one is alive is the server's answer on restore. */
+  EXPORT_ACTIVE_STATE_EXPIRATION: 24 * 60 * 60 * 1000,
   /** Export state cleanup interval (30 minutes) */
   EXPORT_STATE_CLEANUP: 30 * 60 * 1000,
   /** Thumbnail cache duration (1 day) */

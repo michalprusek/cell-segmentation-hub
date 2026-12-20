@@ -283,6 +283,8 @@ export class ExportService {
     return this.exportJobs.get(jobId)?.status === 'cancelled';
   }
   private exportJobs: Map<string, ExportJob>;
+  /** Aborted by `cancelJob`: wakes the job's wait for tracking at once. */
+  private trackingWaitAborts = new Map<string, AbortController>();
   private cleanupInterval: NodeJS.Timeout | null = null;
   private readonly JOB_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
   private readonly MAX_JOBS = 1000; // Maximum number of jobs to keep in memory
@@ -533,21 +535,38 @@ export class ExportService {
       // more below): the job holds its user's single export slot meanwhile.
       const trackingDeadline = Date.now() + EXPORT_TRACKING_MAX_WAIT_MS;
       const settleTracking = async (): Promise<void> => {
-        const { failed } = await waitForExportTracking({
-          projectId,
-          selectedImageIds: options.selectedImageIds,
-          deadline: trackingDeadline,
-          checkCancellation,
-          onWaiting: videos => {
-            job.waitingForTracking = videos;
-            this.updateJobProgress(jobId, 0, 'tracking', {
-              current: 0,
-              total: videos.length,
-              currentItem: videos.map(v => v.name).join(', '),
-            });
-          },
-        });
-        delete job.waitingForTracking;
+        const abort = new AbortController();
+        this.trackingWaitAborts.set(jobId, abort);
+        let outcome: Awaited<ReturnType<typeof waitForExportTracking>>;
+        try {
+          outcome = await waitForExportTracking({
+            projectId,
+            selectedImageIds: options.selectedImageIds,
+            deadline: trackingDeadline,
+            signal: abort.signal,
+            checkCancellation,
+            onWaiting: videos => {
+              job.waitingForTracking = videos;
+              this.updateJobProgress(jobId, 0, 'tracking', {
+                current: 0,
+                total: videos.length,
+                currentItem: videos.map(v => v.name).join(', '),
+              });
+            },
+          });
+        } finally {
+          this.trackingWaitAborts.delete(jobId);
+          // Also when the wait throws (cancelled, or the export failed): the
+          // job's status must not keep saying it waits.
+          delete job.waitingForTracking;
+        }
+        const { waited, failed } = outcome;
+        if (waited) {
+          // The wait is over and the reading starts: said at once, so that a
+          // page does not take a job lost from here on for one lost while it
+          // waited (it restarts only those by itself).
+          this.updateJobProgress(jobId, 0);
+        }
         job.trackingFailed = failed.map(({ containerId, name }) => ({
           containerId,
           name,
@@ -2818,6 +2837,8 @@ export class ExportService {
       // Mark job as cancelled immediately
       job.status = 'cancelled';
       job.completedAt = new Date();
+      // A job waiting for tracking checks the cancellation when it wakes.
+      this.trackingWaitAborts.get(jobId)?.abort();
 
       void recordExportEvent({
         kind: 'project',

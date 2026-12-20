@@ -1612,6 +1612,11 @@ export default {
     imagesDeleted_other: '{{count}} obrázky smazány',
   },
   export: {
+    lostJob:
+      'Server o tomto exportu už neví, nejspíš ho přerušil restart.',
+    lostJobRestarted:
+      'Server se restartoval, zatímco export čekal na sledování videí; export byl spuštěn znovu se stejným nastavením.',
+    startAgain: 'Spustit znovu',
     // Neurite-only metric controls.
     neuriteMetrics: {
       title: 'Metriky neuritů',
@@ -4019,13 +4024,13 @@ export default {
       'Video, jehož sledování selhalo, nemá ID stop (ani rychlosti růstu mikrotubulů). Nová segmentace kteréhokoli jeho snímku spustí sledování znovu.',
     doneToast: 'Sledování videa {{name}} skončilo',
     failedToast: 'Sledování videa {{name}} selhalo: video nemá ID stop',
-    exportWaitStatus: 'Čeká se na dokončení sledování videa {{videos}}…',
+    exportWaitStatus: 'Čeká se na dokončení sledování: {{videos}}…',
     exportNoticeRunning:
-      'Sledování videa {{videos}} ještě neskončilo. Export na ně počká, aby obsahoval ID stop (a rychlosti růstu mikrotubulů).',
+      'Sledování ještě neskončilo: {{videos}}. Export na ně počká, aby obsahoval ID stop (a rychlosti růstu mikrotubulů).',
     exportNoticeFailed:
-      'Sledování videa {{videos}} selhalo: tato videa se exportují bez ID stop (a bez rychlostí růstu mikrotubulů).',
+      'Sledování selhalo: {{videos}}. Export pro ně nebude obsahovat ID stop (ani rychlosti růstu mikrotubulů).',
     exportFailedToast:
-      'Exportováno bez ID stop, protože jejich sledování selhalo: {{videos}}',
+      'Exportováno bez ID stop, protože sledování selhalo: {{videos}}',
   },
   admin: {
     navLabel: 'Administrace',
