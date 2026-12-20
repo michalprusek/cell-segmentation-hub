@@ -218,6 +218,10 @@ vi.mock('@/lib/exportStateManager', () => ({
     saveExportState: vi.fn(),
     saveExportStateThrottled: vi.fn(),
     clearExportState: vi.fn(),
+    saveJobRequest: vi.fn(),
+    getJobRequest: vi.fn(() => null),
+    setJobWaitingForTracking: vi.fn(),
+    clearJobRequest: vi.fn(),
     deduplicateRequest: vi.fn((_id: string, fn: () => unknown) => fn()),
   },
 }));

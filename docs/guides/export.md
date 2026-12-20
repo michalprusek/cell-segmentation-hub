@@ -65,8 +65,19 @@ The wait ends when every covered video is tracked, or failed:
 The state survives a backend restart: the backend looks for owed tracking
 every minute, the first time a minute after it starts, and runs a pass for each
 video that nothing is moving; a waiting export does the same for its videos
-every 5 s. Projects of other types, and videos with nothing owed, are exported
-without any wait.
+when it starts waiting and then once a minute. It reads the tracking state
+every 5 s at first, backing off to every 30 s, and a change of a covered
+video's tracking wakes it at once. Projects of other types, and videos with
+nothing owed, are exported without any wait.
+
+The export job itself lives in the backend's memory, so a restart loses it.
+The page then starts an export that was still **waiting for tracking** again,
+with the same settings, once (it had read no data yet, and the tracking it
+waited for is kept and resumed). An export lost after it started reading data
+ends as failed, with a **Start again** button that repeats it with the same
+settings. The page keeps following a running export for up to 24 hours (the
+backend's own job lifetime), across reloads, and asks the server whether the
+job is still alive rather than forgetting it after a fixed time.
 
 ---
 

@@ -23,9 +23,46 @@ interface StoredExportState {
   state: PersistedExportState;
 }
 
+/**
+ * What an export job was started with, kept apart from its progress state
+ * (written once per job, not on every progress tick), so that a job the
+ * backend lost to a restart can be started again with the same options.
+ */
+export interface ExportJobRequest {
+  jobId: string;
+  options: unknown;
+  projectName?: string;
+  /** The job was last seen waiting for video tracking, before it read any
+   *  data: losing it then cannot have been its own doing. */
+  waitingForTracking?: boolean;
+  /** This job is itself the automatic restart of that lost job. */
+  resubmittedFrom?: string;
+}
+
+interface StoredExportJobRequest {
+  timestamp: number;
+  request: ExportJobRequest;
+}
+
+const isActiveStatus = (status: PersistedExportState['status']): boolean =>
+  status === 'exporting' || status === 'processing';
+
 class ExportStateManager {
   private static readonly STORAGE_PREFIX = 'export-state-';
+  private static readonly REQUEST_PREFIX = 'export-request-';
   private static readonly EXPIRATION_TIME = STORAGE.EXPORT_STATE_EXPIRATION;
+  private static readonly ACTIVE_EXPIRATION_TIME =
+    STORAGE.EXPORT_ACTIVE_STATE_EXPIRATION;
+
+  /** Whether a stored state is too old to mean anything. An export still
+   *  running is kept as long as the backend can hold its job: the server,
+   *  asked on restore, says whether it still does. */
+  private static isExpired(stored: StoredExportState, now: number): boolean {
+    const limit = isActiveStatus(stored.state?.status)
+      ? this.ACTIVE_EXPIRATION_TIME
+      : this.EXPIRATION_TIME;
+    return now - stored.timestamp > limit;
+  }
   private static readonly CLEANUP_INTERVAL = STORAGE.EXPORT_STATE_CLEANUP;
   private static cleanupTimer: NodeJS.Timeout | null = null;
   private static throttledSaves: Map<string, NodeJS.Timeout> = new Map();
@@ -159,7 +196,8 @@ class ExportStateManager {
 
   /**
    * Get export state from localStorage
-   * Returns null if not found or expired (older than 2 hours)
+   * Returns null if not found or expired (a running export's state after 24
+   * hours, any other after 2 hours)
    * @param projectId - Unique identifier for the project
    * @returns Export state if valid, null otherwise
    * @example
@@ -173,10 +211,10 @@ class ExportStateManager {
       const stored = localStorage.getItem(this.getStorageKey(projectId));
       if (!stored) return null;
 
-      const { timestamp, state } = JSON.parse(stored) as StoredExportState;
+      const parsed = JSON.parse(stored) as StoredExportState;
+      const { timestamp, state } = parsed;
 
-      // Check if expired (2 hours)
-      if (Date.now() - timestamp > this.EXPIRATION_TIME) {
+      if (this.isExpired(parsed, Date.now())) {
         this.clearExportState(projectId);
         logger.debug('Export state expired and cleared', { projectId });
         return null;
@@ -211,6 +249,65 @@ class ExportStateManager {
       logger.debug('Export state cleared', { projectId });
     } catch (error) {
       logger.warn('Failed to clear export state:', error);
+    }
+  }
+
+  /**
+   * Keep what the project's current export job was started with (one per
+   * project: a new job replaces it).
+   */
+  static saveJobRequest(projectId: string, request: ExportJobRequest): void {
+    try {
+      const stored: StoredExportJobRequest = { timestamp: Date.now(), request };
+      localStorage.setItem(
+        `${this.REQUEST_PREFIX}${projectId}`,
+        JSON.stringify(stored)
+      );
+    } catch (error) {
+      logger.warn('Failed to save export job request:', error);
+    }
+  }
+
+  /** What the job `jobId` was started with, or null when it is not the
+   *  project's current job, is unknown, or older than any live job can be. */
+  static getJobRequest(
+    projectId: string,
+    jobId: string
+  ): ExportJobRequest | null {
+    try {
+      const stored = localStorage.getItem(`${this.REQUEST_PREFIX}${projectId}`);
+      if (!stored) return null;
+      const { timestamp, request } = JSON.parse(
+        stored
+      ) as StoredExportJobRequest;
+      if (Date.now() - timestamp > this.ACTIVE_EXPIRATION_TIME) {
+        this.clearJobRequest(projectId);
+        return null;
+      }
+      return request?.jobId === jobId ? request : null;
+    } catch (error) {
+      logger.warn('Failed to load export job request:', error);
+      return null;
+    }
+  }
+
+  /** Records whether the job `jobId` is waiting for video tracking. Writes
+   *  only when that changes. */
+  static setJobWaitingForTracking(
+    projectId: string,
+    jobId: string,
+    waiting: boolean
+  ): void {
+    const request = this.getJobRequest(projectId, jobId);
+    if (!request || Boolean(request.waitingForTracking) === waiting) return;
+    this.saveJobRequest(projectId, { ...request, waitingForTracking: waiting });
+  }
+
+  static clearJobRequest(projectId: string): void {
+    try {
+      localStorage.removeItem(`${this.REQUEST_PREFIX}${projectId}`);
+    } catch (error) {
+      logger.warn('Failed to clear export job request:', error);
     }
   }
 
@@ -260,12 +357,25 @@ class ExportStateManager {
           const stored = localStorage.getItem(key);
           if (stored) {
             try {
-              const { timestamp } = JSON.parse(stored) as StoredExportState;
-              if (now - timestamp > this.EXPIRATION_TIME) {
+              if (this.isExpired(JSON.parse(stored) as StoredExportState, now)) {
                 itemsToRemove.push(key);
               }
             } catch {
               // Invalid data, remove it
+              itemsToRemove.push(key);
+            }
+          }
+        } else if (key.startsWith(this.REQUEST_PREFIX)) {
+          const stored = localStorage.getItem(key);
+          if (stored) {
+            try {
+              const { timestamp } = JSON.parse(
+                stored
+              ) as StoredExportJobRequest;
+              if (now - timestamp > this.ACTIVE_EXPIRATION_TIME) {
+                itemsToRemove.push(key);
+              }
+            } catch {
               itemsToRemove.push(key);
             }
           }

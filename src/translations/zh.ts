@@ -1504,6 +1504,11 @@ export default {
     imagesDeleted_other: '已删除 {{count}} 张图片',
   },
   export: {
+    lostJob:
+      '服务器已不再知道此导出：它很可能因重启而中断。',
+    lostJobRestarted:
+      '服务器在此导出等待视频跟踪时重启；已使用相同设置重新开始导出。',
+    startAgain: '重新开始',
     // Neurite-only metric controls.
     neuriteMetrics: {
       title: '神经突指标',

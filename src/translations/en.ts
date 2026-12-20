@@ -1607,6 +1607,11 @@ export default {
     imagesDeleted_other: '{{count}} images deleted',
   },
   export: {
+    lostJob:
+      'The server no longer knows about this export: it was most likely interrupted by a restart.',
+    lostJobRestarted:
+      'The server was restarted while this export waited for video tracking; it has been started again with the same settings.',
+    startAgain: 'Start again',
     // Microtubule-only metric controls.
     // Neurite-only metric controls.
     neuriteMetrics: {

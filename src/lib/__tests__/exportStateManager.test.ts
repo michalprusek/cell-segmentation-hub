@@ -27,6 +27,8 @@ const makeState = (
   ...overrides,
 });
 
+const HOUR = 60 * 60 * 1000;
+
 // Real localStorage backed by a plain object so Object.keys() enumerates keys.
 let store: Record<string, string>;
 
@@ -143,12 +145,39 @@ describe('ExportStateManager', () => {
     it('returns null and removes storage entry when state has expired', () => {
       const storageKey = 'export-state-proj-1';
       store[storageKey] = JSON.stringify({
-        timestamp: Date.now() - 3 * 60 * 60 * 1000,
+        // Past the backend's 24 h job TTL: no running job can be alive.
+        timestamp: Date.now() - 25 * HOUR,
         state: makeState(),
       });
 
       expect(ExportStateManager.getExportState('proj-1')).toBeNull();
       expect(store[storageKey]).toBeUndefined();
+    });
+
+    it('keeps a running export past 2 h: one waiting long for tracking is still alive on the server', () => {
+      store['export-state-proj-1'] = JSON.stringify({
+        timestamp: Date.now() - 3 * HOUR,
+        state: makeState({ status: 'exporting' }),
+      });
+      store['export-state-proj-2'] = JSON.stringify({
+        timestamp: Date.now() - 23 * HOUR,
+        state: makeState({ projectId: 'proj-2', status: 'processing' }),
+      });
+
+      expect(ExportStateManager.getExportState('proj-1')?.jobId).toBe('job-1');
+      expect(ExportStateManager.getExportState('proj-2')?.status).toBe(
+        'processing'
+      );
+    });
+
+    it('still drops a finished export’s download state after 2 h', () => {
+      store['export-state-proj-1'] = JSON.stringify({
+        timestamp: Date.now() - 3 * HOUR,
+        state: makeState({ status: 'downloading' }),
+      });
+
+      expect(ExportStateManager.getExportState('proj-1')).toBeNull();
+      expect(store['export-state-proj-1']).toBeUndefined();
     });
 
     it('populates startedAt from the stored timestamp when startedAt is falsy', () => {
@@ -333,8 +362,13 @@ describe('ExportStateManager', () => {
   describe('cleanupExpiredStates', () => {
     it('removes expired entries and returns the count', () => {
       store['export-state-old-proj'] = JSON.stringify({
-        timestamp: Date.now() - 3 * 60 * 60 * 1000,
+        timestamp: Date.now() - 25 * HOUR,
         state: makeState({ projectId: 'old-proj' }),
+      });
+      // A running export 3 h old is not expired (see getExportState).
+      store['export-state-waiting-proj'] = JSON.stringify({
+        timestamp: Date.now() - 3 * HOUR,
+        state: makeState({ projectId: 'waiting-proj' }),
       });
       ExportStateManager.saveExportState(
         'fresh-proj',
@@ -344,6 +378,7 @@ describe('ExportStateManager', () => {
       const count = ExportStateManager.cleanupExpiredStates();
       expect(count).toBe(1);
       expect(store['export-state-old-proj']).toBeUndefined();
+      expect(store['export-state-waiting-proj']).toBeDefined();
       expect(store['export-state-fresh-proj']).toBeDefined();
     });
 
@@ -475,7 +510,7 @@ describe('ExportStateManager', () => {
 
     it('excludes expired states', () => {
       store['export-state-old'] = JSON.stringify({
-        timestamp: Date.now() - 3 * 60 * 60 * 1000,
+        timestamp: Date.now() - 25 * HOUR,
         state: makeState({ projectId: 'old' }),
       });
       ExportStateManager.saveExportState(
@@ -505,6 +540,76 @@ describe('ExportStateManager', () => {
     it('does not throw when called with no active timer', () => {
       expect(() => ExportStateManager.cleanup()).not.toThrow();
       expect(() => ExportStateManager.cleanup()).not.toThrow();
+    });
+  });
+
+  describe('job requests (what a job was started with)', () => {
+    const request = {
+      jobId: 'job-1',
+      options: { selectedImageIds: ['a'], includeDocumentation: true },
+      projectName: 'Films',
+    };
+
+    it('returns the request of the job asked for, and nothing for another job', () => {
+      ExportStateManager.saveJobRequest('proj-1', request);
+
+      expect(ExportStateManager.getJobRequest('proj-1', 'job-1')).toEqual(
+        request
+      );
+      expect(ExportStateManager.getJobRequest('proj-1', 'job-2')).toBeNull();
+      expect(ExportStateManager.getJobRequest('proj-2', 'job-1')).toBeNull();
+    });
+
+    it('records whether the job waits for tracking, writing only on a change', () => {
+      ExportStateManager.saveJobRequest('proj-1', request);
+      let writes = 0;
+      installLocalStorageWithSetItem((key, val) => {
+        writes += 1;
+        store[key] = val;
+      });
+
+      ExportStateManager.setJobWaitingForTracking('proj-1', 'job-1', true);
+      ExportStateManager.setJobWaitingForTracking('proj-1', 'job-1', true);
+      // Another job's progress changes nothing.
+      ExportStateManager.setJobWaitingForTracking('proj-1', 'job-9', false);
+
+      expect(
+        ExportStateManager.getJobRequest('proj-1', 'job-1')?.waitingForTracking
+      ).toBe(true);
+      expect(writes).toBe(1);
+
+      ExportStateManager.setJobWaitingForTracking('proj-1', 'job-1', false);
+      expect(
+        ExportStateManager.getJobRequest('proj-1', 'job-1')?.waitingForTracking
+      ).toBe(false);
+    });
+
+    it('a request older than any live job is dropped, by a read and by the cleanup', () => {
+      store['export-request-proj-1'] = JSON.stringify({
+        timestamp: Date.now() - 25 * HOUR,
+        request,
+      });
+      store['export-request-proj-2'] = JSON.stringify({
+        timestamp: Date.now() - 25 * HOUR,
+        request,
+      });
+      store['export-request-proj-3'] = JSON.stringify({
+        timestamp: Date.now() - 3 * HOUR,
+        request,
+      });
+
+      expect(ExportStateManager.getJobRequest('proj-1', 'job-1')).toBeNull();
+      expect(store['export-request-proj-1']).toBeUndefined();
+
+      expect(ExportStateManager.cleanupExpiredStates()).toBe(1);
+      expect(store['export-request-proj-2']).toBeUndefined();
+      expect(store['export-request-proj-3']).toBeDefined();
+    });
+
+    it('clearJobRequest forgets it', () => {
+      ExportStateManager.saveJobRequest('proj-1', request);
+      ExportStateManager.clearJobRequest('proj-1');
+      expect(ExportStateManager.getJobRequest('proj-1', 'job-1')).toBeNull();
     });
   });
 });

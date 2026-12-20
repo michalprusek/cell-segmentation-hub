@@ -51,9 +51,11 @@ const videoNames = (videos: unknown): string =>
  */
 const EXPORT_STATUS_NOT_FOUND_LIMIT = 3;
 
-/** Shown when the backend has forgotten a job the UI is still waiting on. */
-const EXPORT_LOST_MESSAGE =
-  'The server no longer knows about this export — it was most likely interrupted by a restart. Please start it again.';
+/** Whether a job was last seen waiting for video tracking. */
+type WaitingNote = { jobId: string; waiting: boolean };
+
+const isNotFound = (error: unknown): boolean =>
+  (error as { response?: { status?: number } })?.response?.status === 404;
 
 /**
  * Trigger a native browser download by creating a hidden anchor and
@@ -303,6 +305,137 @@ export const useSharedAdvancedExport = (
     downloadedJobIds.current.clear();
   }, [projectId]);
 
+  /** Whether the job was last seen waiting for video tracking, as last
+   *  written to the job's stored request: progress events come often, the
+   *  request (with its options) is read and written only on a change. */
+  const lastWaitingForTracking = useRef<WaitingNote | null>(null);
+  const noteWaitingForTracking = useCallback(
+    (jobId: string, waiting: boolean) => {
+      const last = lastWaitingForTracking.current;
+      if (last?.jobId === jobId && last.waiting === waiting) return;
+      lastWaitingForTracking.current = { jobId, waiting };
+      ExportStateManager.setJobWaitingForTracking(projectId, jobId, waiting);
+    },
+    [projectId]
+  );
+
+  /** Starts an export job with `options`, and keeps what it was started
+   *  with, so that a job the backend loses can be started again. */
+  const submitExport = useCallback(
+    async (
+      options: ExportOptions,
+      projectName?: string,
+      resubmittedFrom?: string
+    ) => {
+      try {
+        // Reset abort controllers for fresh start
+        resetController('download');
+        resetController('api');
+
+        // Clear downloaded job tracking for new export
+        clearDownloadedJobs();
+        downloadInProgress.current = false;
+
+        // Clear any previous completed job when starting new export
+        updateState({
+          completedJobId: null,
+          isExporting: true,
+          exportProgress: 0,
+          exportStatus: 'Preparing export...',
+        });
+
+        // Store project name for download filename
+        setCurrentProjectName(projectName);
+
+        const response = await apiClient.post(`/projects/${projectId}/export`, {
+          options,
+          projectName: projectName,
+        });
+
+        const jobId = response.data.jobId;
+        const newJob = {
+          id: jobId,
+          status: 'pending',
+          progress: 0,
+        };
+
+        updateState({ currentJob: newJob });
+        ExportStateManager.saveJobRequest(projectId, {
+          jobId,
+          options,
+          projectName,
+          resubmittedFrom,
+        });
+
+        logger.info('Export job started', { jobId, projectId });
+        return jobId;
+      } catch (error) {
+        logger.error('Failed to start export', error);
+        updateState({
+          isExporting: false,
+          exportStatus: 'Failed to start export',
+        });
+        throw error;
+      }
+    },
+    [projectId, updateState, resetController, clearDownloadedJobs]
+  );
+
+  /**
+   * The backend no longer knows the job: export jobs live in its memory, so
+   * a restart loses them. A job that was still waiting for video tracking had
+   * read no data yet, so it cannot have brought the backend down itself, and
+   * the tracking it waited for is kept in the database and resumed by the
+   * backend: it is started again with the same options, once. Any other lost
+   * job ends as failed, with a one-click way to start it again.
+   */
+  const handleLostJob = useCallback(
+    (jobId: string) => {
+      stopPolling();
+      ExportStateManager.clearExportState(projectId);
+      const request = ExportStateManager.getJobRequest(projectId, jobId);
+      // Used once: another tab that sees the same loss finds nothing.
+      ExportStateManager.clearJobRequest(projectId);
+      const restart = (resubmittedFrom?: string) =>
+        submitExport(
+          request?.options as ExportOptions,
+          request?.projectName,
+          resubmittedFrom
+        ).catch(() => {
+          // submitExport has said it on the status line.
+        });
+
+      if (request?.waitingForTracking && !request.resubmittedFrom) {
+        logger.info('Restarting an export the server lost while it waited', {
+          jobId,
+          projectId,
+        });
+        toast.info(String(t('export.lostJobRestarted')), { duration: 12000 });
+        void restart(jobId);
+        return;
+      }
+
+      const lost = String(t('export.lostJob'));
+      updateState({
+        currentJob: { id: jobId, status: 'failed', progress: 0, message: lost },
+        exportStatus: `Export failed: ${lost}`,
+        isExporting: false,
+      });
+      if (request) {
+        toast.error(lost, {
+          duration: 30000,
+          action: {
+            label: String(t('export.startAgain')),
+            onClick: () => {
+              void restart();
+            },
+          },
+        });
+      }
+    },
+    [projectId, stopPolling, submitExport, updateState, t]
+  );
+
   // Check resumed export status from server - defined early to avoid dependency issues
   const checkResumedExportStatus = useCallback(
     async (jobId: string) => {
@@ -345,6 +478,7 @@ export const useSharedAdvancedExport = (
         } else {
           // Still processing, continue monitoring
           const waitingFor = videoNames(jobFieldsOf(status).waitingForTracking);
+          noteWaitingForTracking(jobId, Boolean(waitingFor));
           updateState({
             exportProgress: status.progress || 0,
             exportStatus: waitingFor
@@ -359,14 +493,25 @@ export const useSharedAdvancedExport = (
         }
       } catch (error) {
         logger.error('Failed to check resumed export status:', error);
-        updateState({
-          isExporting: false,
-          exportStatus: 'Failed to resume export monitoring',
-        });
-        ExportStateManager.clearExportState(projectId);
+        if (isNotFound(error)) {
+          // The backend registers a job before it hands out its id: a 404
+          // means it forgot it (a restart).
+          handleLostJob(jobId);
+        }
+        // Anything else (a network blip, a 5xx while the backend restarts)
+        // says nothing about the job: it stays restored, and the status poll,
+        // which runs while it exports, decides.
       }
     },
-    [projectId, updateState, currentJob, trackingWaitStatus, announceCompletion]
+    [
+      projectId,
+      updateState,
+      currentJob,
+      trackingWaitStatus,
+      announceCompletion,
+      handleLostJob,
+      noteWaitingForTracking,
+    ]
   );
 
   // Update project name when it changes
@@ -559,6 +704,7 @@ export const useSharedAdvancedExport = (
       stageProgress?: { current: number; total: number; currentItem?: string };
     }) => {
       if (data.jobId === currentJob.id) {
+        noteWaitingForTracking(data.jobId, data.stage === 'tracking');
         // Use server-provided message or construct one from stage progress.
         // The wait for tracking is said in the user's language.
         let statusMessage = data.message;
@@ -647,6 +793,7 @@ export const useSharedAdvancedExport = (
     updateState,
     trackingWaitStatus,
     announceCompletion,
+    noteWaitingForTracking,
   ]);
 
   // Fallback polling mechanism when WebSocket is not connected
@@ -669,6 +816,9 @@ export const useSharedAdvancedExport = (
             const waitingFor = videoNames(
               jobFieldsOf(status).waitingForTracking
             );
+            if (status.status === 'processing' || status.status === 'pending') {
+              noteWaitingForTracking(currentJob.id, Boolean(waitingFor));
+            }
             updateState({
               exportProgress: status.progress,
               exportStatus: waitingFor
@@ -701,9 +851,7 @@ export const useSharedAdvancedExport = (
           }
         } catch (error) {
           logger.error('Failed to poll export status', error);
-          const httpStatus = (error as { response?: { status?: number } })
-            ?.response?.status;
-          if (httpStatus !== 404) {
+          if (!isNotFound(error)) {
             // Network blips and 5xx are transient — the job is still there.
             return;
           }
@@ -713,22 +861,10 @@ export const useSharedAdvancedExport = (
           ) {
             return;
           }
-          // The job is gone and no completion event is ever coming. Surface a
-          // failure instead of spinning forever on a progress bar that will
-          // never move.
-          updateState({
-            currentJob: currentJob
-              ? {
-                  ...currentJob,
-                  status: 'failed',
-                  message: EXPORT_LOST_MESSAGE,
-                }
-              : null,
-            exportStatus: `Export failed: ${EXPORT_LOST_MESSAGE}`,
-            isExporting: false,
-          });
-          stopPolling();
-          ExportStateManager.clearExportState(projectId);
+          // The job is gone and no completion event is ever coming: start it
+          // again or surface a failure, instead of spinning forever on a
+          // progress bar that will never move.
+          handleLostJob(currentJob.id);
         }
       }, 2000); // Poll every 2 seconds
 
@@ -761,6 +897,8 @@ export const useSharedAdvancedExport = (
     stopPolling,
     trackingWaitStatus,
     announceCompletion,
+    handleLostJob,
+    noteWaitingForTracking,
   ]);
 
   // Auto-download when export completes - FIXED VERSION with persistent tracking
@@ -892,59 +1030,8 @@ export const useSharedAdvancedExport = (
   }, []);
 
   const startExport = useCallback(
-    async (projectName?: string) => {
-      try {
-        // Reset abort controllers for fresh start
-        resetController('download');
-        resetController('api');
-
-        // Clear downloaded job tracking for new export
-        clearDownloadedJobs();
-        downloadInProgress.current = false;
-
-        // Clear any previous completed job when starting new export
-        updateState({
-          completedJobId: null,
-          isExporting: true,
-          exportProgress: 0,
-          exportStatus: 'Preparing export...',
-        });
-
-        // Store project name for download filename
-        setCurrentProjectName(projectName);
-
-        const response = await apiClient.post(`/projects/${projectId}/export`, {
-          options: exportOptions,
-          projectName: projectName,
-        });
-
-        const jobId = response.data.jobId;
-        const newJob = {
-          id: jobId,
-          status: 'pending',
-          progress: 0,
-        };
-
-        updateState({ currentJob: newJob });
-
-        logger.info('Export job started', { jobId, projectId });
-        return jobId;
-      } catch (error) {
-        logger.error('Failed to start export', error);
-        updateState({
-          isExporting: false,
-          exportStatus: 'Failed to start export',
-        });
-        throw error;
-      }
-    },
-    [
-      projectId,
-      exportOptions,
-      updateState,
-      resetController,
-      clearDownloadedJobs,
-    ]
+    (projectName?: string) => submitExport(exportOptions, projectName),
+    [submitExport, exportOptions]
   );
 
   const triggerDownload = useCallback(async () => {
