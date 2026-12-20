@@ -140,6 +140,7 @@ import {
   settleTracking,
   tracksVideosOf,
 } from '../trackingDebt';
+import { onTrackingStateChange } from '../trackingEvents';
 
 const T1 = new Date('2026-12-19T08:00:00.000Z');
 const T2 = new Date('2026-12-19T08:00:05.000Z');
@@ -234,6 +235,26 @@ describe('trackingDebt', () => {
 
     expect(rows.get('vid')?.state).toBe('running');
     expect(announced()).toEqual([['proj', 'videoTrackingState', 'vid', 'running']]);
+  });
+
+  it('every change is told in this process too, for an export waiting on it', async () => {
+    const heard: Array<[string, string]> = [];
+    const stop = onTrackingStateChange((containerId, state) => {
+      heard.push([containerId, state]);
+    });
+    try {
+      await markTrackingOwed('vid');
+      const coveredAt = await beginTrackingPass('vid');
+      await settleTracking('vid', coveredAt as Date);
+    } finally {
+      stop();
+    }
+
+    expect(heard).toEqual([
+      ['vid', 'pending'],
+      ['vid', 'running'],
+      ['vid', 'done'],
+    ]);
   });
 
   it('a pass on a video that owes nothing writes nothing', async () => {

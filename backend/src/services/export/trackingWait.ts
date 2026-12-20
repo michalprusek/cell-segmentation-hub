@@ -7,11 +7,18 @@
  * dialog's gate misses a tab opened before this change, a tracking pass that
  * starts after the dialog was opened, and an export started by another
  * collaborator. Every look reads the database, so it holds across a restart
- * of anything but this job, and every look also kicks a container that nobody
- * in this process is moving (`resumeTrackingIfIdle`): a pass lost with an
- * earlier process, or a batch whose last frame was taken off the queue. The
- * wait therefore ends when each container is tracked or failed; the ceiling
- * is a backstop, not the expected way out.
+ * of anything but this job. The first look, and then one a minute, also kicks
+ * a container that nobody in this process is moving (`resumeTrackingIfIdle`):
+ * a pass lost with an earlier process, or a batch whose last frame was taken
+ * off the queue. The wait therefore ends when each container is tracked or
+ * failed; the ceiling is a backstop, not the expected way out.
+ *
+ * What a look costs: one indexed read of the debt table, and, on a kick of a
+ * container nothing moves, the tracker's batch gate (every frame row of the
+ * video). Looks back off from `EXPORT_TRACKING_POLL_MS` to
+ * `EXPORT_TRACKING_MAX_POLL_MS`, and a change of a covered video's tracking
+ * in this process (trackingEvents.ts) ends the sleep at once, so a sparse poll
+ * does not delay the export when the tracking ends.
  *
  * A container whose tracking failed does not hold the export: it is exported
  * as it is, and named in the job's result (`trackingFailed`), which the page
@@ -21,6 +28,7 @@
 
 import { prisma } from '../../db/prismaClient';
 import { logger } from '../../utils/logger';
+import { onTrackingStateChange } from '../tracking/trackingEvents';
 import {
   readTrackingDebts,
   type TrackingDebt,
@@ -34,8 +42,19 @@ const resumeTrackingIfIdle = async (containerId: string): Promise<void> => {
   tracker.resumeTrackingIfIdle(containerId);
 };
 
-/** How often the wait looks again. */
+/** The first interval between two looks; each next one doubles, up to
+ *  `EXPORT_TRACKING_MAX_POLL_MS`. */
 export const EXPORT_TRACKING_POLL_MS = 5_000;
+
+/** The longest interval between two looks. A change of tracking state in
+ *  this process wakes the wait sooner; this bounds the delay only for a
+ *  change nothing here announced. */
+export const EXPORT_TRACKING_MAX_POLL_MS = 30_000;
+
+/** How often the wait kicks a container nobody moves, as often as the
+ *  backend's own sweep (server.ts): the batch gate it runs reads every frame
+ *  row of the video, which is not worth doing on every look. */
+export const EXPORT_TRACKING_RESUME_MS = 60_000;
 
 /** The backstop. A 76-frame film took 6.8 min of vote and a minute of
  *  `/track` (2026-12-18); the vote grows with the frame count, the tracker's
@@ -138,11 +157,14 @@ export interface TrackingWaitOptions {
   checkCancellation: () => void;
   /** The videos still owing tracking, on every look that finds some. */
   onWaiting: (videos: TrackingWaitVideo[]) => void;
-  /** Seams for tests. */
-  sleep?: (ms: number) => Promise<void>;
+  /** Seams for tests. `sleep` gets the containers whose change of tracking
+   *  state may end it early. */
+  sleep?: (ms: number, containerIds: readonly string[]) => Promise<void>;
   now?: () => number;
   resume?: (containerId: string) => unknown;
   pollMs?: number;
+  maxPollMs?: number;
+  resumeMs?: number;
   maxWaitMs?: number;
   /** The absolute time (ms, on `now`'s clock) past which the wait gives up.
    *  An export that waits more than once passes one deadline to every wait,
@@ -158,10 +180,26 @@ export interface TrackingWaitResult {
   failed: TrackingWaitVideo[];
 }
 
-const defaultSleep = (ms: number): Promise<void> =>
+/** Sleeps `ms`, or until the tracking state of one of `containerIds`
+ *  changes in this process, whichever comes first. */
+export const sleepUntilTrackingChange = (
+  ms: number,
+  containerIds: readonly string[]
+): Promise<void> =>
   new Promise(resolve => {
-    const timer = setTimeout(resolve, ms);
+    const watched = new Set(containerIds);
+    const unsubscribe = onTrackingStateChange(containerId => {
+      if (watched.has(containerId)) {
+        done();
+      }
+    });
+    const timer = setTimeout(() => done(), ms);
     timer.unref?.();
+    function done(): void {
+      clearTimeout(timer);
+      unsubscribe();
+      resolve();
+    }
   });
 
 /** Waits until no video the export covers owes tracking ('pending' or
@@ -175,10 +213,12 @@ export async function waitForExportTracking(
     selectedImageIds,
     checkCancellation,
     onWaiting,
-    sleep = defaultSleep,
+    sleep = sleepUntilTrackingChange,
     now = Date.now,
     resume = resumeTrackingIfIdle,
     pollMs = EXPORT_TRACKING_POLL_MS,
+    maxPollMs = EXPORT_TRACKING_MAX_POLL_MS,
+    resumeMs = EXPORT_TRACKING_RESUME_MS,
     maxWaitMs = EXPORT_TRACKING_MAX_WAIT_MS,
   } = options;
   const deadline = options.deadline ?? now() + maxWaitMs;
@@ -201,6 +241,9 @@ export async function waitForExportTracking(
   }
 
   let waited = false;
+  let interval = pollMs;
+  // When the last kick was; null: none yet, so the first look kicks.
+  let kickedAt: number | null = null;
   for (;;) {
     checkCancellation();
     let debts: TrackingDebt[];
@@ -221,13 +264,23 @@ export async function waitForExportTracking(
       throw new ExportTrackingTimeoutError(owing.map(d => d.name));
     }
     // Who moves each one on: the pass in flight, the armed re-run, the queue
-    // (the batch gate waits for it), or the pass this starts.
-    for (const d of owing) {
-      await resume(d.containerId);
+    // (the batch gate waits for it), or the pass this starts. Not on every
+    // look: a kick of a container nothing moves runs the batch gate.
+    const t = now();
+    if (kickedAt === null || t - kickedAt >= resumeMs) {
+      kickedAt = t;
+      for (const d of owing) {
+        await resume(d.containerId);
+      }
     }
     waited = true;
     onWaiting(owing.map(asVideo));
-    await sleep(pollMs);
+    // Never past the deadline: the look there gives up on time.
+    await sleep(
+      Math.max(0, Math.min(interval, deadline - t)),
+      owing.map(d => d.containerId)
+    );
+    interval = Math.min(interval * 2, maxPollMs);
   }
 }
 

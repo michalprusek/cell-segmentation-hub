@@ -5,7 +5,7 @@
  * for ever.
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const { readTrackingDebts, imageFindMany, logWarn } = vi.hoisted(() => ({
   readTrackingDebts: vi.fn(),
@@ -25,10 +25,12 @@ vi.mock('../../../db/prismaClient', () => ({
 import {
   ExportTrackingTimeoutError,
   exportedContainerIds,
+  sleepUntilTrackingChange,
   trackingStillOwedWarning,
   videosOwingTracking,
   waitForExportTracking,
 } from '../trackingWait';
+import { emitTrackingStateChange } from '../../tracking/trackingEvents';
 
 type State = 'pending' | 'running' | 'failed';
 const debt = (containerId: string, state: State, name = `${containerId}.tif`) => ({
@@ -56,13 +58,13 @@ const run = (overrides: Partial<Parameters<typeof waitForExportTracking>[0]> = {
   // The clock moves by the poll; a test may replace what a sleep does.
   const pause =
     overrides.sleep ??
-    (async (ms: number) => {
+    (async (ms: number, _containerIds?: readonly string[]) => {
       clock += ms;
     });
-  const sleep = vi.fn(async (ms: number) => {
+  const sleep = vi.fn(async (ms: number, containerIds: readonly string[]) => {
     // A wait that never ends fails the test instead of hanging the runner.
     if (++sleeps > 100) throw new Error('the wait never ended');
-    await pause(ms);
+    await pause(ms, containerIds);
   });
   const resume = vi.fn();
   const onWaiting = vi.fn();
@@ -75,6 +77,8 @@ const run = (overrides: Partial<Parameters<typeof waitForExportTracking>[0]> = {
     resume,
     now: () => clock,
     pollMs: 5_000,
+    // A fixed interval unless a test asks for the back-off.
+    maxPollMs: 5_000,
     maxWaitMs: 60_000,
     ...overrides,
     sleep,
@@ -117,18 +121,56 @@ describe('waitForExportTracking', () => {
     ]);
   });
 
-  it('every look moves on a video that nothing else is moving', async () => {
+  it('the first look moves on a video that nothing else is moving, then once a minute', async () => {
     const t = table([debt('vid', 'pending'), debt('vid-2', 'running')]);
+    let clock = 0;
     let looks = 0;
     const { result, resume } = run({
-      sleep: async () => {
-        if (++looks === 2) t.rows = [];
+      now: () => clock,
+      resumeMs: 60_000,
+      maxWaitMs: 10 * 60_000,
+      sleep: async ms => {
+        clock += ms;
+        // Looks at 0, 5, ..., 60 s and 65 s; settled after that one.
+        if (++looks === 14) t.rows = [];
       },
     });
 
     await result;
 
+    // A kick runs the tracker's batch gate (every frame row of the video):
+    // at 0 s and at 60 s, not on each of the 14 looks.
     expect(resume.mock.calls).toEqual([['vid'], ['vid-2'], ['vid'], ['vid-2']]);
+  });
+
+  it('looks back off from the first interval to the longest one', async () => {
+    const t = table([debt('vid', 'running')]);
+    let looks = 0;
+    const { result, sleep } = run({
+      maxPollMs: 30_000,
+      maxWaitMs: 10 * 60_000,
+      sleep: async () => {
+        if (++looks === 6) t.rows = [];
+      },
+    });
+
+    await result;
+
+    expect(sleep.mock.calls.map(([ms]) => ms)).toEqual([
+      5_000, 10_000, 20_000, 30_000, 30_000, 30_000,
+    ]);
+  });
+
+  it('a sleep is told which videos may end it, and never runs past the deadline', async () => {
+    table([debt('vid', 'running'), debt('vid-2', 'pending')]);
+    const { result, sleep } = run({ maxPollMs: 30_000, deadline: 12_000 });
+
+    await expect(result).rejects.toBeInstanceOf(ExportTrackingTimeoutError);
+    // 5 s, then 7 s up to the deadline (not 10 s); the look at 12 s gives up.
+    expect(sleep.mock.calls).toEqual([
+      [5_000, ['vid', 'vid-2']],
+      [7_000, ['vid', 'vid-2']],
+    ]);
   });
 
   it('a tracking that failed does not hold the export, and is reported', async () => {
@@ -317,5 +359,45 @@ describe('one deadline for all the waits of a job', () => {
 
     await expect(result).rejects.toBeInstanceOf(ExportTrackingTimeoutError);
     expect(sleep).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('sleepUntilTrackingChange', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('ends at once when a watched video changes state, not at the timeout', async () => {
+    vi.useFakeTimers();
+    let ended = false;
+    const sleeping = sleepUntilTrackingChange(30_000, ['vid']).then(() => {
+      ended = true;
+    });
+
+    emitTrackingStateChange('other', 'done');
+    await Promise.resolve();
+    expect(ended).toBe(false);
+
+    emitTrackingStateChange('vid', 'done');
+    await sleeping;
+    expect(ended).toBe(true);
+    // Nothing is left armed: no timer, no listener.
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('ends at the timeout when nothing changes, and stops listening', async () => {
+    vi.useFakeTimers();
+    let ended = false;
+    const sleeping = sleepUntilTrackingChange(30_000, ['vid']).then(() => {
+      ended = true;
+    });
+
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(ended).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await sleeping;
+    expect(ended).toBe(true);
+    // A later change of the video finds no listener of this sleep.
+    expect(() => emitTrackingStateChange('vid', 'done')).not.toThrow();
   });
 });
