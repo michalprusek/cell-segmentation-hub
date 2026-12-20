@@ -126,6 +126,7 @@ vi.mock('@/lib/api', () => ({
 import { ExportProvider } from '@/contexts/ExportContext';
 import { useSharedAdvancedExport } from '../useSharedAdvancedExport';
 import apiClient from '@/lib/api';
+import ExportStateManager from '@/lib/exportStateManager';
 import { toast } from 'sonner';
 
 const wrapper: React.FC<{ children: React.ReactNode }> = ({ children }) =>
@@ -223,7 +224,11 @@ describe('useSharedAdvancedExport – polling a job the server has forgotten', (
     const { result, unmount } = await startExporting();
     getJobRequest.mockImplementation((_p: string, jobId: string) =>
       jobId === 'job-lost'
-        ? { jobId, options: { includeDocumentation: true }, waitingForTracking: true }
+        ? {
+            jobId,
+            options: { includeDocumentation: true },
+            waitingForTracking: true,
+          }
         : null
     );
     vi.mocked(apiClient.get).mockRejectedValue(httpError(404));
@@ -238,6 +243,44 @@ describe('useSharedAdvancedExport – polling a job the server has forgotten', (
       { options: { includeDocumentation: true }, projectName: undefined }
     );
     expect(result.current.isExporting).toBe(true);
+    expect(result.current.currentJob?.id).toBe('job-again');
+    unmount();
+  });
+
+  it('while the restart is being sent, the lost job is never saved as the running one', async () => {
+    // Saved, a restore that ran before the new id arrived would act on the
+    // lost id, find it gone again, and fail the export being started.
+    const { result, unmount } = await startExporting();
+    getJobRequest.mockImplementation((_p: string, jobId: string) =>
+      jobId === 'job-lost'
+        ? { jobId, options: {}, waitingForTracking: true }
+        : null
+    );
+    vi.mocked(apiClient.get).mockRejectedValue(httpError(404));
+    let answer: (value: unknown) => void = () => {};
+    vi.mocked(apiClient.post).mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          answer = resolve;
+        }) as never
+    );
+
+    await tick(3); // lost; the restart's POST is out
+    const lostAt = Math.max(...clearExportState.mock.invocationCallOrder);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+
+    const saves = vi.mocked(ExportStateManager.saveExportStateThrottled).mock;
+    const savedLostLater = saves.calls.some(
+      ([, state], i) =>
+        state.jobId === 'job-lost' && saves.invocationCallOrder[i] > lostAt
+    );
+    expect(savedLostLater).toBe(false);
+
+    await act(async () => {
+      answer(axiosOk({ jobId: 'job-again' }));
+    });
     expect(result.current.currentJob?.id).toBe('job-again');
     unmount();
   });

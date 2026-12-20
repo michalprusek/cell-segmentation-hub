@@ -336,9 +336,14 @@ export const useSharedAdvancedExport = (
         clearDownloadedJobs();
         downloadInProgress.current = false;
 
-        // Clear any previous completed job when starting new export
+        // Clear any previous job when starting a new export. `currentJob` too:
+        // while the POST is out, the persist effect would otherwise save the
+        // old job's id as the running one, and a restore that runs before the
+        // new id arrives would act on it (a lost job's 404 would then fail
+        // the export this call is starting).
         updateState({
           completedJobId: null,
+          currentJob: null,
           isExporting: true,
           exportProgress: 0,
           exportStatus: 'Preparing export...',
@@ -423,7 +428,8 @@ export const useSharedAdvancedExport = (
       });
       if (request) {
         toast.error(lost, {
-          duration: 30000,
+          // Until dismissed: the only place that offers the restart.
+          duration: Infinity,
           action: {
             label: String(t('export.startAgain')),
             onClick: () => {

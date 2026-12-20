@@ -412,6 +412,22 @@ describe('ExportStateManager', () => {
   });
 
   describe('subscribeToChanges', () => {
+    it('hears this tab’s own save and clear, which no storage event reports', () => {
+      const callback = vi.fn();
+      const stop = ExportStateManager.subscribeToChanges('proj-1', callback);
+
+      const state = makeState();
+      ExportStateManager.saveExportState('proj-1', state);
+      ExportStateManager.clearExportState('proj-1');
+      // Clearing what is not there says nothing.
+      ExportStateManager.clearExportState('proj-1');
+      ExportStateManager.saveExportState('proj-2', makeState());
+      stop();
+      ExportStateManager.saveExportState('proj-1', state);
+
+      expect(callback.mock.calls).toEqual([[state], [null]]);
+    });
+
     it('calls the callback with the parsed state for the watched key', () => {
       const callback = vi.fn();
       ExportStateManager.subscribeToChanges('proj-1', callback);

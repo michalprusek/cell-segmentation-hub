@@ -47,6 +47,27 @@ interface StoredExportJobRequest {
 const isActiveStatus = (status: PersistedExportState['status']): boolean =>
   status === 'exporting' || status === 'processing';
 
+/** A `storage` event reaches only the OTHER tabs; this one tells
+ *  `subscribeToChanges` in the tab that wrote. */
+const SAME_TAB_EVENT = 'export-state-change';
+
+interface SameTabChange {
+  key: string;
+  newValue: string | null;
+}
+
+const notifySameTab = (key: string, newValue: string | null): void => {
+  try {
+    window.dispatchEvent(
+      new CustomEvent<SameTabChange>(SAME_TAB_EVENT, {
+        detail: { key, newValue },
+      })
+    );
+  } catch {
+    // No window (a script or a test without a DOM): nobody to tell.
+  }
+};
+
 class ExportStateManager {
   private static readonly STORAGE_PREFIX = 'export-state-';
   private static readonly REQUEST_PREFIX = 'export-request-';
@@ -121,10 +142,9 @@ class ExportStateManager {
         state,
       };
 
-      localStorage.setItem(
-        this.getStorageKey(projectId),
-        JSON.stringify(stored)
-      );
+      const value = JSON.stringify(stored);
+      localStorage.setItem(this.getStorageKey(projectId), value);
+      notifySameTab(this.getStorageKey(projectId), value);
 
       logger.debug('Export state saved', { projectId, status: state.status });
     } catch (error: any) {
@@ -245,7 +265,12 @@ class ExportStateManager {
         this.throttledSaves.delete(projectId);
       }
 
-      localStorage.removeItem(this.getStorageKey(projectId));
+      const key = this.getStorageKey(projectId);
+      const existed = localStorage.getItem(key) !== null;
+      localStorage.removeItem(key);
+      if (existed) {
+        notifySameTab(key, null);
+      }
       logger.debug('Export state cleared', { projectId });
     } catch (error) {
       logger.warn('Failed to clear export state:', error);
@@ -275,7 +300,8 @@ class ExportStateManager {
     jobId: string
   ): ExportJobRequest | null {
     try {
-      const stored = localStorage.getItem(`${this.REQUEST_PREFIX}${projectId}`);
+      const key = `${this.REQUEST_PREFIX}${projectId}`;
+      const stored = localStorage.getItem(key);
       if (!stored) return null;
       const { timestamp, request } = JSON.parse(
         stored
@@ -357,7 +383,8 @@ class ExportStateManager {
           const stored = localStorage.getItem(key);
           if (stored) {
             try {
-              if (this.isExpired(JSON.parse(stored) as StoredExportState, now)) {
+              const parsed = JSON.parse(stored) as StoredExportState;
+              if (this.isExpired(parsed, now)) {
                 itemsToRemove.push(key);
               }
             } catch {
@@ -497,7 +524,7 @@ class ExportStateManager {
   }
 
   /**
-   * Subscribe to storage changes for cross-tab synchronization
+   * Subscribe to storage changes, from other tabs and from this one
    * Returns unsubscribe function
    * @param projectId - Project ID to monitor for changes
    * @param callback - Function called when state changes
@@ -517,11 +544,11 @@ class ExportStateManager {
     projectId: string,
     callback: (state: PersistedExportState | null) => void
   ): () => void {
-    const handleStorageChange = (event: StorageEvent) => {
-      if (event.key === this.getStorageKey(projectId)) {
-        if (event.newValue) {
+    const handleChange = ({ key, newValue }: SameTabChange) => {
+      if (key === this.getStorageKey(projectId)) {
+        if (newValue) {
           try {
-            const { state } = JSON.parse(event.newValue) as StoredExportState;
+            const { state } = JSON.parse(newValue) as StoredExportState;
             callback(state);
           } catch {
             callback(null);
@@ -531,11 +558,19 @@ class ExportStateManager {
         }
       }
     };
+    const handleStorageChange = (event: StorageEvent) =>
+      handleChange({ key: event.key ?? '', newValue: event.newValue });
+    // Without it, a page that read "exporting" at mount never learnt that
+    // this very tab found the job gone and cleared it.
+    const handleSameTabChange = (event: Event) =>
+      handleChange((event as CustomEvent<SameTabChange>).detail);
 
     window.addEventListener('storage', handleStorageChange);
+    window.addEventListener(SAME_TAB_EVENT, handleSameTabChange);
 
     return () => {
       window.removeEventListener('storage', handleStorageChange);
+      window.removeEventListener(SAME_TAB_EVENT, handleSameTabChange);
     };
   }
 
