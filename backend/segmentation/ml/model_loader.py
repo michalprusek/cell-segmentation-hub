@@ -4,6 +4,7 @@ Loads pretrained models and provides inference functionality with batch processi
 """
 import functools
 import gc
+import math
 import os
 import json
 import re
@@ -171,6 +172,7 @@ except (ImportError, OSError) as e:
 
 # Import the new inference executor
 from .inference_executor import (
+    message_is_gpu_oom,
     InferenceTimeoutError,
     InferenceResourceError,
     InferenceError,
@@ -199,12 +201,8 @@ from .inference_executor import (
 #      evicts every idle model except the ones this call uses, empties the
 #      cache and retries exactly once. A second failure propagates unchanged.
 
-#: Substrings (lower-cased) that mark a CUDA allocation failure in an exception
-#: message. The second one is what torch 2.6 raises on a MIG slice: on the OOM
-#: path the caching allocator asks NVML for the device's usage, has no
-#: permission to, and fails with ``NVML_SUCCESS == r INTERNAL ASSERT FAILED``
-#: instead of raising ``torch.cuda.OutOfMemoryError``.
-_GPU_OOM_MARKERS = ("out of memory", "nvml_success == r internal assert")
+# The OOM message markers live in `inference_executor.GPU_OOM_MARKERS`, shared
+# with the executor's own InferenceResourceError classification.
 
 #: Free GPU memory (GB) ensured before inference when nothing more specific is
 #: configured. An ESTIMATE, not a measured peak: enough for the light models'
@@ -225,23 +223,24 @@ MODEL_INFERENCE_HEADROOM_GB: Dict[str, float] = {
 def is_gpu_oom(exc: Optional[BaseException]) -> bool:
     """True if ``exc``, or any exception it was raised from, is a GPU OOM.
 
-    The chain is walked because the predict paths wrap the original error:
-    ``InferenceExecutor`` turns an OOM ``RuntimeError`` into
-    ``InferenceResourceError`` and anything else (the MIG NVML assert among
-    it) into ``InferenceError(...) from e``; ``predict_wound`` and
-    ``predict_batch`` wrap once more.
+    Only the explicit ``raise ... from e`` chain (``__cause__``) is walked:
+    every wrapper in the predict paths uses it (``InferenceExecutor``,
+    ``predict_wound``, ``predict_batch``). The implicit ``__context__`` is not,
+    because an unrelated error raised while an OOM was being handled (a
+    timeout in the batch-size-1 fallback, a ValueError) is not itself an OOM.
+    A timeout ends the walk: its worker thread may still be running on the
+    GPU, and retrying beside it would only compete for the same memory.
     """
     seen = set()
     while exc is not None and id(exc) not in seen:
         seen.add(id(exc))
+        if isinstance(exc, InferenceTimeoutError):
+            return False
         if isinstance(exc, (torch.cuda.OutOfMemoryError, InferenceResourceError)):
             return True
-        if (isinstance(exc, (RuntimeError, InferenceError))
-                and not isinstance(exc, InferenceTimeoutError)):
-            message = str(exc).lower()
-            if any(marker in message for marker in _GPU_OOM_MARKERS):
-                return True
-        exc = exc.__cause__ or exc.__context__
+        if isinstance(exc, (RuntimeError, InferenceError)) and message_is_gpu_oom(str(exc)):
+            return True
+        exc = exc.__cause__
     return False
 
 
@@ -255,7 +254,7 @@ def _read_headroom_env(name: str) -> Optional[float]:
     except ValueError:
         logger.warning(f"Invalid {name}={raw!r} (expected GB as a number), ignoring it")
         return None
-    if value != value or value < 0:  # NaN or negative
+    if not math.isfinite(value) or value < 0:
         logger.warning(f"Invalid {name}={raw!r} (must be >= 0), ignoring it")
         return None
     return value
@@ -896,6 +895,10 @@ class ModelLoader:
         # back to the C heap with it; hand the free pages to the system.
         release_free_memory()
         if torch.cuda.is_available():
+            # A model graph can hold reference cycles; without a collection its
+            # tensors stay allocated, mem_get_info does not move, and the
+            # headroom loop evicts the next model too.
+            gc.collect()
             torch.cuda.empty_cache()
 
     def _auto_unload_if_needed(self, exclude: str = "") -> None:

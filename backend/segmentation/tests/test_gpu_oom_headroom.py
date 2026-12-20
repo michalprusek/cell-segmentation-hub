@@ -219,6 +219,48 @@ def test_oom_classification():
     assert not _ml.is_gpu_oom(None)
 
 
+def test_oom_classification_follows_only_explicit_causes_and_stops_at_timeouts():
+    from ml.inference_executor import InferenceError, InferenceTimeoutError
+
+    assert _ml.is_gpu_oom(RuntimeError("CUDA error: CUBLAS_STATUS_ALLOC_FAILED when calling `cublasCreate(handle)`"))
+    assert _ml.is_gpu_oom(RuntimeError("cuDNN error: CUDNN_STATUS_ALLOC_FAILED"))
+
+    # A timeout raised while an OOM was being handled (predict_batch's
+    # batch-size-1 fallback): its worker may still be on the GPU, no retry.
+    try:
+        try:
+            raise RuntimeError(NVML_ASSERT)
+        except RuntimeError:
+            raise InferenceTimeoutError("hrnet", 60, (1, 1))
+    except InferenceTimeoutError as timeout:
+        assert not _ml.is_gpu_oom(timeout)
+    # Even when the timeout is wrapped explicitly, the walk stops at it.
+    try:
+        raise InferenceError("batch failed") from InferenceTimeoutError("hrnet", 60, (1, 1))
+    except InferenceError as wrapped:
+        assert not _ml.is_gpu_oom(wrapped)
+    # An unrelated error raised inside an OOM handler is not an OOM.
+    try:
+        try:
+            raise RuntimeError(NVML_ASSERT)
+        except RuntimeError:
+            raise ValueError("bad polygon")
+    except ValueError as unrelated:
+        assert not _ml.is_gpu_oom(unrelated)
+
+
+def test_executor_classifies_the_mig_assert_as_a_resource_error():
+    """So predict_batch's batch-size-1 fallback sees it (it catches only
+    OutOfMemoryError / InferenceResourceError)."""
+    from ml.inference_executor import message_is_gpu_oom
+
+    assert message_is_gpu_oom(NVML_ASSERT)
+    assert message_is_gpu_oom("CUDA out of memory. Tried to allocate 20 MiB")
+    assert not message_is_gpu_oom("shape mismatch")
+    src = (Path(_ml.__file__).parent / "inference_executor.py").read_text()
+    assert "if message_is_gpu_oom(str(e)):" in src
+
+
 # --------------------------------------------------------------------------
 # retry on OOM, through the real predict_medusa
 # --------------------------------------------------------------------------
