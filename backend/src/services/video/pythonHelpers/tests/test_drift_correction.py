@@ -48,6 +48,8 @@ from drift_correction import (  # noqa: E402
     REASON_STILL,
     REASON_UNANCHORED,
     REASON_UNMATCHABLE,
+    REASON_UNSUPPORTED_PNG,
+    _estimation_plane,
     apply_drift,
     compose_into_registration_offsets,
     correct_drift_in_place,
@@ -818,6 +820,186 @@ def test_a_trajectory_whose_anchor_was_refused_is_not_applied():
 
     assert raw == after, "a refused trajectory must not touch the frames"
     assert "full-baseline pass found no match" in err.getvalue()
+
+
+# --- RGB(A) / palette frames -------------------------------------------------
+#
+# An RGB video (.mp4 through ffmpeg) is extracted as ONE channel, ``video``,
+# whose PNGs are RGB. Until 2026-12-20 those frames reached the estimator as
+# (H, W, 3) arrays and died in `channel_registration._to_float_gray`'s reshape —
+# production: "cannot reshape array of size 2304 into shape (24,32)", a 96x128
+# frame after the dt=1 pass's 4x decimation — so drift correction was silently
+# skipped for every RGB video.
+
+
+def _rgb_drifting_stack(n, per_frame, h, w, seed=0):
+    """An RGB uint8 stack translating by ``per_frame`` px/frame (sub-pixel,
+    bilinear), with DIFFERENT structure in R, G and B so a rewrite that
+    collapsed the frame to gray, or swapped channels, cannot pass."""
+    rng = np.random.RandomState(seed)
+    pad = 10
+    if max(h, w) >= 64:
+        size = max(h, w) + 2 * pad + 20
+        fields = [_filament_field(seed + k, size) for k in range(3)]
+    else:  # too small for filaments: sparse random specks
+        fields = [
+            (rng.rand(h + 2 * pad, w + 2 * pad) > 0.85).astype(np.float64)
+            for _ in range(3)
+        ]
+    out = []
+    for f in range(n):
+        dy, dx = f * per_frame[0], f * per_frame[1]
+        fy, fx = int(np.floor(dy)), int(np.floor(dx))
+        wy, wx = dy - fy, dx - fx
+        chans = []
+        for base in fields:
+            def sh(a, b, base=base):
+                return np.roll(np.roll(base, a, 0), b, 1)
+            img = (1 - wy) * ((1 - wx) * sh(fy, fx) + wx * sh(fy, fx + 1)) + wy * (
+                (1 - wx) * sh(fy + 1, fx) + wx * sh(fy + 1, fx + 1)
+            )
+            chans.append(img[pad:pad + h, pad:pad + w])
+        rgb = np.stack(chans, axis=-1) * 180 + rng.normal(40, 4, (h, w, 3))
+        out.append(rgb.clip(0, 255).astype(np.uint8))
+    return out
+
+
+def _check_rgb_stack_is_corrected(h, w, n, per):
+    frames = _rgb_drifting_stack(n, per, h, w, seed=3)
+    assert frames[0].shape == (h, w, 3)
+    assert not np.array_equal(frames[0][..., 0], frames[0][..., 1]), "fixture"
+    with _staged({"video": frames}) as root:
+        before = [np.asarray(Image.open(root / f"{t:04d}" / "video.png"))
+                  for t in range(n)]
+        assert Image.open(root / "0000" / "video.png").mode == "RGB"
+
+        err = io.StringIO()
+        with redirect_stderr(err):
+            out = correct_drift_in_place(root, ["video"], "video")
+
+        assert "estimation failed" not in err.getvalue(), err.getvalue()
+        assert out["corrected"] is True, (out, err.getvalue())
+        assert out["anchored"] is True
+        dy, dx = out["applied"][str(n - 1)]
+        true_dy, true_dx = -(n - 1) * per[0], -(n - 1) * per[1]
+        # Rounding to whole pixels costs at most 0.5 px; allow 1.
+        assert abs(dy - true_dy) <= 1.0 and abs(dx - true_dx) <= 1.0, (
+            f"{h}x{w}: last frame corrected by {(dy, dx)}, "
+            f"true correction {(true_dy, true_dx)}"
+        )
+
+        for t in range(n):
+            path = root / f"{t:04d}" / "video.png"
+            with Image.open(path) as im:
+                assert im.mode == "RGB", f"frame {t} came back as {im.mode}"
+                after = np.asarray(im)
+            assert after.dtype == before[t].dtype == np.uint8
+            assert after.shape == (h, w, 3)
+            fdy, fdx = out["applied"][str(t)]
+            # Every channel moved by the same whole-pixel shift, losslessly.
+            assert np.array_equal(shift_frame(before[t], fdy, fdx), after), t
+
+
+def test_an_rgb_video_24x32_is_corrected_and_stays_rgb():
+    # At 24x32 the dt=1 pass decimates to 6x8x3: failed at HEAD with
+    # "cannot reshape array of size 144 into shape (6,8)".
+    _check_rgb_stack_is_corrected(24, 32, 10, (0.3, 0.4))
+
+
+def test_an_rgb_video_96x128_is_corrected_and_stays_rgb():
+    # Exactly the production failure: 96x128 decimates to 24x32x3 = 2304.
+    _check_rgb_stack_is_corrected(96, 128, 30, (0.2, 0.3))
+
+
+def test_rgb_estimation_reads_luminance_not_alpha_and_leaves_2d_alone():
+    gray = _drifting_stack(3, (0.0, 0.0), seed=1)[0]
+    # A 2-D frame passes through as the same object: ND2/TIFF paths unchanged.
+    assert _estimation_plane(gray) is gray
+    assert _estimation_plane(gray[..., None]).shape == gray.shape
+
+    rgb = _rgb_drifting_stack(20, (0.0, 0.4), 96, 128, seed=2)
+    rng = np.random.RandomState(9)
+    # An alpha channel of pure noise would wreck the estimate if it entered it.
+    rgba = [
+        np.dstack([f, rng.randint(0, 256, f.shape[:2]).astype(np.uint8)])
+        for f in rgb
+    ]
+    lum = [f[..., :3].astype(np.float64) @ np.array([0.299, 0.587, 0.114])
+           for f in rgb]
+    assert np.allclose(_estimation_plane(rgb[0]), lum[0])
+    want = _corrections(lum)
+    assert _corrections(rgb) == want
+    assert _corrections(rgba) == want
+
+
+def test_a_palette_video_keeps_its_palette_through_the_rewrite():
+    n, per = 20, (0.0, 0.4)
+    gray = [f[..., 1] for f in _rgb_drifting_stack(n, per, 96, 128, seed=4)]
+    # A colour map whose indices are not the intensities (inverted, tinted),
+    # so the rewrite writing bare indices back as L would be visible.
+    palette = []
+    for i in range(256):
+        palette += [255 - i, (255 - i) // 2, 128]
+    with tempfile.TemporaryDirectory() as d:
+        root = pathlib.Path(d)
+        for t in range(n):
+            (root / f"{t:04d}").mkdir()
+            im = Image.fromarray(gray[t])
+            im.putpalette(palette)
+            im.save(root / f"{t:04d}" / "video.png", format="PNG")
+        before = np.asarray(Image.open(root / f"{n - 1:04d}" / "video.png"))
+
+        with redirect_stderr(io.StringIO()):
+            out = correct_drift_in_place(root, ["video"], "video")
+        assert out["corrected"] is True, out
+        dy, dx = out["applied"][str(n - 1)]
+        assert abs(dx - (-(n - 1) * per[1])) <= 1.0, (dy, dx)
+
+        with Image.open(root / f"{n - 1:04d}" / "video.png") as im:
+            assert im.mode == "P", im.mode
+            assert im.getpalette() == palette
+            after = np.asarray(im)
+        assert np.array_equal(shift_frame(before, dy, dx), after)
+
+
+def _write_png_rgb48(arr, path):
+    """A 16-bit-per-sample RGB PNG — what ffmpeg writes (``rgb48be``) for a
+    10-bit video. Pillow cannot write one, so it is encoded by hand."""
+    import struct
+    import zlib
+
+    h, w, _ = arr.shape
+    raw = b"".join(b"\x00" + arr[y].astype(">u2").tobytes() for y in range(h))
+
+    def chunk(kind, data):
+        crc = zlib.crc32(kind + data) & 0xFFFFFFFF
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", crc)
+
+    ihdr = struct.pack(">IIBBBBB", w, h, 16, 2, 0, 0, 0)
+    pathlib.Path(path).write_bytes(
+        b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr)
+        + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+    )
+
+
+def test_a_16_bit_rgb_video_is_declined_rather_than_truncated_to_8_bits():
+    # Pillow decodes RGB;16B into 8-bit RGB. Rewriting it would silently throw
+    # away 8 bits of every sample of a drifting 10-bit video.
+    n = 20
+    frames = [f.astype(np.uint16) * 257 + 3
+              for f in _rgb_drifting_stack(n, (0.0, 0.4), 96, 128, seed=5)]
+    with tempfile.TemporaryDirectory() as d:
+        root = pathlib.Path(d)
+        for t in range(n):
+            (root / f"{t:04d}").mkdir()
+            _write_png_rgb48(frames[t], root / f"{t:04d}" / "video.png")
+        raw = _png_bytes(root, n, channel="video")
+        err = io.StringIO()
+        with redirect_stderr(err):
+            out = correct_drift_in_place(root, ["video"], "video")
+        assert (out["corrected"], out["reason"]) == (False, REASON_UNSUPPORTED_PNG)
+        assert raw == _png_bytes(root, n, channel="video"), "nothing may be rewritten"
+        assert "16-bit RGB PNG" in err.getvalue()
 
 
 if __name__ == "__main__":

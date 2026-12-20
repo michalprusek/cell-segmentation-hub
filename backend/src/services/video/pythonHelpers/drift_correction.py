@@ -89,7 +89,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-from frame_png import save_frame_png
+from frame_png import FRAME_PNG_SAVE_KWARGS, save_frame_png
 from channel_registration import (
     REASON_OK,
     estimate_translation_prepared,
@@ -119,6 +119,15 @@ REASON_UNMATCHABLE = "unmatchable"      # every pair refused by the quality gate
 REASON_UNANCHORED = "unanchored"        # the full-baseline pass found no match
 REASON_OVER_LIMIT = "over_limit"        # composed correction larger than the frame
 REASON_ESTIMATION_FAILED = "estimation_failed"  # the estimator raised
+#: The stored PNGs are of a kind Pillow decodes lossily (16-bit-per-sample
+#: colour: ffmpeg writes ``rgb48be`` for a 10-bit video), so rewriting them
+#: would silently truncate every frame to 8 bits. Declined before anything is
+#: read for estimation, let alone written.
+REASON_UNSUPPORTED_PNG = "unsupported_png"
+
+#: ITU-R BT.601 luma weights — what Pillow's own ``convert("L")`` uses — applied
+#: in float64 so a 16-bit sample is not first quantised to 8 bits.
+_LUMA_WEIGHTS = np.array([0.299, 0.587, 0.114], dtype=np.float64)
 
 #: Fiji's schedule: a consecutive pass, then ascending powers of three, and
 #: finally the whole baseline — `dts = [3,9,27,81,243,729,dt_max]`, iterated
@@ -213,8 +222,11 @@ def estimate_drift_trajectory_detailed(
 ) -> DriftTrajectory:
     """Per-frame correction ``(dy, dx)`` that puts every frame back onto frame 0.
 
-    ``frames`` is a sequence of 2-D arrays, all the same shape — one channel of
-    one acquisition, in time order. Apply the result with :func:`apply_drift`.
+    ``frames`` is a sequence of arrays, all the same shape — one channel of
+    one acquisition, in time order. Normally 2-D; an ``(H, W, C)`` colour
+    frame (an RGB video's single ``video`` channel) is estimated on its
+    luminance, see :func:`_estimation_plane`. Apply the result with
+    :func:`apply_drift`.
 
     Frame 0 is the origin and always returns ``(0.0, 0.0)``.
 
@@ -398,17 +410,89 @@ def _declined(source_channel: str, reason: str, *, est=None, error: str = "") ->
     return out
 
 
+def _estimation_plane(arr: np.ndarray) -> np.ndarray:
+    """The 2-D intensity plane the estimator correlates for one frame.
+
+    A 2-D frame — every ND2/TIFF channel, 8- or 16-bit — is returned AS IS,
+    the same object, so those paths stay bit-identical to before.
+
+    An ``(H, W, C)`` frame is what an RGB(A) video's PNGs decode to. It used to
+    reach ``channel_registration._to_float_gray``, whose reshape only collapses
+    a singleton ``(H, W, 1)``, and died as ``cannot reshape array of size 2304
+    into shape (24,32)`` (a 96x128 RGB frame after the dt=1 pass's 4x
+    decimation) — drift correction was silently skipped for every RGB video.
+    The estimate is a measurement of where STRUCTURE sits, so it runs on
+    luminance; alpha (``LA`` / ``RGBA``) is coverage, not structure, and never
+    enters it. Only the estimate sees this plane: the rewrite shifts the
+    original multi-channel frame.
+    """
+    a = np.asarray(arr)
+    if a.ndim == 2:
+        return a
+    if a.ndim == 3:
+        c = a.shape[2]
+        if c in (1, 2):  # L, or L + alpha
+            return a[..., 0]
+        if c in (3, 4):  # RGB, or RGB + alpha
+            return a[..., :3].astype(np.float64) @ _LUMA_WEIGHTS
+    raise ValueError(f"cannot estimate drift on a frame of shape {a.shape}")
+
+
 def _prepare_at(frames, i: int, decim: int):
     """Frame ``i`` of ``frames``, decimated if asked, as a prepared spectrum.
 
     The decimation is a strided VIEW, so the decode it feeds is still a full
     read — PNG has no reduced-resolution decode — which is precisely why the
-    result is worth caching rather than the frame.
+    result is worth caching rather than the frame. Colour is reduced to
+    luminance AFTER decimating, so it costs 1/decim² of a full-frame pass.
     """
     arr = frames[i]
     if decim > 1:
         arr = arr[::decim, ::decim]
-    return prepare_frame(arr)
+    return prepare_frame(_estimation_plane(arr))
+
+
+def _png_rewrite_is_lossy(im) -> bool:
+    """Whether decoding ``im`` with Pillow and writing it back loses data.
+
+    Pillow decodes a 16-bit-per-sample COLOUR PNG (raw mode ``RGB;16B``,
+    ``RGBA;16B``, ``LA;16B``) into an 8-bit mode, so a rewrite would truncate
+    every sample (16-bit ``LA`` even comes back as ``RGBA``). 16-bit GRAYSCALE
+    decodes losslessly (``I;16``) and is the normal ND2/TIFF case; it is
+    deliberately not caught here.
+
+    Reads the raw mode off ``im.tile``, which Pillow clears once the pixels are
+    loaded — so call it on a freshly opened image, before any decode.
+    """
+    if im.mode not in ("LA", "RGB", "RGBA"):
+        return False
+    return any(";16" in str(tile.args) for tile in im.tile)
+
+
+def _write_shifted(
+    arr: np.ndarray, path, *, palette=None, transparency=None
+) -> None:
+    """Write the shifted ``arr`` back over ``path``, in the mode it came in.
+
+    ``np.asarray`` of a PNG yields an array whose dtype and channel count fix
+    the mode ``Image.fromarray`` gives back — uint8 (H, W) -> L, uint16 -> I;16,
+    (H, W, 2) -> LA, (H, W, 3) -> RGB, (H, W, 4) -> RGBA — EXCEPT a palette
+    image, which decodes to its bare indices and would come back as L with the
+    colours gone. Its ``palette`` (and ``transparency``) is re-attached here.
+    """
+    from PIL import Image
+
+    if palette is None:
+        # `save_frame_png` is the one encoder every frame goes through, so a
+        # rewritten frame is byte-comparable with a freshly extracted one.
+        save_frame_png(arr, path)
+        return
+    out = Image.fromarray(np.asarray(arr))
+    out.putpalette(palette)  # L + palette -> P
+    kwargs = dict(FRAME_PNG_SAVE_KWARGS)
+    if transparency is not None:
+        kwargs["transparency"] = transparency
+    out.save(path, **kwargs)
 
 
 def apply_drift(frame: np.ndarray, dy: float, dx: float, fill: int = 0) -> np.ndarray:
@@ -483,6 +567,12 @@ class _DiskFrames:
 
         path = self._dir / f"{self._indices[i]:04d}" / f"{self._channel}.png"
         with Image.open(path) as im:
+            if im.mode in ("P", "PA"):
+                # Palette indices are labels, not intensities: index 7 is not
+                # "brighter" than index 6. Estimate on the colours they name
+                # (then luminance, `_estimation_plane`). Estimation only — the
+                # rewrite keeps the palette, see `_write_shifted`.
+                return np.asarray(im.convert("RGBA" if im.mode == "PA" else "RGB"))
             return np.asarray(im)
 
 
@@ -526,6 +616,32 @@ def correct_drift_in_place(
     )
     if len(indices) < 2:
         return _declined(source_channel, REASON_TOO_SHORT)
+
+    # Header reads only (Pillow decodes lazily), before ANY work: a frame the
+    # rewrite cannot write back losslessly must stop the pass while every PNG
+    # is still untouched — finding it half-way through the rewrite would leave
+    # the stack in mixed coordinate spaces, and skipping it would truncate it.
+    for t in indices:
+        for channel in channel_names:
+            path = frames_dir / f"{t:04d}" / f"{channel}.png"
+            if not path.exists():
+                continue  # the rewrite reports this one, fatally, if it gets there
+            try:
+                with Image.open(path) as im:
+                    lossy = _png_rewrite_is_lossy(im)
+                    mode = im.mode
+            except Exception:  # noqa: BLE001 - unreadable: estimation reports it
+                continue
+            if lossy:
+                sys.stderr.write(
+                    f"drift: {path.name} of frame {t} is a 16-bit {mode} PNG, "
+                    f"which cannot be rewritten without truncating it to 8 "
+                    f"bits; left uncorrected\n"
+                )
+                return _declined(
+                    source_channel, REASON_UNSUPPORTED_PNG,
+                    error=f"16-bit {mode} PNG ({channel}, frame {t})",
+                )
 
     # ESTIMATION reads and mutates nothing, so a failure here must not cost the
     # upload. `extractVideoSafe` deletes the whole destination directory —
@@ -642,12 +758,17 @@ def correct_drift_in_place(
                 )
             with Image.open(path) as im:
                 arr = np.asarray(im)
+                palette = im.getpalette() if im.mode == "P" else None
+                transparency = im.info.get("transparency") if palette else None
             # No `mode=`: it is deprecated in Pillow 12 and removed in 13, and
-            # it was never needed — the dtype already determines the mode, and
-            # `shift_frame` preserves it. `save_frame_png` is the one encoder
-            # every frame goes through, so a rewritten frame is byte-comparable
-            # with a freshly extracted one.
-            save_frame_png(apply_drift(arr, dy, dx), path)
+            # it is not needed — `shift_frame` keeps the dtype and the channel
+            # axis, and those determine the mode (RGB stays RGB, 16-bit stays
+            # 16-bit); the one exception, a palette, is handled in
+            # `_write_shifted`.
+            _write_shifted(
+                apply_drift(arr, dy, dx), path,
+                palette=palette, transparency=transparency,
+            )
 
     return {
         "corrected": True,
