@@ -584,7 +584,8 @@ class _DiskFrames:
                 # Palette indices are labels, not intensities: index 7 is not
                 # "brighter" than index 6. Estimate on the colours they name
                 # (then luminance, `_estimation_plane`). Estimation only — the
-                # rewrite keeps the palette, see `_write_shifted`.
+                # rewrite keeps a "P" palette, see `_write_shifted` ("PA" never
+                # comes out of Pillow's PNG decoder, so it is not preserved).
                 return np.asarray(im.convert("RGBA" if im.mode == "PA" else "RGB"))
             return np.asarray(im)
 
@@ -637,12 +638,15 @@ def correct_drift_in_place(
     for t in indices:
         for channel in channel_names:
             path = frames_dir / f"{t:04d}" / f"{channel}.png"
-            if not path.exists():
-                continue  # the rewrite reports this one, fatally, if it gets there
+            # Nothing here may raise: this runs before any write, and a raise
+            # would reach the caller as a failed REWRITE (exit 4) and roll the
+            # upload back although no frame was touched.
             try:
+                if not path.exists():
+                    continue  # the rewrite reports this one, fatally, if it gets there
                 mode = _png_rewrite_is_lossy(path)
-            except OSError:
-                continue  # unreadable: the estimate or the rewrite reports it
+            except Exception:  # noqa: BLE001 - unreadable: estimate or rewrite reports it
+                continue
             if mode:
                 sys.stderr.write(
                     f"drift: {path.name} of frame {t} is a 16-bit {mode} PNG, "
@@ -722,10 +726,18 @@ def correct_drift_in_place(
 
     # Nothing bounds the SUM of the per-pair estimates, and the ramp
     # extrapolates to the end of the stack — see _MAX_TOTAL_DRIFT_FRACTION.
-    with Image.open(
-        frames_dir / f"{indices[0]:04d}" / f"{source_channel}.png"
-    ) as im:
-        limit = _MAX_TOTAL_DRIFT_FRACTION * min(im.size)
+    try:
+        with Image.open(
+            frames_dir / f"{indices[0]:04d}" / f"{source_channel}.png"
+        ) as im:
+            limit = _MAX_TOTAL_DRIFT_FRACTION * min(im.size)
+    except Exception as exc:  # noqa: BLE001 - still before any write: decline
+        sys.stderr.write(
+            f"drift: cannot read the frame size on channel '{source_channel}' "
+            f"({type(exc).__name__}: {exc}); frames left uncorrected\n"
+        )
+        return _declined(source_channel, REASON_ESTIMATION_FAILED,
+                         error=f"{type(exc).__name__}: {exc}")
     if peak > limit:
         sys.stderr.write(
             f"drift: refusing a {peak:.0f} px correction on channel "
