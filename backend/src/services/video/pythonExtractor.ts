@@ -446,12 +446,15 @@ export const EXIT_DRIFT_REWRITE_FAILED = 4;
 export interface DriftCorrectionResult {
   corrected: boolean;
   /** WHY, when `corrected` is false: `still` | `unmatchable` | `unanchored` |
-   *  `over_limit` | `too_short` | `estimation_failed`. The last one is a
+   *  `over_limit` | `too_short` | `unsupported_png` | `estimation_failed`.
+   *  `unsupported_png`: 16-bit colour frames (ffmpeg's `rgb48be` for a 10-bit
+   *  video) that a rewrite would truncate to 8 bits. `estimation_failed` is a
    *  malfunction, not a data condition — without it a broken estimator and a
    *  stack that genuinely holds still are the same wire message, and drift
    *  correction could stop happening across production unnoticed. */
   reason?: string;
-  /** Present with `estimation_failed`: the exception that ended the estimate. */
+  /** Present with `estimation_failed` (the exception that ended the estimate)
+   *  and `unsupported_png` (which frame). */
   error?: string;
   sourceChannel?: string;
   pairsMeasured?: number;
