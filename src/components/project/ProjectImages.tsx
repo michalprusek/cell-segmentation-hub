@@ -16,9 +16,8 @@ import { cn } from '@/lib/utils';
 
 interface ProjectImagesProps {
   images: ProjectImage[];
-  /** Resolves when the delete round-trip settles; the card/row uses that to
-   *  render a pending state. */
-  onDelete: (imageId: string) => void | Promise<void>;
+  /** Asks for the delete; the page confirms it. */
+  onDelete: (imageId: string) => void;
   onOpen: (imageId: string) => void;
   viewMode: 'grid' | 'list';
   currentPage?: number;

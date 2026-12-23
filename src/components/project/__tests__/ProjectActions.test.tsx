@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { render } from '@/test/utils/test-utils';
 import ProjectActions from '../ProjectActions';
@@ -67,6 +67,16 @@ async function openMenu(
   return user;
 }
 
+// Delete in the menu only asks; this answers the question.
+async function answerDelete(
+  user: ReturnType<typeof userEvent.setup>,
+  answer: RegExp
+) {
+  await user.click(screen.getByRole('menuitem', { name: /delete/i }));
+  const dialog = await screen.findByRole('alertdialog');
+  await user.click(within(dialog).getByRole('button', { name: answer }));
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
 });
@@ -123,17 +133,61 @@ describe('ProjectActions', () => {
   });
 
   describe('delete', () => {
-    it('optimistically updates, calls deleteProject, and dispatches project-deleted on success', async () => {
+    it('asks first, by name, and Cancel deletes nothing', async () => {
+      const onProjectUpdate = vi.fn();
+      const user = await openMenu({
+        isShared: false,
+        projectTitle: 'Growth cones',
+        onProjectUpdate,
+      });
+      await user.click(screen.getByRole('menuitem', { name: /delete/i }));
+
+      const dialog = await screen.findByRole('alertdialog');
+      expect(dialog).toHaveTextContent('Growth cones');
+      expect(apiMock.deleteProject).not.toHaveBeenCalled();
+      await user.click(within(dialog).getByRole('button', { name: /cancel/i }));
+
+      await waitFor(() =>
+        expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+      );
+      expect(apiMock.deleteProject).not.toHaveBeenCalled();
+      expect(onProjectUpdate).not.toHaveBeenCalled();
+    });
+
+    it('keeps clicks in the dialog away from the card that opens the project', async () => {
+      const openProject = vi.fn();
+      const user = userEvent.setup();
+      render(
+        <div onClick={openProject}>
+          <ProjectActions projectId="proj-1" />
+        </div>
+      );
+      await user.click(screen.getByRole('button'));
+      await answerDelete(user, /cancel/i);
+      expect(openProject).not.toHaveBeenCalled();
+    });
+
+    it('keeps the card and the dialog until the server has deleted the project', async () => {
+      let finish!: () => void;
+      apiMock.deleteProject.mockReturnValueOnce(
+        new Promise<void>(resolve => {
+          finish = resolve;
+        })
+      );
       const onProjectUpdate = vi.fn();
       const deleted = spyOnWindowEvent('project-deleted');
 
       const user = await openMenu({ isShared: false, onProjectUpdate });
-      await user.click(screen.getByRole('menuitem', { name: /delete/i }));
+      await answerDelete(user, /delete/i);
 
-      // Optimistic removal fires synchronously, before the API resolves.
-      expect(onProjectUpdate).toHaveBeenCalledWith('proj-1', 'delete');
+      expect(apiMock.deleteProject).toHaveBeenCalledWith('proj-1');
+      // The parent drops the card on this call, and the dialog with it.
+      expect(onProjectUpdate).not.toHaveBeenCalled();
+      expect(screen.getByRole('alertdialog')).toBeInTheDocument();
+
+      finish();
       await waitFor(() =>
-        expect(apiMock.deleteProject).toHaveBeenCalledWith('proj-1')
+        expect(onProjectUpdate).toHaveBeenCalledWith('proj-1', 'delete')
       );
       await waitFor(() => expect(deleted).toHaveBeenCalled());
     });
@@ -141,11 +195,17 @@ describe('ProjectActions', () => {
     it('shows an error toast and dispatches project-refetch-needed on failure', async () => {
       apiMock.deleteProject.mockRejectedValueOnce(new Error('Server error'));
       const refetch = spyOnWindowEvent('project-refetch-needed');
+      const onProjectUpdate = vi.fn();
 
-      const user = await openMenu({ projectId: 'proj-err', isShared: false });
-      await user.click(screen.getByRole('menuitem', { name: /delete/i }));
+      const user = await openMenu({
+        projectId: 'proj-err',
+        isShared: false,
+        onProjectUpdate,
+      });
+      await answerDelete(user, /delete/i);
 
       await waitFor(() => expect(toast.error).toHaveBeenCalled());
+      expect(onProjectUpdate).not.toHaveBeenCalled();
       await waitFor(() => expect(refetch).toHaveBeenCalled());
     });
   });

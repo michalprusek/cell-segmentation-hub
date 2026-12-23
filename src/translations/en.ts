@@ -369,6 +369,19 @@ export default {
       description:
         'Are you sure you want to delete {{count}} selected images? This action cannot be undone.',
     },
+    deleteProjectDialog: {
+      title: 'Delete project?',
+      description:
+        'Delete "{{name}}" with all its images and segmentations? This cannot be undone.',
+    },
+    deleteImageDialog: {
+      title: 'Delete image?',
+      description:
+        'Delete "{{name}}" and its segmentation? This cannot be undone.',
+      videoTitle: 'Delete video?',
+      videoDescription:
+        'Delete the video "{{name}}" with all its frames and their segmentations? This cannot be undone.',
+    },
   },
   errors: {
     noProjectOrUser:
@@ -1337,12 +1350,6 @@ export default {
     noRecentActivity: 'No recent activity',
     statistics: 'Statistics',
     totalImagesProcessed: 'Total Images Processed',
-    averageProcessingTime: 'Average Processing Time',
-    fromLastMonth: 'from last month',
-    storageUsed: 'Storage Used',
-    of: 'of',
-    apiRequests: 'API Requests',
-    thisMonth: 'this month',
     recentPublications: 'Recent Publications',
     viewAll: 'View All',
     noPublications: 'No publications yet',

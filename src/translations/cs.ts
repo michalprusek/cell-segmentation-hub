@@ -359,6 +359,19 @@ export default {
       description:
         'Opravdu chcete smazat {{count}} vybraných obrázků? Tuto akci nelze vrátit zpět.',
     },
+    deleteProjectDialog: {
+      title: 'Smazat projekt?',
+      description:
+        'Smazat „{{name}}“ se všemi obrázky a segmentacemi? Tuto akci nelze vrátit zpět.',
+    },
+    deleteImageDialog: {
+      title: 'Smazat obrázek?',
+      description:
+        'Smazat „{{name}}“ i s jeho segmentací? Tuto akci nelze vrátit zpět.',
+      videoTitle: 'Smazat video?',
+      videoDescription:
+        'Smazat video „{{name}}“ se všemi snímky a jejich segmentacemi? Tuto akci nelze vrátit zpět.',
+    },
     selectProject: 'Vybrat projekt',
     projectSelection: 'Výběr projektu',
     selectProjectHeader: 'Vybrat projekt',
@@ -1342,12 +1355,6 @@ export default {
     noRecentActivity: 'Žádná nedávná aktivita',
     statistics: 'Statistiky',
     totalImagesProcessed: 'Celkem zpracovaných obrázků',
-    averageProcessingTime: 'Průměrná doba zpracování',
-    fromLastMonth: 'od minulého měsíce',
-    storageUsed: 'Využité úložiště',
-    of: 'z',
-    apiRequests: 'API požadavky',
-    thisMonth: 'tento měsíc',
     recentPublications: 'Nedávné publikace',
     viewAll: 'Zobrazit vše',
     noPublications: 'Zatím žádné publikace',

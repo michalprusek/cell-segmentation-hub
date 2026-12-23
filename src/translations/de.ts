@@ -363,6 +363,19 @@ export default {
       description:
         'Sind Sie sicher, dass Sie {{count}} ausgewählte Bilder löschen möchten? Diese Aktion kann nicht rückgängig gemacht werden.',
     },
+    deleteProjectDialog: {
+      title: 'Projekt löschen?',
+      description:
+        '„{{name}}“ mit allen Bildern und Segmentierungen löschen? Diese Aktion kann nicht rückgängig gemacht werden.',
+    },
+    deleteImageDialog: {
+      title: 'Bild löschen?',
+      description:
+        '„{{name}}“ und die zugehörige Segmentierung löschen? Diese Aktion kann nicht rückgängig gemacht werden.',
+      videoTitle: 'Video löschen?',
+      videoDescription:
+        'Das Video „{{name}}“ mit allen Einzelbildern und deren Segmentierungen löschen? Diese Aktion kann nicht rückgängig gemacht werden.',
+    },
     selectProjectHeader: 'Projekt Auswählen',
     noProjects: 'Keine Projekte gefunden',
   },
@@ -995,12 +1008,6 @@ export default {
     noRecentActivity: 'Keine aktuelle Aktivität',
     statistics: 'Statistiken',
     totalImagesProcessed: 'Verarbeitete Bilder gesamt',
-    averageProcessingTime: 'Durchschnittliche Verarbeitungszeit',
-    fromLastMonth: 'vom letzten Monat',
-    storageUsed: 'Verwendeter Speicher',
-    of: 'von',
-    apiRequests: 'API-Anfragen',
-    thisMonth: 'diesen Monat',
     recentPublications: 'Aktuelle Veröffentlichungen',
     viewAll: 'Alle anzeigen',
     noPublications: 'Noch keine Veröffentlichungen',

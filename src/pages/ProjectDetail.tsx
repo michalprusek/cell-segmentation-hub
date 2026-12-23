@@ -22,6 +22,7 @@ import {
   extractChannelsFromPaths,
 } from '@/components/project/SegmentChannelDialog';
 import { AddChannelDialog } from '@/components/project/AddChannelDialog';
+import ConfirmDeleteDialog from '@/components/project/ConfirmDeleteDialog';
 import { RemoveChannelDialog } from '@/components/project/RemoveChannelDialog';
 import ProjectKymographView from '@/components/project/kymographs/ProjectKymographView';
 import ProjectViewToggle from '@/components/project/kymographs/ProjectViewToggle';
@@ -55,7 +56,11 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { getErrorMessage, isMicrotubuleProject } from '@/types';
+import {
+  getErrorMessage,
+  isMicrotubuleProject,
+  type ProjectImage,
+} from '@/types';
 import { useProjectModel } from '@/hooks/useProjectModel';
 import {
   modelMergesChannels,
@@ -90,6 +95,11 @@ const ProjectDetail = () => {
   );
   const [showDeleteDialog, setShowDeleteDialog] = useState<boolean>(false);
   const [isBatchDeleting, setIsBatchDeleting] = useState<boolean>(false);
+  // The image keeps its place after the dialog closes: its name is still on
+  // screen during the closing animation.
+  const [imageToDelete, setImageToDelete] = useState<ProjectImage | null>(null);
+  const [showDeleteImageDialog, setShowDeleteImageDialog] =
+    useState<boolean>(false);
   const [showDeleteAnnotationsDialog, setShowDeleteAnnotationsDialog] =
     useState<boolean>(false);
   const [isDeletingAnnotations, setIsDeletingAnnotations] =
@@ -515,6 +525,13 @@ const ProjectDetail = () => {
       onImagesChange: updateImages,
       images,
     });
+
+  const requestDeleteImage = (imageId: string) => {
+    const image = images.find(img => img.id === imageId);
+    if (!image) return;
+    setImageToDelete(image);
+    setShowDeleteImageDialog(true);
+  };
 
   // Status reconciliation for keeping UI in sync with backend
   const {
@@ -1570,7 +1587,7 @@ const ProjectDetail = () => {
               <>
                 <ProjectImages
                   images={paginatedImages}
-                  onDelete={handleDeleteImage}
+                  onDelete={requestDeleteImage}
                   onOpen={handleOpenImage}
                   viewMode={viewMode}
                   currentPage={currentPage}
@@ -1599,6 +1616,31 @@ const ProjectDetail = () => {
           </motion.div>
         )}
       </div>
+
+      {/* One dialog for the page, not one per card: a click inside a dialog
+          that a card renders bubbles to the card and opens the image. */}
+      <ConfirmDeleteDialog
+        open={showDeleteImageDialog}
+        onOpenChange={setShowDeleteImageDialog}
+        title={String(
+          t(
+            imageToDelete?.isVideoContainer
+              ? 'projects.deleteImageDialog.videoTitle'
+              : 'projects.deleteImageDialog.title'
+          )
+        )}
+        description={String(
+          t(
+            imageToDelete?.isVideoContainer
+              ? 'projects.deleteImageDialog.videoDescription'
+              : 'projects.deleteImageDialog.description',
+            { name: imageToDelete?.name?.normalize('NFC') ?? '' }
+          )
+        )}
+        onConfirm={async () => {
+          if (imageToDelete) await handleDeleteImage(imageToDelete.id);
+        }}
+      />
 
       {/* Delete confirmation dialog.
           `isBatchDeleting` already existed but was only ever read as a
