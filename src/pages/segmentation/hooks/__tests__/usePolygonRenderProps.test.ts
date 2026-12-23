@@ -19,6 +19,7 @@ const poly = (over: Partial<Polygon> = {}): Polygon =>
 const run = (params: {
   polygons: Polygon[];
   hidden?: Set<PolygonKey>;
+  isFilteredOut?: (polygon: Polygon) => boolean;
   editMode?: EditMode;
   activeInstanceId?: string;
   projectType?: string | null;
@@ -30,6 +31,7 @@ const run = (params: {
         editMode: params.editMode ?? EditMode.View,
       },
       hiddenPolygonIds: params.hidden ?? new Set<PolygonKey>(),
+      isFilteredOut: params.isFilteredOut,
       activeInstanceId: params.activeInstanceId ?? 'sperm_1',
       projectType: params.projectType,
     })
@@ -192,6 +194,42 @@ describe('usePolygonRenderProps', () => {
       expect(r.visiblePolygons.some(p => hidden.has(polygonKey(p)))).toBe(
         false
       );
+    });
+  });
+
+  describe('isFilteredOut', () => {
+    const polygons = [
+      poly({ id: 'a', trackId: 't1' }),
+      poly({ id: 'b' }),
+      poly({ id: 'c' }),
+    ];
+    // `c`, and also the `a` the filter hides, are hidden by hand.
+    const hidden = new Set<PolygonKey>(
+      [polygons[0], polygons[2]].map(polygonKey)
+    );
+
+    it('takes a shape off the canvas and off the list', () => {
+      const r = run({
+        polygons,
+        hidden,
+        isFilteredOut: p => p.trackId === 't1',
+      });
+      expect(r.visiblePolygons.map(p => p.id)).toEqual(['b']);
+      expect(r.listedPolygons.map(p => p.id)).toEqual(['b', 'c']);
+      expect(r.hiddenCount).toBe(2);
+    });
+
+    it('is not what the list calls hidden: its eye could not undo it', () => {
+      const r = run({ polygons, isFilteredOut: p => p.trackId === 't1' });
+      expect(r.frameHiddenIds.size).toBe(0);
+      expect(r.hiddenCount).toBe(1);
+    });
+
+    it('hands on the same array while nothing is filtered', () => {
+      expect(run({ polygons }).listedPolygons).toBe(polygons);
+      expect(
+        run({ polygons, hidden, isFilteredOut: () => false }).listedPolygons
+      ).toBe(polygons);
     });
   });
 

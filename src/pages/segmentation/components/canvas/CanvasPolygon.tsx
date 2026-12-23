@@ -108,6 +108,12 @@ interface CanvasPolygonProps {
    *  'semantic' = the assigned type-label's colour. Non-MT projects pass
    *  'instance' (the default). */
   colorMode?: 'instance' | 'semantic';
+  /** MEDUSA track view: the outline's colour while colour stands for a
+   *  magnitude (length, duration) instead of the track. */
+  trackColor?: string;
+  /** MEDUSA track view: opacity of the fill, %. When given, the fill takes the
+   *  outline's colour. */
+  fillPercent?: number;
   /** Resolved by-label colour for this polyline; used only in semantic mode. */
   semanticColor?: string;
   /** Microtubule type-label palette — drives the "Set type" context submenu. */
@@ -181,6 +187,8 @@ const CanvasPolygon = React.memo(
     editMode,
     projectType,
     colorMode = 'instance',
+    trackColor,
+    fillPercent,
     semanticColor,
     mtTypeLabels,
     currentMtType,
@@ -389,11 +397,8 @@ const CanvasPolygon = React.memo(
       // MEDUSA: a closed filopodium the cross-frame tracker linked keeps its
       // track's colour on every frame, like a microtubule in instance mode.
       // Stroke only; the fill still comes from the external/internal class.
-      if (
-        projectType === 'filopodia' &&
-        !isInternal &&
-        polygon.trackId
-      ) {
+      if (projectType === 'filopodia' && !isInternal && polygon.trackId) {
+        if (trackColor) return trackColor;
         return colorFromInstanceId(polygon.trackId, {
           selected: isEffectivelySelected,
         });
@@ -405,6 +410,7 @@ const CanvasPolygon = React.memo(
       }
     }, [
       projectType,
+      trackColor,
       isMembrane,
       isPolyline,
       polygon.id,
@@ -490,6 +496,9 @@ const CanvasPolygon = React.memo(
         : undefined;
     const pathStyle: React.CSSProperties = {
       ...coreStyle,
+      ...(fillPercent !== undefined && !isPolyline && !isInternal
+        ? { fill: pathColor, fillOpacity: fillPercent / 100 }
+        : undefined),
       ...(isSomaHighlighted ? SOMA_HIGHLIGHT_STYLE : undefined),
       strokeWidth: strokeWidthCss,
     };
@@ -980,6 +989,8 @@ const CanvasPolygon = React.memo(
       prevProps.colorBySoma === nextProps.colorBySoma &&
       prevProps.colorMode === nextProps.colorMode &&
       prevProps.semanticColor === nextProps.semanticColor &&
+      prevProps.trackColor === nextProps.trackColor &&
+      prevProps.fillPercent === nextProps.fillPercent &&
       prevProps.currentMtType === nextProps.currentMtType &&
       prevProps.mtTypeLabels === nextProps.mtTypeLabels &&
       prevProps.onChangeMtType === nextProps.onChangeMtType &&

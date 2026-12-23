@@ -17,6 +17,9 @@ interface RenderEditor {
 interface UsePolygonRenderPropsParams {
   editor: RenderEditor;
   hiddenPolygonIds: Set<PolygonKey>;
+  /** Hidden by a filter instead of by hand: the track view of a MEDUSA video.
+   *  Here with the other so that no tool acts on a shape the filter hides. */
+  isFilteredOut?: (polygon: Polygon) => boolean;
   activeInstanceId: string;
   /** Raw `project.type`. Drives which polyline panel (sperm vs microtubule)
    *  the sidebar shows — the single authoritative signal, replacing the old
@@ -41,6 +44,7 @@ interface UsePolygonRenderPropsParams {
 export function usePolygonRenderProps({
   editor,
   hiddenPolygonIds,
+  isFilteredOut,
   activeInstanceId,
   projectType,
 }: UsePolygonRenderPropsParams) {
@@ -97,10 +101,22 @@ export function usePolygonRenderProps({
       editor.polygons.filter(polygon => {
         if (hiddenPolygonIds.has(polygonKey(polygon)) || !polygon.points)
           return false;
+        if (isFilteredOut?.(polygon)) return false;
         const minPoints = polygon.geometry === 'polyline' ? 2 : 3;
         return polygon.points.length >= minPoints;
       }),
-    [editor.polygons, hiddenPolygonIds]
+    [editor.polygons, hiddenPolygonIds, isFilteredOut]
+  );
+
+  // What the polygon list shows. A shape the filter leaves out is not in it: its
+  // eye could not bring the shape back, and "hide all" would hide by hand what
+  // is not to be seen. The same array while nothing is filtered.
+  const listedPolygons = useMemo(
+    () =>
+      isFilteredOut && editor.polygons.some(isFilteredOut)
+        ? editor.polygons.filter(p => !isFilteredOut(p))
+        : editor.polygons,
+    [editor.polygons, isFilteredOut]
   );
 
   // Panels still consume polygon.id, so project the stable-key set
@@ -115,12 +131,19 @@ export function usePolygonRenderProps({
     [editor.polygons, hiddenPolygonIds]
   );
 
+  // By hand or by the filter, for the status bar.
+  const hiddenCount =
+    editor.polygons.length -
+    listedPolygons.filter(p => !frameHiddenIds.has(p.id)).length;
+
   return {
     hasPolylines,
     polylineKind,
     availableInstanceIds,
     legacyModes,
     visiblePolygons,
+    listedPolygons,
     frameHiddenIds,
+    hiddenCount,
   };
 }

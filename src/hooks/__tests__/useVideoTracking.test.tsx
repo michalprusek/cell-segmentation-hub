@@ -10,6 +10,8 @@ import {
   videoTrackingKeys,
 } from '@/hooks/useVideoTracking';
 import { kymographKeys } from '@/lib/kymographApi';
+import { filopodiaTrackKeys } from '@/pages/segmentation/hooks/useFilopodiaTrackView';
+import { segmentationPolygonsQueryKey } from '@/pages/segmentation/hooks/segmentationPolygonCache';
 import { makeAppQueryClient } from '@/pages/kymograph/testing/kymoTestUtils';
 import type { VideoTrackingEntry } from '@/types/videoTracking';
 
@@ -204,6 +206,27 @@ describe('useVideoTracking', () => {
     expect(invalidate).toHaveBeenCalledWith({
       queryKey: videoTrackingKeys.project('p1'),
     });
+  });
+
+  it('forgets the outlines and tracks the editor kept once a pass has written', async () => {
+    vi.mocked(apiClient.getVideoTracking).mockResolvedValue([]);
+    render('p1', { enabled: true });
+    const outlines = segmentationPolygonsQueryKey('frame');
+    const tracks = filopodiaTrackKeys.video('a');
+    const send = (state: string) =>
+      act(() => emit({ projectId: 'p1', containerId: 'a', name: 'a', state }));
+
+    for (const [state, kept] of [
+      ['running', true],
+      ['done', false],
+      ['failed', false],
+    ] as const) {
+      client.setQueryData(outlines, { polygons: [] });
+      client.setQueryData(tracks, {});
+      send(state);
+      expect(client.getQueryData(outlines) !== undefined).toBe(kept);
+      expect(client.getQueryState(tracks)?.isInvalidated).toBe(!kept);
+    }
   });
 
   it('toasts a finished or failed video only when asked to', async () => {

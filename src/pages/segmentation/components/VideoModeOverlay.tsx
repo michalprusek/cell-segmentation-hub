@@ -26,6 +26,7 @@
 
 import { useEffect } from 'react';
 import { useImageDisplay } from '../contexts/ImageDisplayContext';
+import { ownsKeyboard } from '../utils/ownsKeyboard';
 
 interface VideoModeOverlayProps {
   /** From the editor's ONE `useVideoFrames` instance — the same state the
@@ -35,18 +36,26 @@ interface VideoModeOverlayProps {
   toggle: () => void;
 }
 
+/** Controls that ←/→ move themselves: a slider thumb (a span, not an input),
+ *  the sidebar's resize handle, a combobox. */
+const ARROW_CONTROLS = '[role="slider"], [role="separator"], [role="combobox"]';
+
 /** Keyboard handler: ←/→ step frames, Space toggle playback. Mounted on
  *  document so it works regardless of which subtree has focus, but
- *  yields to inputs / textareas so the user can still type frame numbers. */
+ *  yields to the fields that take keys themselves (`ownsKeyboard`), and the
+ *  arrows also to the controls they move. */
 function useFrameNavigationKeys(
   step: (delta: number) => void,
   toggle: () => void
 ) {
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      const tag = target?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || target?.isContentEditable) {
+      if (ownsKeyboard(e)) return;
+      if (
+        (e.key === 'ArrowLeft' || e.key === 'ArrowRight') &&
+        e.target instanceof Element &&
+        e.target.closest(ARROW_CONTROLS)
+      ) {
         return;
       }
       if (e.key === 'ArrowLeft') {

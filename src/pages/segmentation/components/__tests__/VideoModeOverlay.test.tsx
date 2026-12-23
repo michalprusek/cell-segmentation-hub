@@ -12,6 +12,7 @@
  *  - Arrow keys are ignored when the event target is an INPUT element
  *  - Arrow keys are ignored when the event target is a TEXTAREA element
  *  - Arrow keys are ignored when the event target is contentEditable
+ *  - Arrow keys are left to a focused slider, resize handle, combobox, select
  *  - On mount, calls setFrameIndex (ImageDisplayContext) with frameIndex
  *
  * NOT tested:
@@ -170,6 +171,67 @@ describe('VideoModeOverlay', () => {
       textarea.dispatchEvent(event);
       expect(mockStep).not.toHaveBeenCalled();
       document.body.removeChild(textarea);
+    });
+
+    it.each([
+      ['a slider thumb', '<span role="slider" tabindex="0"></span>'],
+      ['the resize handle', '<div role="separator" tabindex="0"></div>'],
+      ['a combobox', '<button role="combobox"><span></span></button>'],
+    ])('leaves ← and → to %s, which they move', (_name, html) => {
+      renderOverlay();
+      const host = document.createElement('div');
+      host.innerHTML = html;
+      document.body.appendChild(host);
+      const target = host.querySelector('span') ?? host.firstElementChild!;
+      for (const key of ['ArrowLeft', 'ArrowRight']) {
+        const event = new KeyboardEvent('keydown', {
+          key,
+          code: key,
+          bubbles: true,
+          cancelable: true,
+        });
+        target.dispatchEvent(event);
+        expect(event.defaultPrevented).toBe(false);
+      }
+      expect(mockStep).not.toHaveBeenCalled();
+      // Space still plays from there.
+      target.dispatchEvent(
+        new KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true })
+      );
+      expect(mockToggle).toHaveBeenCalledTimes(1);
+      host.remove();
+    });
+
+    it('leaves every key to a select, but not one pressed with Ctrl', () => {
+      renderOverlay();
+      const select = document.createElement('select');
+      document.body.appendChild(select);
+      const press = (key: string, code: string, ctrlKey = false) =>
+        select.dispatchEvent(
+          new KeyboardEvent('keydown', { key, code, ctrlKey, bubbles: true })
+        );
+      press('ArrowRight', 'ArrowRight');
+      press(' ', 'Space');
+      expect(mockStep).not.toHaveBeenCalled();
+      expect(mockToggle).not.toHaveBeenCalled();
+      press('ArrowRight', 'ArrowRight', true);
+      expect(mockStep).toHaveBeenCalledTimes(1);
+      select.remove();
+    });
+
+    it('steps the frame with the focus on a plain button', () => {
+      renderOverlay();
+      const button = document.createElement('button');
+      document.body.appendChild(button);
+      button.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'ArrowRight',
+          code: 'ArrowRight',
+          bubbles: true,
+        })
+      );
+      expect(mockStep).toHaveBeenCalledWith(1);
+      button.remove();
     });
 
     it('ignores Space when target is contentEditable (jsdom note)', () => {

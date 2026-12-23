@@ -68,6 +68,11 @@ import { useMtTypeLabels } from './hooks/useMtTypeLabels';
 
 import { useVideoFrames } from './hooks/useVideoFrames';
 import {
+  filopodiaTrackKeys,
+  useFilopodiaTrackView,
+} from './hooks/useFilopodiaTrackView';
+import { useTrackingDone } from './hooks/useTrackingDone';
+import {
   setCachedSegmentationPolygons,
   segmentationPolygonsQueryKey,
   isOlderSegmentationVersion,
@@ -456,6 +461,8 @@ const SegmentationEditor = () => {
       if (shown && !discardConfirmed) return;
       setSegmentationPolygons(polys, version, forImageId);
       setReloadNonce(n => n + 1);
+      // Other outlines than those the track view was computed from.
+      void queryClient.invalidateQueries({ queryKey: filopodiaTrackKeys.all });
       // A reload re-seeds the canvas: a save still in flight belongs to the
       // state before it, like a save from an earlier visit. So does a "Reload
       // frame" the user confirmed — this is what uses it up.
@@ -473,6 +480,7 @@ const SegmentationEditor = () => {
       hasUnsavedWork,
       hasMirroredTrackOps,
       markListedSegmented,
+      queryClient,
     ]
   );
 
@@ -767,6 +775,8 @@ const SegmentationEditor = () => {
   const renameHiddenKeysRef = useRef<
     (trackIds: ReadonlyMap<string, string>) => void
   >(() => {});
+  const forgetTrackRef = useRef<() => void>(() => {});
+  const handleEditorEscape = useCallback(() => forgetTrackRef.current(), []);
 
   // The shortcuts sheet: opened by its button in the footer or by H / ?.
   const [isShortcutsHelpOpen, setIsShortcutsHelpOpen] = useState(false);
@@ -798,6 +808,7 @@ const SegmentationEditor = () => {
     onRequestDeletePolygons: handleRequestDeletePolygons,
     getScribbleCandidates,
     onEraseRemovePolygons: handleEraseRemovePolygons,
+    onEscape: handleEditorEscape,
     onSave: async (
       polygons,
       targetImageId,
@@ -989,6 +1000,9 @@ const SegmentationEditor = () => {
             updatedAt: updatedResult.updatedAt,
           });
         }
+        void queryClient.invalidateQueries({
+          queryKey: filopodiaTrackKeys.all,
+        });
         if ((updatedResult.polygons?.length ?? 0) > 0) {
           markListedSegmented(saveToImageId);
         }
@@ -1292,9 +1306,11 @@ const SegmentationEditor = () => {
     renameHiddenKeys,
     hoveredPolygonId,
     setHoveredPolygonId,
+    persistedSelectionTrackId,
     handleTogglePolygonVisibility,
     handleDeletePolygonFromPanel,
     handleSelectPolygon,
+    handleSelectTrack,
     handleDeletePolygonFromContextMenu,
     handleSlicePolygonFromContextMenu,
     handleEditPolygonFromContextMenu,
@@ -1307,10 +1323,12 @@ const SegmentationEditor = () => {
     toggleMultiSelect,
     clearMultiSelect,
     selectAllMultiSelect,
+    forgetTrack,
   } = usePolygonHandlers({ editor, imageId });
   useLayoutEffect(() => {
     renameHiddenKeysRef.current = renameHiddenKeys;
-  }, [renameHiddenKeys]);
+    forgetTrackRef.current = forgetTrack;
+  }, [renameHiddenKeys, forgetTrack]);
 
   // Type-label palette (SSOT for the class name + colour) and the canvas
   // colour mode (instance hash vs semantic/by-label).
@@ -1449,6 +1467,63 @@ const SegmentationEditor = () => {
     t,
   ]);
 
+  // Compute navigation context that EditorHeader uses for the
+  // currentImageIndex / totalImages display + the Back/Next disabled
+  // gating. For video frame children we treat the sibling frames as the
+  // navigation domain (sorted by frameIndex ascending) so that the
+  // "X / Y" counter reads "Frame 2 / 3" instead of "Frame 1 of 301" and
+  // the Back button on the first frame (frameIndex 0) is correctly
+  // disabled regardless of gallery sort order.
+  const navContext = useMemo(() => {
+    if (!projectImages?.length) {
+      return { index: -1, total: 0 };
+    }
+    const current = projectImages.find(img => img.id === imageId);
+    if (current?.parentVideoId) {
+      const siblings = projectImages
+        .filter(img => img.parentVideoId === current.parentVideoId)
+        .sort((a, b) => (a.frameIndex ?? 0) - (b.frameIndex ?? 0));
+      return {
+        index: siblings.findIndex(img => img.id === imageId),
+        total: siblings.length,
+      };
+    }
+    return {
+      index: projectImages.findIndex(img => img.id === imageId),
+      total: projectImages.length,
+    };
+  }, [projectImages, imageId]);
+
+  const currentImageIndex = navContext.index;
+
+  // Video mode: derive videoContainerId from the selected row. Frames
+  // (which are what the user opens in practice) carry the container id
+  // in parentVideoId; the rare case of opening a container directly
+  // uses imageId. useMemo so the value is stable across renders.
+  // CRITICAL: this must run BEFORE any early returns below so the
+  // useVideoFrames hook is called unconditionally on every render.
+  const videoContainerId = useMemo(() => {
+    if (!selectedImage) return null;
+    const meta = selectedImage as {
+      isVideoContainer?: boolean;
+      parentVideoId?: string | null;
+    };
+    return meta.isVideoContainer
+      ? (imageId ?? null)
+      : (meta.parentVideoId ?? null);
+  }, [selectedImage, imageId]);
+
+  // The track view of a MEDUSA video. Its filters hide outlines, so it comes
+  // before the render pipeline. Not for a container of one frame: it has no
+  // tracks to show and no panel to undo a filter in.
+  const trackView = useFilopodiaTrackView({
+    containerId:
+      projectType === 'filopodia' && navContext.total > 1
+        ? videoContainerId
+        : null,
+    selectedTrackId: persistedSelectionTrackId,
+  });
+
   // Pure render-derivation pipeline (polyline/instance discrimination, legacy
   // edit-mode booleans, hidden/degenerate polygon filter — no viewport culling).
   // Extracted to usePolygonRenderProps for isolated unit testing.
@@ -1458,10 +1533,13 @@ const SegmentationEditor = () => {
     availableInstanceIds,
     legacyModes,
     visiblePolygons,
+    listedPolygons,
     frameHiddenIds,
+    hiddenCount: hiddenPolygonsCount,
   } = usePolygonRenderProps({
     editor,
     hiddenPolygonIds,
+    isFilteredOut: trackView?.hides,
     activeInstanceId,
     projectType,
   });
@@ -1518,52 +1596,6 @@ const SegmentationEditor = () => {
   // useCallback/useMemo placed BEFORE the `const` they capture in deps
   // throws "Cannot access 'X' before initialization" at runtime. Moved
   // ~100 lines down to live next to `const video = useVideoFrames(...)`.
-
-  // Compute navigation context that EditorHeader uses for the
-  // currentImageIndex / totalImages display + the Back/Next disabled
-  // gating. For video frame children we treat the sibling frames as the
-  // navigation domain (sorted by frameIndex ascending) so that the
-  // "X / Y" counter reads "Frame 2 / 3" instead of "Frame 1 of 301" and
-  // the Back button on the first frame (frameIndex 0) is correctly
-  // disabled regardless of gallery sort order.
-  const navContext = useMemo(() => {
-    if (!projectImages?.length) {
-      return { index: -1, total: 0 };
-    }
-    const current = projectImages.find(img => img.id === imageId);
-    if (current?.parentVideoId) {
-      const siblings = projectImages
-        .filter(img => img.parentVideoId === current.parentVideoId)
-        .sort((a, b) => (a.frameIndex ?? 0) - (b.frameIndex ?? 0));
-      return {
-        index: siblings.findIndex(img => img.id === imageId),
-        total: siblings.length,
-      };
-    }
-    return {
-      index: projectImages.findIndex(img => img.id === imageId),
-      total: projectImages.length,
-    };
-  }, [projectImages, imageId]);
-
-  const currentImageIndex = navContext.index;
-
-  // Video mode: derive videoContainerId from the selected row. Frames
-  // (which are what the user opens in practice) carry the container id
-  // in parentVideoId; the rare case of opening a container directly
-  // uses imageId. useMemo so the value is stable across renders.
-  // CRITICAL: this must run BEFORE any early returns below so the
-  // useVideoFrames hook is called unconditionally on every render.
-  const videoContainerId = useMemo(() => {
-    if (!selectedImage) return null;
-    const meta = selectedImage as {
-      isVideoContainer?: boolean;
-      parentVideoId?: string | null;
-    };
-    return meta.isVideoContainer
-      ? (imageId ?? null)
-      : (meta.parentVideoId ?? null);
-  }, [selectedImage, imageId]);
 
   // Lift video-frames state to editor scope so the header (Play
   // button + scrubber) and the still-mounted VideoModeOverlay
@@ -1686,6 +1718,7 @@ const SegmentationEditor = () => {
     (frameIds?: readonly string[]) => {
       cacheEpochRef.current += 1;
       const ids = frameIds ?? videoFrameRows?.map(f => f.id);
+      void queryClient.invalidateQueries({ queryKey: filopodiaTrackKeys.all });
       if (!ids) return;
       for (const id of ids) {
         queryClient.removeQueries({
@@ -1695,6 +1728,14 @@ const SegmentationEditor = () => {
     },
     [videoFrameRows, queryClient]
   );
+
+  // A tracking pass writes a new track id into every outline, so every frame
+  // held here is out of date. The one on screen as well: its outlines would
+  // match no row of the track list, and its next save would be refused.
+  useTrackingDone(trackView ? videoContainerId : null, () => {
+    evictVideoFrameSegmentationCaches();
+    void checkFrameOnScreen();
+  });
 
   // A server-side write gave these frames a segmentation (created or updated).
   // Bump their status in the in-memory project images so the frame loader's
@@ -1715,16 +1756,29 @@ const SegmentationEditor = () => {
       if (!frames) return;
       const coveredIds = new Set(frames.filter(covers).map(f => f.id));
       if (coveredIds.size === 0) return;
+      const unlisted = (img: (typeof images)[number]) =>
+        coveredIds.has(img.id) && img.segmentationStatus !== 'segmented';
       updateImages(prev =>
-        prev.map(img =>
-          coveredIds.has(img.id) && img.segmentationStatus !== 'segmented'
-            ? { ...img, segmentationStatus: 'segmented' }
-            : img
-        )
+        prev.some(unlisted)
+          ? prev.map(img =>
+              unlisted(img) ? { ...img, segmentationStatus: 'segmented' } : img
+            )
+          : prev
       );
     },
     [videoFrameRows, updateImages]
   );
+
+  // Frames segmented while this page was open are in the track list; without
+  // this a click on its timeline would open them empty.
+  const listedTracks = trackView?.tracks;
+  useEffect(() => {
+    if (!listedTracks?.length) return;
+    const withOutlines = new Set(
+      listedTracks.flatMap(track => track.rows.map(([frame]) => frame))
+    );
+    markFramesSegmented(frame => withOutlines.has(frame.frameIndex));
+  }, [listedTracks, markFramesSegmented]);
 
   // Which frame of the video this editor is showing — derived WITHOUT the
   // container fetch.
@@ -2151,6 +2205,54 @@ const SegmentationEditor = () => {
       editorRef.current.handlePolygonClick(polygonId);
     },
     [applyAdditiveToggle, clearMultiSelect]
+  );
+
+  // Points or a cut in progress belong to the shape they were started on;
+  // finished after a list has selected another one, they would go into that.
+  const dropGestureUnlessOn = useCallback(
+    (staysSelected: (polygon: Polygon) => boolean) => {
+      const { interactionState, polygons, selectedPolygonId, handleEscape } =
+        editorRef.current;
+      if (!interactionState.isAddingPoints && !interactionState.sliceStartPoint)
+        return;
+      const on = polygons.find(p => p.id === selectedPolygonId);
+      if (!on || !staysSelected(on)) handleEscape();
+    },
+    []
+  );
+  const handleSelectPolygonInList = useCallback(
+    (polygonId: string | null) => {
+      dropGestureUnlessOn(p => p.id === polygonId);
+      handleSelectPolygon(polygonId);
+    },
+    [dropGestureUnlessOn, handleSelectPolygon]
+  );
+
+  // The track list of a MEDUSA video: a row selects its track on every frame
+  // and can move the playhead. By `frameIndex`, which is what the tracks hold.
+  const handleSelectTrackInList = useCallback(
+    (trackId: string | null) => {
+      clearMultiSelect();
+      dropGestureUnlessOn(p => !!p.trackId && p.trackId === trackId);
+      handleSelectTrack(trackId);
+    },
+    [clearMultiSelect, dropGestureUnlessOn, handleSelectTrack]
+  );
+  const videoFrames = video.container?.frames;
+  const goToFramePosition = video.setFrameIndex;
+  const handleGoToFrame = useCallback(
+    (frameIndex: number) => {
+      const position = videoFrames?.findIndex(f => f.frameIndex === frameIndex);
+      if (position !== undefined && position >= 0) {
+        goToFramePosition(position);
+        return;
+      }
+      // The container is not loaded (or could not be): open the frame itself,
+      // as the header's arrows do then.
+      const frame = videoFrameRows?.find(f => f.frameIndex === frameIndex);
+      if (frame) navigate(`/segmentation/${projectId}/${frame.id}`);
+    },
+    [videoFrames, goToFramePosition, videoFrameRows, navigate, projectId]
   );
 
   // Canvas click in the assignment view: with a neurite selected, clicking a
@@ -2894,8 +2996,7 @@ const SegmentationEditor = () => {
     );
   }
 
-  const visiblePolygonsCount = editor.polygons.length - frameHiddenIds.size;
-  const hiddenPolygonsCount = frameHiddenIds.size;
+  const visiblePolygonsCount = editor.polygons.length - hiddenPolygonsCount;
 
   return (
     <SegmentationErrorBoundary>
@@ -2938,6 +3039,7 @@ const SegmentationEditor = () => {
         availableInstanceIds={availableInstanceIds}
         legacyModes={legacyModes}
         visiblePolygons={visiblePolygons}
+        listedPolygons={listedPolygons}
         frameHiddenIds={frameHiddenIds}
         setHoveredPolygonId={setHoveredPolygonId}
         hoveredPolygonId={hoveredPolygonId}
@@ -2945,7 +3047,10 @@ const SegmentationEditor = () => {
         setHighlightedSomaId={setHighlightedSomaId}
         handleTogglePolygonVisibility={handleTogglePolygonVisibility}
         handleDeletePolygonFromPanel={handleRequestDeleteFromPanel}
-        handleSelectPolygon={handleSelectPolygon}
+        handleSelectPolygon={handleSelectPolygonInList}
+        trackView={trackView}
+        onSelectTrack={handleSelectTrackInList}
+        onGoToFrame={handleGoToFrame}
         handleDeletePolygonOrTrack={handleDeletePolygonOrTrack}
         handleDeletePolygonFromFrame={handleDeletePolygonFromFrame}
         deleteScopeDialog={deleteScope.scopeDialog}

@@ -6,6 +6,8 @@ import { useLanguage } from '@/contexts/useLanguage';
 import { useWebSocket } from '@/contexts/useWebSocket';
 import WebSocketManager from '@/services/webSocketManager';
 import { kymographKeys } from '@/lib/kymographApi';
+import { filopodiaTrackKeys } from '@/pages/segmentation/hooks/useFilopodiaTrackView';
+import { ALL_SEGMENTATION_POLYGONS } from '@/pages/segmentation/hooks/segmentationPolygonCache';
 import {
   VIDEO_TRACKING_LISTENER_EVENT,
   owesTracking,
@@ -80,6 +82,15 @@ export function useVideoTracking(
       void queryClient.invalidateQueries({
         queryKey: videoTrackingKeys.project(projectId),
       });
+      if (message.state === 'done' || message.state === 'failed') {
+        // The pass wrote new track ids into the outlines, a failed one into
+        // some of them. The editor paints a frame it has cached whatever its
+        // age, so what an earlier visit left there has to go.
+        queryClient.removeQueries({ queryKey: ALL_SEGMENTATION_POLYGONS });
+        void queryClient.invalidateQueries({
+          queryKey: filopodiaTrackKeys.all,
+        });
+      }
       if (message.state === 'done') {
         // The kymograph view lists a video by whether it has tracks.
         void queryClient.invalidateQueries({

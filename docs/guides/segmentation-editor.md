@@ -645,6 +645,51 @@ computed at export time. See
 
 ---
 
+## Filopodia (MEDUSA) videos
+
+A video of a `filopodia` project has a **Tracks** card in the sidebar, under
+**Display**. A track is one filopodium followed over the frames; tracking runs
+by itself once the frames are segmented. The card is a viewer: nothing in it
+changes the stored outlines, and its settings are kept in the browser, for all
+MEDUSA videos together.
+
+| Control                         | What it does                                                                                                                                                    |
+| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Trails**                      | Draws the path of every filopodium over the image. Older parts fade                                                                                             |
+| **Frames back / ahead**         | How much of the path is drawn. The part still to come is dashed                                                                                                 |
+| **Trail width**                 | In screen pixels, the same at every zoom                                                                                                                        |
+| **Hide trails of ended tracks** | A filopodium that is found neither on this frame nor on any later one loses its trail                                                                           |
+| **Follow**                      | Whether the trail runs through the **tip** or the **middle** of the filopodium                                                                                  |
+| **Track numbers**               | Writes the number of the track, the same as in the list, next to its trail                                                                                      |
+| **Outline fill**                | 0 % shows outlines only                                                                                                                                         |
+| **Colour by**                   | One colour per **track**, or a scale of its **length** on the frame or of its **duration**, with a legend. The scale covers the whole video                     |
+| **Shortest track**              | Hides tracks found on fewer frames, except the selected one. A hidden outline cannot be clicked and is not in the polygon list, and is still saved and exported |
+| **Only the selected track**     | Hides all others, as long as a track is selected                                                                                                                |
+
+The list below has one row per track: its number, the frames it was found on as
+a bar over the video with the current frame as a line, and how many frames that
+is. Clicking the number selects the track on every frame and stays on this one;
+clicking its timeline also goes to that frame (beyond the bar, to its nearer
+end), which like any change of frame drops unsaved edits. A track hidden with the
+eye is shown again when it is picked here. Clicking a filopodium in the image
+selects its row. The selected track shows its first and last frame, how many
+frames are missing in between, and its length over time.
+
+Where a track was not found for a few frames, its trail joins the two sides with
+a straight line.
+
+> **For viewing, not for measuring.** The lengths are estimated from the saved
+> outlines, and the tip is taken as the end farther from the body of the cone,
+> which is not always right for filopodia on the shaft. Measure with the
+> [export](export.md).
+
+An edit reaches the trails and the list when it is **saved**. A filopodium drawn
+by hand has no track until tracking runs again; the card counts those. When
+tracking finishes while the video is open, the frame is read again; with unsaved
+edits on it the editor asks first.
+
+---
+
 ## Videos
 
 See [Videos, frames and channels](videos-and-channels.md) for the frame slider,

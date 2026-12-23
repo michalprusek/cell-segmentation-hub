@@ -262,6 +262,18 @@ describe('useEnhancedSegmentationEditor', () => {
       expect(result.current.selectedPolygon).toBeNull();
     });
 
+    it('Escape says so also with nothing selected', () => {
+      const onEscape = vi.fn();
+      const { result } = renderHook(() =>
+        useEnhancedSegmentationEditor({ ...baseProps, onEscape })
+      );
+
+      act(() => result.current.handleEscape());
+
+      expect(onEscape).toHaveBeenCalledTimes(1);
+      expect(result.current.selectedPolygonId).toBeNull();
+    });
+
     it('replaces polygons and clears unsaved flag when initialPolygons prop changes', () => {
       const p1 = makePolygon('p1');
       const p2 = makePolygon('p2');
@@ -277,6 +289,25 @@ describe('useEnhancedSegmentationEditor', () => {
 
       expect(result.current.polygons).toEqual([p1, p2]);
       expect(result.current.hasUnsavedChanges).toBe(false);
+    });
+
+    it('counts a refill from outside, not an edit or a deselection', () => {
+      const p1 = makePolygon('p1');
+      const p2 = makePolygon('p2');
+      const { result, rerender } = renderHook(
+        props => useEnhancedSegmentationEditor(props),
+        { initialProps: { ...baseProps, initialPolygons: [p1] } }
+      );
+      act(() => result.current.setSelectedPolygonId('p1'));
+      const { seed } = result.current;
+      act(() => result.current.updatePolygons([p1, makePolygon('drawn')]));
+      act(() => result.current.handleEscape());
+      expect(result.current.seed).toBe(seed);
+
+      act(() => result.current.setSelectedPolygonId('p1'));
+      rerender({ ...baseProps, initialPolygons: [p1, p2] });
+      expect(result.current.seed).toBe(seed + 1);
+      expect(result.current.selectedPolygonId).toBeNull();
     });
 
     // ── The editor painted the PREVIOUS frame (2026-09-03) ─────────────────

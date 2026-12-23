@@ -15,6 +15,7 @@ import {
 } from '../../services/kymographService';
 import { checkContainerAccess } from '../../services/kymographs/kymographAccess';
 import { KymographRequestAbortedError } from '../../services/kymographs/kymographMlGate';
+import { getFilopodiaTrackOverview } from '../../services/tracking/filopodiaTrackOverview';
 import { abortSignalFor } from '../../utils/requestAbort';
 import { logger } from '../../utils/logger';
 import { MAX_MERGE_CHANNELS } from '../../constants/modelRegistry';
@@ -330,6 +331,52 @@ router.delete(
   ],
   handleValidation,
   segmentationController.deleteTrack
+);
+
+/**
+ * @route GET /api/segmentation/videos/:videoId/filopodia-tracks
+ * @description Every tracked filopodium of a MEDUSA video as one short row per
+ *              frame (middle, tip, length), for the editor's track view. A
+ *              video of another project type is a 400.
+ * @access Private (owner, or an accepted share)
+ */
+router.get(
+  '/videos/:videoId/filopodia-tracks',
+  [param('videoId').isUUID().withMessage('ID videa musí být platné UUID')],
+  handleValidation,
+  async (req: Request, res: Response) => {
+    const videoId = req.params.videoId as string;
+    try {
+      const { status, container } = await checkContainerAccess(
+        req.user?.id,
+        videoId
+      );
+      if (status === 401) {
+        ResponseHelper.unauthorized(res);
+        return;
+      }
+      if (status === 403) {
+        ResponseHelper.forbidden(res, 'Access denied to this project');
+        return;
+      }
+      if (!container) {
+        ResponseHelper.notFound(res, 'Video container not found');
+        return;
+      }
+      const overview = await getFilopodiaTrackOverview(container);
+      if (!overview) {
+        ResponseHelper.badRequest(res, 'Not a video of a MEDUSA project');
+        return;
+      }
+      ResponseHelper.success(res, overview);
+    } catch (error) {
+      ResponseHelper.internalError(
+        res,
+        error as Error,
+        'Failed to read the filopodia tracks'
+      );
+    }
+  }
 );
 
 /**
