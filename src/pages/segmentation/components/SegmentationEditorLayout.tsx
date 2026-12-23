@@ -97,6 +97,9 @@ export interface SegmentationEditorLayoutProps {
   projectId: string | undefined;
   imageId: string | undefined;
   projectType: ProjectType | undefined;
+  /** The sheet of keyboard shortcuts; H / ? opens it from the orchestrator. */
+  isShortcutsHelpOpen: boolean;
+  onShortcutsHelpToggle: (open: boolean) => void;
   project: { name?: string } | null | undefined;
   selectedImage: {
     id: string;
@@ -264,6 +267,8 @@ const SegmentationEditorLayout: React.FC<SegmentationEditorLayoutProps> = ({
   projectId,
   imageId,
   projectType,
+  isShortcutsHelpOpen,
+  onShortcutsHelpToggle,
   project,
   selectedImage,
   currentImageIndex,
@@ -886,7 +891,11 @@ const SegmentationEditorLayout: React.FC<SegmentationEditorLayoutProps> = ({
               it (the previous absolute-positioning hid the leftmost
               "polygons" label behind the button). */}
           <div className="flex items-center pl-2 pr-1 flex-shrink-0">
-            <KeyboardShortcutsHelp projectType={projectType} />
+            <KeyboardShortcutsHelp
+              projectType={projectType}
+              isOpen={isShortcutsHelpOpen}
+              onToggle={onShortcutsHelpToggle}
+            />
           </div>
 
           {/* Loading indicator overlay — spans the full footer */}

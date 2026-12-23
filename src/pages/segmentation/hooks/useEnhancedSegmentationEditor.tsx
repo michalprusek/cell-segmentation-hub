@@ -79,6 +79,8 @@ interface UseEnhancedSegmentationEditorProps {
   activeInstanceIdRef?: React.RefObject<string>;
   /** Gates MT-only polyline behaviours (Enter-commits, slice geometry). */
   projectType?: ProjectType;
+  /** H or ? was pressed: open the sheet of keyboard shortcuts. */
+  onShowHelp?: () => void;
   /** First refusal on a scope-less delete gesture (Delete key, delete-mode
    *  click). Return true to say "handled — I opened a scope dialog"; the editor
    *  then deletes nothing. Omit it and those gestures delete locally as before. */
@@ -120,6 +122,7 @@ export const useEnhancedSegmentationEditor = ({
   activePartClassRef,
   activeInstanceIdRef,
   projectType,
+  onShowHelp,
   onRequestDeletePolygon,
   onRequestDeletePolygons,
   getScribbleCandidates,
@@ -1164,6 +1167,7 @@ export const useEnhancedSegmentationEditor = ({
     onEscape: handleEscape,
     onEnter: handleEnterPolyline,
     onEraserRadiusStep: eraserRadius.stepRadius,
+    onShowHelp,
   });
 
   // Initialize hooks (moved after handlePan definition to avoid TDZ error)

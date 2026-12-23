@@ -403,8 +403,21 @@ vi.mock('../components/StatusBar', () => ({
 }));
 
 vi.mock('../components/KeyboardShortcutsHelp', () => ({
-  default: ({ projectType }: { projectType?: string | null }) => (
-    <div data-testid="keyboard-help" data-project-type={projectType ?? ''} />
+  default: ({
+    projectType,
+    isOpen,
+    onToggle,
+  }: {
+    projectType?: string | null;
+    isOpen?: boolean;
+    onToggle?: (open: boolean) => void;
+  }) => (
+    <button
+      data-testid="keyboard-help"
+      data-project-type={projectType ?? ''}
+      data-open={String(isOpen)}
+      onClick={() => onToggle?.(false)}
+    />
   ),
 }));
 
@@ -3349,6 +3362,21 @@ describe('the annotation-geometry gate reaches the rail', () => {
       ).toBe(type);
     }
   );
+
+  // The sheet itself promises "H / ?"; the key used to reach only a stub.
+  it('H / ? opens the shortcuts sheet and the sheet can close itself', () => {
+    mockProjectData.projectType = 'spheroid';
+    renderEditor();
+    const open = () =>
+      screen.getByTestId('keyboard-help').getAttribute('data-open');
+    expect(open()).toBe('false');
+
+    act(() => capturedEditorProps.current.onShowHelp());
+    expect(open()).toBe('true');
+
+    fireEvent.click(screen.getByTestId('keyboard-help'));
+    expect(open()).toBe('false');
+  });
 });
 
 // These assert the SEAM, and they survived the model moving onto the project

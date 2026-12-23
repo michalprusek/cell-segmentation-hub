@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, within, waitFor } from '@testing-library/react';
+import { fireEvent, screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { render } from '@/test/utils/test-utils';
 import KeyboardShortcutsHelp, {
@@ -190,6 +190,23 @@ describe('KeyboardShortcutsHelp', () => {
     await user.click(xButton!);
 
     expect(onToggle).toHaveBeenCalledWith(false);
+  });
+
+  it('keeps keys from the editor underneath while it is open, and only then', () => {
+    const editor = vi.fn();
+    window.addEventListener('keydown', editor);
+    try {
+      const { rerender } = render(<KeyboardShortcutsHelp isOpen={true} />);
+      for (const key of ['Delete', 'Backspace', 'Tab', 'Enter', 'Escape', 'd'])
+        fireEvent.keyDown(document.activeElement!, { key });
+      expect(editor).not.toHaveBeenCalled();
+
+      rerender(<KeyboardShortcutsHelp isOpen={false} />);
+      fireEvent.keyDown(document.body, { key: 'Delete' });
+      expect(editor).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener('keydown', editor);
+    }
   });
 
   // ── className prop ────────────────────────────────────────────────────────

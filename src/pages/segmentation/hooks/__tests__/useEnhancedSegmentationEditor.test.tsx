@@ -1570,6 +1570,17 @@ describe('useEnhancedSegmentationEditor', () => {
       ).toBe('sperm');
     });
 
+    it('hands onShowHelp to the keyboard layer, so H and ? open the help', () => {
+      const onShowHelp = vi.fn();
+      renderHook(() =>
+        useEnhancedSegmentationEditor({ ...baseProps, onShowHelp })
+      );
+
+      expect(
+        vi.mocked(useKeyboardShortcuts).mock.calls.at(-1)![0].onShowHelp
+      ).toBe(onShowHelp);
+    });
+
     it('enters EditVertices mode only after a polygon is selected', () => {
       const { result } = renderHook(() =>
         useEnhancedSegmentationEditor(baseProps)

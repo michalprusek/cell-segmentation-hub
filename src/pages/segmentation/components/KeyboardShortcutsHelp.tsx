@@ -50,16 +50,17 @@ const KeyboardShortcutsHelp: React.FC<KeyboardShortcutsHelpProps> = ({
     }
   };
 
-  // Escape used to fall through to the editor's global key handler, which
-  // switched the edit mode underneath while this overlay stayed open. Own the
-  // key while we are on top, and park focus on Close so the sheet is
-  // dismissible without a mouse.
+  // Keys used to fall through to the editor's global key handlers: Escape
+  // switched the edit mode underneath, Delete removed the selected shape
+  // behind the overlay. Own the keyboard while we are on top (Tab, Enter and
+  // Space keep their native effect on the overlay's buttons), and park focus
+  // on Close so the sheet is dismissible without a mouse.
   useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
+      event.stopPropagation();
       if (event.key === 'Escape') {
         event.preventDefault();
-        event.stopPropagation();
         handleToggle(false);
       }
     };
