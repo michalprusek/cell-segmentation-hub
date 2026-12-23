@@ -61,6 +61,10 @@ describe('UserService', () => {
         createdAt: new Date('2025-01-01'),
         profile: {
           title: 'Jane Smith',
+          username: 'jane',
+          organization: 'A lab',
+          bio: 'Cells',
+          location: null,
           preferredLang: 'en',
           preferredTheme: 'dark',
           emailNotifications: false,
@@ -88,6 +92,15 @@ describe('UserService', () => {
       expect(result!.email).toBe('test@example.com');
       expect(result!.firstName).toBe('Jane');
       expect(result!.lastName).toBe('Smith');
+      // The fields the settings form edits: without them it opened empty and
+      // the next save erased what was stored.
+      expect(result).toMatchObject({
+        username: 'jane',
+        organization: 'A lab',
+        bio: 'Cells',
+        title: 'Jane Smith',
+      });
+      expect(result!.location).toBeUndefined();
       expect(result!.isEmailVerified).toBe(true);
       expect(result!.language).toBe('en');
       expect(result!.theme).toBe('dark');

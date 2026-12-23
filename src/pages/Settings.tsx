@@ -114,7 +114,13 @@ const Settings = () => {
 
             <TabsContent value="profile">
               {user && profile && (
-                <UserProfileSection userId={user.id} profile={profile} />
+                <UserProfileSection
+                  userId={user.id}
+                  profile={profile}
+                  onSaved={saved =>
+                    setProfile(current => current && { ...current, ...saved })
+                  }
+                />
               )}
             </TabsContent>
 
