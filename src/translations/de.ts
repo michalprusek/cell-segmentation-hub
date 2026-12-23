@@ -3136,7 +3136,7 @@ export default {
     generateLink: 'Link generieren',
     linkCopied: 'Link in die Zwischenablage kopiert!',
     sharedWithYou: 'Mit Ihnen geteilt',
-    sharedBy: 'Geteilt von: {{email}}',
+    sharedBy: 'Geteilt von:',
     sharedProjects: 'Geteilte Projekte',
     noSharedProjects: 'Es wurden keine Projekte mit Ihnen geteilt',
     removeFromShared: 'Aus Geteilten entfernen',

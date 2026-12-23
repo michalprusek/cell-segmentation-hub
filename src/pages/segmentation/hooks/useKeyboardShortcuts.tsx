@@ -1,4 +1,3 @@
-import { logger } from '@/lib/logger';
 import { useEffect, useCallback, useRef } from 'react';
 import { EditMode } from '../types';
 import {
@@ -322,13 +321,15 @@ export const useKeyboardShortcuts = ({
         // Help shortcut
         case 'h':
         case '?':
-          if (!isCtrlPressed.current) {
+          // Not from inside another dialog: the sheet would cover it.
+          if (
+            !isCtrlPressed.current &&
+            !(event.target as HTMLElement).closest?.(
+              '[role="dialog"], [role="alertdialog"]'
+            )
+          ) {
             event.preventDefault();
-            if (onShowHelp) {
-              onShowHelp();
-            } else {
-              showKeyboardHelp();
-            }
+            onShowHelp?.();
           }
           break;
       }
@@ -439,19 +440,4 @@ function cycleEditMode(
   }
 
   setEditMode(allModes[nextIndex]);
-}
-
-/**
- * Show keyboard shortcuts help modal
- * This function should be overridden by the consuming component
- * to show the KeyboardShortcutsModal
- */
-function showKeyboardHelp() {
-  // Default implementation logs to console in development
-  // This should be overridden by passing onShowHelp callback
-  if (process.env.NODE_ENV === 'development') {
-    logger.debug(
-      'Keyboard Shortcuts Help requested. Override showKeyboardHelp or provide onShowHelp callback.'
-    );
-  }
 }

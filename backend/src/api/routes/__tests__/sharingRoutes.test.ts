@@ -556,7 +556,7 @@ describe('Sharing Routes', () => {
     it('should return 404 for an invalid token', async () => {
       (mockedSharingService.acceptShareInvitation as any) = jest
         .fn<any>()
-        .mockRejectedValue(new Error('Invalid share token'));
+        .mockRejectedValue(new Error('Invalid or expired share link'));
 
       await request(app)
         .post('/api/share/accept/bad-token')

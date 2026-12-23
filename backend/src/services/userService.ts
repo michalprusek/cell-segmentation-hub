@@ -39,6 +39,14 @@ export interface UserProfile {
   email: string;
   firstName?: string;
   lastName?: string;
+  /** What Settings and the profile page show and edit. The settings form sends
+   *  all of its fields on every save, so a field missing here comes up empty
+   *  and the next save erases it. */
+  username?: string;
+  organization?: string;
+  bio?: string;
+  location?: string;
+  title?: string;
   isEmailVerified: boolean;
   /**
    * Platform administrator. Carried on the profile because `/auth/profile` is
@@ -116,6 +124,11 @@ export async function getUserProfile(
       email: user.email,
       firstName: user.profile?.title?.split(' ')[0],
       lastName: user.profile?.title?.split(' ').slice(1).join(' '),
+      username: user.profile?.username ?? undefined,
+      organization: user.profile?.organization ?? undefined,
+      bio: user.profile?.bio ?? undefined,
+      location: user.profile?.location ?? undefined,
+      title: user.profile?.title ?? undefined,
       isEmailVerified: user.emailVerified,
       isAdmin: user.isAdmin,
       modules,

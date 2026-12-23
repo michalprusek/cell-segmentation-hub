@@ -1158,7 +1158,7 @@ export class ExportService {
 
       // Create ZIP archive (deflate level 6, see createZipArchive; zlib runs
       // on the libuv pool, so it does not block the event loop)
-      const zipPath = await createZipArchive(exportDir, project.title);
+      const zipPath = await createZipArchive(exportDir, jobId);
 
       // Check for cancellation after ZIP creation
       checkCancellation();

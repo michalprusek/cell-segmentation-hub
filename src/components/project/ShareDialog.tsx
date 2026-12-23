@@ -159,6 +159,7 @@ export function ShareDialog({
       }
 
       const errorMessage =
+        error?.response?.data?.error ||
         error?.response?.data?.message ||
         error?.message ||
         t('sharing.emailShareFailed');
@@ -203,6 +204,7 @@ export function ShareDialog({
       }
 
       const errorMessage =
+        error?.response?.data?.error ||
         error?.response?.data?.message ||
         error?.message ||
         t('sharing.resendFailed');
@@ -235,6 +237,7 @@ export function ShareDialog({
       logger.error('Failed to generate share link:', error);
 
       const errorMessage =
+        error?.response?.data?.error ||
         error?.response?.data?.message ||
         error?.message ||
         t('sharing.linkShareFailed');
@@ -280,6 +283,7 @@ export function ShareDialog({
       logger.error('Failed to revoke share:', error);
 
       const errorMessage =
+        error?.response?.data?.error ||
         error?.response?.data?.message ||
         error?.message ||
         t('sharing.revokeShareFailed');

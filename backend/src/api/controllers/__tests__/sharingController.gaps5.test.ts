@@ -309,6 +309,18 @@ describe('acceptShareInvitation', () => {
     expect(RH.notFound).toHaveBeenCalled();
   });
 
+  it('does not hand a database error that says "Invalid" to the client', async () => {
+    MockedSS.acceptShareInvitation = vi
+      .fn()
+      .mockRejectedValue(
+        new Error('Invalid `prisma.projectShare.findUnique()` invocation')
+      );
+    const { req, res } = makeReqRes({ token: 'tok-abc' });
+    await (acceptShareInvitation as Function)(req, res);
+    expect(RH.notFound).not.toHaveBeenCalled();
+    expect(RH.internalError).toHaveBeenCalled();
+  });
+
   it('returns 500 on generic error', async () => {
     MockedSS.acceptShareInvitation = vi
       .fn()

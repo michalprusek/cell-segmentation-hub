@@ -107,6 +107,7 @@ function ShareAcceptPage() {
       logger.error('Failed to accept share invitation:', error);
 
       const errorMessage =
+        error?.response?.data?.error ||
         error?.response?.data?.message ||
         error?.message ||
         t('sharing.invitationInvalid');

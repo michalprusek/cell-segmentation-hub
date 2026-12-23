@@ -20,7 +20,14 @@
  *   • page title is rendered
  */
 import React from 'react';
-import { render, screen, act, cleanup, waitFor } from '@testing-library/react';
+import {
+  render,
+  screen,
+  act,
+  cleanup,
+  fireEvent,
+  waitFor,
+} from '@testing-library/react';
 import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { BrowserRouter } from 'react-router-dom';
 
@@ -166,11 +173,14 @@ vi.mock('@/components/ui/tabs', () => {
 // ─── Heavy section component stubs ───────────────────────────────────────────
 
 vi.mock('@/components/settings/UserProfileSection', () => ({
-  default: ({ userId, profile }: any) => (
-    <div
+  default: ({ userId, profile, onSaved }: any) => (
+    <button
       data-testid="user-profile-section"
       data-userid={userId}
       data-email={profile?.email}
+      data-organization={profile?.organization}
+      data-bio={profile?.bio}
+      onClick={() => onSaved({ organization: 'Saved org' })}
     />
   ),
 }));
@@ -436,6 +446,24 @@ describe('UserProfileSection conditional render', () => {
     expect(section).toBeInTheDocument();
     expect(section.getAttribute('data-userid')).toBe('u1');
     expect(section.getAttribute('data-email')).toBe('test@test.com');
+  });
+
+  it('keeps the saved fields, so the form does not go back to the loaded ones', async () => {
+    mockApiGetUserProfile.mockResolvedValue({
+      id: 'u1',
+      email: 'test@test.com',
+      username: 'tester',
+      organization: 'Loaded org',
+      bio: 'Loaded bio',
+    });
+    renderSettings();
+    const section = await screen.findByTestId('user-profile-section');
+    expect(section).toHaveAttribute('data-organization', 'Loaded org');
+    fireEvent.click(section);
+    await waitFor(() =>
+      expect(section).toHaveAttribute('data-organization', 'Saved org')
+    );
+    expect(section).toHaveAttribute('data-bio', 'Loaded bio');
   });
 
   it('renders AccountSection on account tab', async () => {

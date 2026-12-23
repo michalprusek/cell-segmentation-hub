@@ -768,6 +768,10 @@ const SegmentationEditor = () => {
     (trackIds: ReadonlyMap<string, string>) => void
   >(() => {});
 
+  // The shortcuts sheet: opened by its button in the footer or by H / ?.
+  const [isShortcutsHelpOpen, setIsShortcutsHelpOpen] = useState(false);
+  const openShortcutsHelp = useCallback(() => setIsShortcutsHelpOpen(true), []);
+
   // Initialize enhanced editor
   const editor = useEnhancedSegmentationEditor({
     initialPolygons,
@@ -789,6 +793,7 @@ const SegmentationEditor = () => {
     // slicing hook it owns (Enter-extends, polyline-slice). Sperm
     // and other types fall back to the legacy paths.
     projectType,
+    onShowHelp: openShortcutsHelp,
     onRequestDeletePolygon: handleRequestDeletePolygon,
     onRequestDeletePolygons: handleRequestDeletePolygons,
     getScribbleCandidates,
@@ -2900,6 +2905,8 @@ const SegmentationEditor = () => {
           all state, effects, and logic stay in this orchestrator. */}
       <SegmentationEditorLayout
         editor={editor}
+        isShortcutsHelpOpen={isShortcutsHelpOpen}
+        onShortcutsHelpToggle={setIsShortcutsHelpOpen}
         video={video}
         headerRef={headerRef}
         kymographsUrl={kymographsUrl}

@@ -39,7 +39,9 @@ export interface AuthContextType {
   ) => Promise<void>;
   signOut: () => Promise<void>;
   deleteAccount: (confirmationEmail: string, password: string) => Promise<void>;
-  refreshProfile: () => Promise<void>;
+  /** `silent`: no error toast when the reload fails (it still rejects), for a
+   *  caller whose own action succeeded. */
+  refreshProfile: (options?: { silent?: boolean }) => Promise<void>;
 }
 
 export const AuthContext = createContext<AuthContextType | undefined>(

@@ -332,7 +332,7 @@ describe('WS export:progress', () => {
     unmount();
   });
 
-  it('falls back to "Downloading... Z%" and flags isDownloading when phase=downloading', async () => {
+  it('falls back to "Downloading... Z%" when phase=downloading, without claiming the browser download runs', async () => {
     const { unmount } = hookWithActiveJob('job-dl');
     const handler = await waitForSocketHandler('export:progress');
 
@@ -342,7 +342,8 @@ describe('WS export:progress', () => {
 
     const state = mockExportStateMap.get(PROJECT);
     expect(state?.exportStatus).toMatch(/Downloading\.\.\.\s*75%/);
-    expect(state?.isDownloading).toBe(true);
+    // isDownloading blocks the auto-download, so the server phase must not set it.
+    expect(state?.isDownloading).toBeFalsy();
     unmount();
   });
 

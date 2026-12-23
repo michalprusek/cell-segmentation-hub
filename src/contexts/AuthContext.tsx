@@ -356,7 +356,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const refreshProfile = async () => {
+  const refreshProfile = async ({ silent = false } = {}) => {
     if (!user) return;
 
     try {
@@ -371,6 +371,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
     } catch (error: unknown) {
       logger.error('Error refreshing profile:', error);
+      if (silent) throw error;
       const errorMessage =
         getErrorMessage(error) || 'Failed to refresh profile';
       setTimeout(
