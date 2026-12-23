@@ -15,6 +15,7 @@
  *  11. Submit is a no-op when userId is empty (early return guard).
  *  12. The saved fields are handed to the page, which keeps its own copy.
  *  13. A profile that cannot be reloaded after the save is not an error.
+ *  14. A save without an answer is sent again; a refused one is not.
  *
  * Skipped:
  *  - Exact toast message text (it goes through t() — value correctness is an
@@ -43,7 +44,8 @@ vi.mock('sonner', () => ({
 import apiClient from '@/lib/api';
 const mockUpdateUserProfile = vi.mocked(apiClient.updateUserProfile);
 
-const mockRefreshProfile = vi.fn<() => Promise<void>>();
+const mockRefreshProfile =
+  vi.fn<(options?: { silent?: boolean }) => Promise<void>>();
 vi.mock('@/contexts/exports', async importOriginal => ({
   ...(await importOriginal<typeof import('@/contexts/exports')>()),
   useAuth: () => ({ refreshProfile: mockRefreshProfile }),
@@ -266,7 +268,43 @@ describe('UserProfileSection', () => {
     setup();
     await changeAndSave();
     await waitFor(() => expect(mockRefreshProfile).toHaveBeenCalledTimes(1));
+    // Silent, or AuthContext shows an error toast of its own.
+    expect(mockRefreshProfile).toHaveBeenCalledWith({ silent: true });
     await waitFor(() => expect(mockToastSuccess).toHaveBeenCalledTimes(1));
     expect(mockToastError).not.toHaveBeenCalled();
   });
+
+  // 14
+  it.each([
+    ['no answer', new Error('Network Error'), true],
+    [
+      'a server error',
+      Object.assign(new Error('504'), { response: { status: 504 } }),
+      true,
+    ],
+    [
+      'a refusal',
+      Object.assign(new Error('400'), { response: { status: 400 } }),
+      false,
+    ],
+  ])(
+    'after %s, a field put back is sent again only if it may be stored',
+    async (_, failure, resent) => {
+      mockUpdateUserProfile.mockRejectedValueOnce(failure);
+      setup({ profile: makeProfile({ organization: '' }) });
+      await changeAndSave('Lab');
+      await waitFor(() => expect(mockToastError).toHaveBeenCalledTimes(1));
+
+      await userEvent.clear(screen.getByLabelText('Organization'));
+      await userEvent.click(
+        screen.getByRole('button', { name: 'Save Changes' })
+      );
+      await waitFor(() => expect(mockToastSuccess).toHaveBeenCalledTimes(1));
+      expect(mockUpdateUserProfile).toHaveBeenCalledTimes(resent ? 2 : 1);
+      if (resent)
+        expect(mockUpdateUserProfile).toHaveBeenLastCalledWith({
+          organization: '',
+        });
+    }
+  );
 });

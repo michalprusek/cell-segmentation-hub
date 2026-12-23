@@ -209,6 +209,23 @@ describe('KeyboardShortcutsHelp', () => {
     }
   });
 
+  it('keeps Tab inside the sheet, away from the editor behind it', async () => {
+    const user = userEvent.setup();
+    render(
+      <>
+        <button>editor before</button>
+        <KeyboardShortcutsHelp isOpen={true} />
+        <button>editor after</button>
+      </>
+    );
+    const close = within(screen.getByRole('dialog')).getByRole('button');
+    expect(close).toHaveFocus();
+    await user.tab();
+    expect(close).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(close).toHaveFocus();
+  });
+
   // ── className prop ────────────────────────────────────────────────────────
 
   it('applies a custom className to the wrapper', () => {
