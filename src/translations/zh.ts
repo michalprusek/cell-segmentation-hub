@@ -2916,7 +2916,7 @@ export default {
     generateLink: '生成链接',
     linkCopied: '链接已复制到剪贴板！',
     sharedWithYou: '与您分享',
-    sharedBy: '分享者：{{email}}',
+    sharedBy: '分享者：',
     sharedProjects: '共享项目',
     noSharedProjects: '没有项目与您分享',
     removeFromShared: '从共享中移除',

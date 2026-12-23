@@ -329,6 +329,8 @@ describe('Project Routes', () => {
         .expect(404);
 
       expect(response.body.success).toBe(false);
+      // A cached 404 outlives the share that would have opened the project.
+      expect(response.headers['cache-control']).toContain('no-store');
     });
 
     it('should return 500 on unexpected service error', async () => {

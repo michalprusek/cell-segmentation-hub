@@ -3123,7 +3123,7 @@ export default {
     generateLink: 'Générer le lien',
     linkCopied: 'Lien copié dans le presse-papiers !',
     sharedWithYou: 'Partagé avec vous',
-    sharedBy: 'Partagé par : {{email}}',
+    sharedBy: 'Partagé par :',
     sharedProjects: 'Projets partagés',
     noSharedProjects: "Aucun projet n'a été partagé avec vous",
     removeFromShared: 'Retirer des partagés',

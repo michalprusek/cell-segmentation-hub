@@ -678,9 +678,11 @@ export const acceptShareInvitation = asyncHandler(
       );
 
       const errorMessage = (error as Error).message;
+      // The service's own messages only: the client shows this text, and a
+      // database error starts with "Invalid" too.
       if (
-        errorMessage.includes('Invalid') ||
-        errorMessage.includes('expired')
+        errorMessage.startsWith('Invalid or expired') ||
+        errorMessage.endsWith('has expired')
       ) {
         ResponseHelper.notFound(res, errorMessage);
       } else if (errorMessage.includes('different email')) {

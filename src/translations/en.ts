@@ -3169,7 +3169,7 @@ export default {
     },
 
     sharedWithYou: 'Shared with you',
-    sharedBy: 'Shared by: {{email}}',
+    sharedBy: 'Shared by:',
     sharedProjects: 'Shared projects',
     noSharedProjects: 'No projects have been shared with you',
     removeFromShared: 'Remove from shared',

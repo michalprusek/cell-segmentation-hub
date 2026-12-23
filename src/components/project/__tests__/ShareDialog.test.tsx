@@ -4,6 +4,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render } from '@/test/utils/test-utils';
 import { ShareDialog } from '../ShareDialog';
 import { apiClient } from '@/lib/api';
+import { toast } from 'sonner';
 
 // ShareDialog uses @/hooks/use-toast which delegates to sonner
 vi.mock('sonner', () => ({
@@ -254,6 +255,34 @@ describe('ShareDialog', () => {
         expect(
           screen.getByRole('button', { name: 'Send invitation' })
         ).not.toBeDisabled()
+      );
+    });
+
+    it('says why the server refused, not the HTTP status', async () => {
+      // ResponseHelper answers { success: false, error, code }.
+      mockShareProjectByEmail.mockRejectedValue(
+        Object.assign(new Error('Request failed with status code 400'), {
+          response: {
+            status: 400,
+            data: { error: 'Project is already shared with this user' },
+          },
+        })
+      );
+      render(<ShareDialog {...DEFAULT_PROPS} />);
+      await waitFor(() => expect(mockGetProjectShares).toHaveBeenCalled());
+
+      fireEvent.change(screen.getByPlaceholderText('Enter email address'), {
+        target: { value: 'test@example.com' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Send invitation' }));
+
+      await waitFor(() =>
+        expect(toast).toHaveBeenCalledWith(
+          expect.anything(),
+          expect.objectContaining({
+            description: 'Project is already shared with this user',
+          })
+        )
       );
     });
 

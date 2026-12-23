@@ -193,6 +193,15 @@ export const getProject = asyncHandler(
       return;
     }
 
+    // The route applies `cacheMiddleware` (Cache-Control: public,
+    // max-age=600). Override it for EVERY answer, before the lookup: a cached
+    // project shows a stale `verified` flag after PATCH …/verified, and a
+    // cached 404 keeps someone who opened the link before the project was
+    // shared with them out of it for ten minutes after they accept.
+    res.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+    res.set('Pragma', 'no-cache');
+    res.set('Expires', '0');
+
     try {
       const project = await ProjectService.getProjectById(
         projectId,
@@ -207,14 +216,6 @@ export const getProject = asyncHandler(
         );
         return;
       }
-
-      // The route applies `cacheMiddleware` (Cache-Control: public,
-      // max-age=600) so a browser can serve a stale `verified` flag for up
-      // to 10 minutes after PATCH …/verified. Override it here, the same way
-      // getProjects() already does, rather than relying on a refetch.
-      res.set('Cache-Control', 'no-cache, no-store, must-revalidate');
-      res.set('Pragma', 'no-cache');
-      res.set('Expires', '0');
 
       ResponseHelper.success(res, project, 'Projekt byl úspěšně načten');
     } catch (error) {
