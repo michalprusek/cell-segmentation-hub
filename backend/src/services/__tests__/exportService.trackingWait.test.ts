@@ -187,6 +187,8 @@ vi.mock('../export/trackingWait', async importOriginal => ({
 // ─── Imports ──────────────────────────────────────────────────────────────────
 
 import { ExportService, type ExportJob } from '../exportService';
+import { createZipArchive } from '../export/exportFileOperations';
+import { v4 as uuidv4 } from 'uuid';
 import { MetricsCalculator } from '../metrics/metricsCalculator';
 import { FormatConverter } from '../export/formatConverter';
 import { VisualizationGenerator } from '../visualization/visualizationGenerator';
@@ -465,5 +467,24 @@ describe('ExportService — waits for video tracking before it reads the project
     expect(getJobs(service).get(jobId)!.waitingForTracking).toBeUndefined();
     expect(prisma.project.findUnique).not.toHaveBeenCalled();
     expect(lastCall('export:completed')).toBeUndefined();
+  });
+
+  it('names each archive by its job: projects of one title must not share a file', async () => {
+    // A finished job hands out its path for a day and titles are not unique,
+    // so the path is made of the job id.
+    vi.mocked(createZipArchive).mockImplementation(
+      async (_dir, archiveId) => `/exports/${archiveId}.zip`
+    );
+    vi.mocked(uuidv4 as unknown as () => string)
+      .mockReturnValueOnce('job-of-user-1')
+      .mockReturnValueOnce('job-of-user-2');
+    const first = await service.startExportJob('proj-1', 'user-1', {}, 'Same title');
+    await completed(service, first);
+    const second = await service.startExportJob('proj-2', 'user-2', {}, 'Same title');
+    await completed(service, second);
+
+    const path = (id: string) => getJobs(service).get(id)!.filePath;
+    expect(path(first)).toBe('/exports/job-of-user-1.zip');
+    expect(path(second)).toBe('/exports/job-of-user-2.zip');
   });
 });

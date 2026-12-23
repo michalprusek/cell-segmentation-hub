@@ -85,8 +85,16 @@ const lostJobToasts = new Map<string, string | number>();
  */
 const cancelledJobs = new Set<string>();
 
-/** For tests: forget which lost jobs were handled. */
+/**
+ * Jobs whose end this tab has already announced. Per tab, not per hook: the
+ * project page and its export dialog both hear `export:completed`, and with a
+ * set of its own each showed every warning once more.
+ */
+const announcedJobs = new Set<string>();
+
+/** For tests: forget which jobs were handled or announced. */
 export const resetLostExportJobsForTests = (): void => {
+  announcedJobs.clear();
   handledLostJobs.clear();
   lostJobToasts.clear();
   cancelledJobs.clear();
@@ -265,11 +273,10 @@ export const useSharedAdvancedExport = (
   // What a finished job reports is said once, whichever path sees it finish
   // first: the socket's `export:completed`, the resume after a reload, or the
   // fallback poll, which can answer after the socket did.
-  const announcedJobs = useRef<Set<string>>(new Set());
   const announceCompletion = useCallback(
     (jobId: string, status: unknown) => {
-      if (announcedJobs.current.has(jobId)) return;
-      announcedJobs.current.add(jobId);
+      if (announcedJobs.has(jobId)) return;
+      announcedJobs.add(jobId);
       // Non-fatal warnings (e.g. microtubule intensity omitted, or tracking
       // that started again during the read), so a "completed" export that
       // quietly dropped something isn't a silent failure.
@@ -549,9 +556,11 @@ export const useSharedAdvancedExport = (
 
         if (status.status === 'completed') {
           updateState({
-            currentJob: currentJob
-              ? { ...currentJob, status: 'completed' }
-              : null,
+            // Built from `jobId`, not from the closure's currentJob: on a
+            // restore that is still null, and a page that knows no job cannot
+            // clear the 'downloading' state it stores for this one. The
+            // toolbar then stayed on "Downloading..." until a reload.
+            currentJob: { id: jobId, status: 'completed', progress: 100 },
             exportStatus: 'Export completed!',
             isExporting: false,
             completedJobId: jobId,
@@ -830,8 +839,11 @@ export const useSharedAdvancedExport = (
         updateState({
           exportProgress: data.progress,
           exportStatus: statusMessage,
-          // Update downloading state based on phase
-          isDownloading: data.phase === 'downloading',
+          // Never derive isDownloading from data.phase. The server calls the
+          // last stretch (>= 90 %, packing the archive) 'downloading', but
+          // isDownloading means "the browser is fetching the file" and blocks
+          // the auto-download effect below. Setting it here left every export
+          // that reported 95/100 % stuck on "Starting download...".
         });
       }
     };
@@ -918,6 +930,9 @@ export const useSharedAdvancedExport = (
           const response = await apiClient.get(
             `/projects/${projectId}/export/${currentJob.id}/status`
           );
+          // Stopped while the request was out: the job ended or another one
+          // started, and this answer would put the old one back.
+          if (pollingIntervalRef.current !== interval) return;
           consecutiveStatusNotFound.current = 0;
           const status = response.data;
           if (status) {
@@ -969,6 +984,7 @@ export const useSharedAdvancedExport = (
             }
           }
         } catch (error) {
+          if (pollingIntervalRef.current !== interval) return;
           logger.error('Failed to poll export status', error);
           if (!isNotFound(error)) {
             // Network blips and 5xx are transient — the job is still there.
@@ -1062,10 +1078,6 @@ export const useSharedAdvancedExport = (
 
     logger.info('Starting auto-download for jobId:', completedJobId);
 
-    // IMMEDIATE SYNCHRONOUS RACE PREVENTION - MUST be first
-    markJobAsDownloaded(completedJobId);
-    downloadInProgress.current = true;
-
     // Store jobId in closure to prevent stale closure issues
     const currentJobId = completedJobId;
     const currentProjectNameSnapshot = currentProjectName;
@@ -1077,13 +1089,18 @@ export const useSharedAdvancedExport = (
     // first. This avoids the 5-minute axios timeout and the in-memory
     // Blob blowup that used to fail for very large exports.
     const performAutoDownload = async () => {
-      try {
-        if (currentJob?.status === 'cancelled') {
-          logger.info('Auto-download cancelled - job cancelled');
-          downloadInProgress.current = false;
-          return;
-        }
+      // Claimed here, when the timer fires, not when it is set: a second
+      // report of the same end (the other hook's status poll) re-runs this
+      // effect, which clears the timer, and a job claimed beforehand was then
+      // taken for downloaded and never offered itself. Synchronous, so of the
+      // two hooks on this project only the first one passes.
+      if (downloadInProgress.current || getDownloadedJobs().has(currentJobId)) {
+        return;
+      }
+      markJobAsDownloaded(currentJobId);
+      downloadInProgress.current = true;
 
+      try {
         updateState({ isDownloading: true });
 
         logger.info('📥 Starting native auto-download for job:', currentJobId);

@@ -246,6 +246,11 @@ export function getProgressMessage(
  * absolute path to the produced ZIP. Caller is responsible for cleaning
  * up the staging directory.
  *
+ * `archiveId` names the file and must be unique per archive: it is the job
+ * id, not the project title, because titles are not unique and a finished job
+ * hands out its path for as long as it is kept. The name the user sees is set
+ * by the download request.
+ *
  * Robustness: dual error handlers on writeStream + archive both delegate
  * to a single idempotent cleanup that destroys the archive, closes the
  * file handle, and removes listeners (memory-leak guard for long-running
@@ -253,10 +258,9 @@ export function getProgressMessage(
  */
 export async function createZipArchive(
   exportDir: string,
-  projectName: string
+  archiveId: string
 ): Promise<string> {
-  const sanitizedProjectName = sanitizeFilename(projectName);
-  const zipName = `${sanitizedProjectName}.zip`;
+  const zipName = `${sanitizeFilename(archiveId)}.zip`;
   const zipPath = path.join(process.env.EXPORT_DIR || './exports', zipName);
 
   const output = await fs.open(zipPath, 'w');
