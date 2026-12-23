@@ -96,9 +96,6 @@ const STABLE_T = (key: string): string => {
     'profile.noRecentActivity': 'No recent activity',
     'profile.statistics': 'Statistics',
     'profile.totalImagesProcessed': 'Total Images Processed',
-    'profile.averageProcessingTime': 'Average Processing Time',
-    'profile.storageUsed': 'Storage Used',
-    'profile.apiRequests': 'API Requests',
     'profile.projects': 'Projects',
     'profile.analyses': 'Analyses',
     'profile.joined': 'Joined',
@@ -106,9 +103,6 @@ const STABLE_T = (key: string): string => {
     'profile.today': 'today',
     'profile.yesterday': 'yesterday',
     'profile.daysAgo': 'days ago',
-    'profile.fromLastMonth': 'from last month',
-    'profile.thisMonth': 'this month',
-    'profile.of': 'of',
     'profile.createdProject': 'Created project',
     'profile.completedSegmentation': 'Completed segmentation for',
     'profile.uploadedImage': 'Uploaded image',
@@ -396,7 +390,11 @@ describe('Profile — render + loaded (empty) state', () => {
     expect(screen.getByText('I research spheroids.')).toBeInTheDocument();
     expect(screen.getByText('Statistics')).toBeInTheDocument();
     expect(screen.getByText('Total Images Processed')).toBeInTheDocument();
-    expect(screen.getByText('3.2s')).toBeInTheDocument();
+    // Only what the server counted: this page used to print a fixed processing
+    // time, a storage estimate and a request count derived from other numbers.
+    expect(
+      screen.queryByText(/3\.2s|last month|\bMB\b|API|Storage|Processing Time/)
+    ).not.toBeInTheDocument();
 
     // Avatar controls; crop dialog closed
     expect(screen.getByTestId('avatar-upload-btn')).toBeInTheDocument();
@@ -638,19 +636,19 @@ describe('Profile — activity day labels', () => {
     const recentProjs = [
       {
         id: 'pa',
-        title: 'Today Project',
+        name: 'Today Project',
         created_at: now.toISOString(),
         type: 'spheroid',
       },
       {
         id: 'pb',
-        title: 'Yesterday Project',
+        name: 'Yesterday Project',
         created_at: yesterdaySafe.toISOString(),
         type: 'spheroid',
       },
       {
         id: 'pc',
-        title: 'Three Days Project',
+        name: 'Three Days Project',
         created_at: threeDaysAgo.toISOString(),
         type: 'spheroid',
       },
@@ -691,6 +689,9 @@ describe('Profile — activity day labels', () => {
       () => expect(screen.queryAllByText('today').length).toBeGreaterThan(0),
       { timeout: 5000 }
     );
+    expect(
+      screen.getByText("Created project 'Today Project'")
+    ).toBeInTheDocument();
   });
 });
 
@@ -706,7 +707,7 @@ describe('Profile — image totals in one request', () => {
   let statsCalls: unknown[][] = [];
   const projects = Array.from({ length: 25 }, (_, i) => ({
     id: `p${i}`,
-    title: `Project ${i}`,
+    name: `Project ${i}`,
     created_at: '2026-11-01T00:00:00Z',
   }));
 
@@ -849,7 +850,7 @@ describe('Profile — image totals fail to load', () => {
     // One recent project, whose image read is held open: the window between
     // the totals answering and the page writing its values.
     mockGetProjects.mockResolvedValue({
-      projects: [{ id: 'p1', title: 'P1', created_at: '2026-11-01T00:00:00Z' }],
+      projects: [{ id: 'p1', name: 'P1', created_at: '2026-11-01T00:00:00Z' }],
       total: 1,
     });
     let releaseImages: (v: unknown) => void = () => {};

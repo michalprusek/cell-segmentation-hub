@@ -31,7 +31,14 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor, cleanup, act } from '@testing-library/react';
+import {
+  render,
+  screen,
+  waitFor,
+  cleanup,
+  act,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import React from 'react';
@@ -473,6 +480,7 @@ vi.mock('@/components/project/EmptyState', () => ({
 vi.mock('@/components/project/ProjectImages', () => ({
   default: ({
     images,
+    onDelete,
     onOpen,
     onSelectionChange,
     selectedImageIds,
@@ -489,6 +497,12 @@ vi.mock('@/components/project/ProjectImages', () => ({
         <div key={img.id} data-testid={`image-card-${img.id}`}>
           <button data-testid={`open-${img.id}`} onClick={() => onOpen(img.id)}>
             Open
+          </button>
+          <button
+            data-testid={`delete-${img.id}`}
+            onClick={() => onDelete(img.id)}
+          >
+            Delete
           </button>
           <input
             type="checkbox"
@@ -2207,6 +2221,42 @@ describe('ProjectDetail page', () => {
 
       expect(projectData.reloadImages).toHaveBeenCalledTimes(1);
       expect(mockGetProjectImages).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('deleting one image', () => {
+    const askToDelete = async (image: MockImage) => {
+      wireHooks([makeImage({}, 'other'), image]);
+      renderPage();
+      await userEvent.click(screen.getByTestId(`delete-${image.id}`));
+      return screen.findByRole('alertdialog');
+    };
+
+    it('asks first; Cancel deletes nothing', async () => {
+      const dialog = await askToDelete(makeImage({}, 'img-1'));
+      expect(dialog).toHaveTextContent('projects.deleteImageDialog.title');
+      await userEvent.click(
+        within(dialog).getByRole('button', { name: 'common.cancel' })
+      );
+      expect(mockHandleDeleteImage).not.toHaveBeenCalled();
+    });
+
+    it('deletes the image that was asked about', async () => {
+      const dialog = await askToDelete(makeImage({}, 'img-1'));
+      await userEvent.click(
+        within(dialog).getByRole('button', { name: 'common.delete' })
+      );
+      expect(mockHandleDeleteImage).toHaveBeenCalledTimes(1);
+      expect(mockHandleDeleteImage).toHaveBeenCalledWith('img-1');
+    });
+
+    it('says that a video goes with all its frames', async () => {
+      const dialog = await askToDelete(
+        makeImage({ isVideoContainer: true }, 'film')
+      );
+      expect(dialog).toHaveTextContent(
+        'projects.deleteImageDialog.videoDescription'
+      );
     });
   });
 

@@ -48,10 +48,8 @@ const Profile = () => {
   const navigate = useNavigate();
   const [profileData, setProfileData] = useState<ProfileData | null>(null);
   const [loading, setLoading] = useState(true);
-  const [projectCount, setProjectCount] = useState(0);
   const [imageCount, setImageCount] = useState(0);
   const [completedImageCount, setCompletedImageCount] = useState(0);
-  const [storageUsed, setStorageUsed] = useState(0);
   const [recentActivity, setRecentActivity] = useState<ActivityItem[]>([]);
   const [projectCountError, setProjectCountError] = useState<string | null>(
     null
@@ -163,7 +161,7 @@ const Profile = () => {
             );
 
             activity.push({
-              action: `${t('profile.createdProject')} '${project.title}'`,
+              action: `${t('profile.createdProject')} '${project.name}'`,
               date: createdDate.toISOString(),
               daysAgo: diffDays,
             });
@@ -221,10 +219,8 @@ const Profile = () => {
         setCompletedCountError(
           countsFailed ? 'Failed to load completed count' : null
         );
-        setProjectCount(projectCount);
         setImageCount(imageCount);
         setCompletedImageCount(completedCount);
-        setStorageUsed(Math.round(imageCount * 2.5 * 10) / 10); // Estimate storage based on number of images
 
         setProfileData({
           name: profile?.username || user.email?.split('@')[0] || 'User',
@@ -663,83 +659,29 @@ const Profile = () => {
                   <h2 className="text-lg font-semibold mb-4 dark:text-white">
                     {t('profile.statistics')}
                   </h2>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div className="p-4 bg-gray-50 dark:bg-gray-700 rounded-md dark:bg-gray-900">
-                      <h3 className="text-sm font-medium text-gray-500 dark:text-gray-400 mb-2">
-                        {t('profile.totalImagesProcessed')}
-                      </h3>
-                      <div className="text-3xl font-bold dark:text-white">
-                        {completedCountError ? '—' : completedImageCount}
-                      </div>
-                      {!completedCountError && completedImageCount > 0 && (
-                        <p className="text-xs text-green-600 mt-1">
-                          {Math.round(
-                            (completedImageCount / Math.max(imageCount, 1)) *
-                              100
-                          )}
-                          % {t('profile.completionRate')}
-                        </p>
-                      )}
-                      {completedCountError && (
-                        <p
-                          className="text-xs text-red-500 mt-1"
-                          title={completedCountError}
-                        >
-                          Error loading data
-                        </p>
-                      )}
+                  <div className="p-4 bg-gray-50 dark:bg-gray-700 rounded-md dark:bg-gray-900">
+                    <h3 className="text-sm font-medium text-gray-500 dark:text-gray-400 mb-2">
+                      {t('profile.totalImagesProcessed')}
+                    </h3>
+                    <div className="text-3xl font-bold dark:text-white">
+                      {completedCountError ? '—' : completedImageCount}
                     </div>
-                    <div className="p-4 bg-gray-50 dark:bg-gray-700 rounded-md dark:bg-gray-900">
-                      <h3 className="text-sm font-medium text-gray-500 dark:text-gray-400 mb-2">
-                        {t('profile.averageProcessingTime')}
-                      </h3>
-                      <div className="text-3xl font-bold dark:text-white">
-                        3.2s
-                      </div>
+                    {!completedCountError && completedImageCount > 0 && (
                       <p className="text-xs text-green-600 mt-1">
-                        -8% {t('profile.fromLastMonth')}
+                        {Math.round(
+                          (completedImageCount / Math.max(imageCount, 1)) * 100
+                        )}
+                        % {t('profile.completionRate')}
                       </p>
-                    </div>
-                    <div className="p-4 bg-gray-50 dark:bg-gray-700 rounded-md dark:bg-gray-900">
-                      <h3 className="text-sm font-medium text-gray-500 dark:text-gray-400 mb-2">
-                        {t('profile.storageUsed')}
-                      </h3>
-                      <div className="text-3xl font-bold dark:text-white">
-                        {imageCountError ? '—' : `${storageUsed} MB`}
-                      </div>
-                      {!imageCountError && (
-                        <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                          {t('profile.of')} 1 GB ({Math.round(storageUsed / 10)}
-                          %)
-                        </p>
-                      )}
-                      {imageCountError && (
-                        <p
-                          className="text-xs text-red-500 mt-1"
-                          title={imageCountError}
-                        >
-                          Error loading data
-                        </p>
-                      )}
-                    </div>
-                    <div className="p-4 bg-gray-50 dark:bg-gray-700 rounded-md dark:bg-gray-900">
-                      <h3 className="text-sm font-medium text-gray-500 dark:text-gray-400 mb-2">
-                        {t('profile.apiRequests')}
-                      </h3>
-                      <div className="text-3xl font-bold dark:text-white">
-                        {imageCountError || projectCountError
-                          ? '—'
-                          : (imageCount + projectCount) * 4}
-                      </div>
-                      <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                        {t('profile.thisMonth')}
+                    )}
+                    {completedCountError && (
+                      <p
+                        className="text-xs text-red-500 mt-1"
+                        title={completedCountError}
+                      >
+                        Error loading data
                       </p>
-                      {(imageCountError || projectCountError) && (
-                        <p className="text-xs text-red-500 mt-1">
-                          Error loading data
-                        </p>
-                      )}
-                    </div>
+                    )}
                   </div>
                 </CardContent>
               </Card>

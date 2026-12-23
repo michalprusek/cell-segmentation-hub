@@ -6,14 +6,14 @@ import { ProjectImage } from '@/types';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox, checkboxTouchTargetClass } from '@/components/ui/checkbox';
-import { Loader2, Trash2 } from 'lucide-react';
+import { Trash2 } from 'lucide-react';
 import { useLanguage } from '@/contexts/useLanguage';
 
 interface ImageListItemProps {
   image: ProjectImage;
-  /** Resolves when the delete round-trip settles, so the row can show a
-   *  pending state. Errors are handled by the caller. */
-  onDelete: (imageId: string) => void | Promise<void>;
+  /** Asks for the delete. The page confirms it, shows the progress and
+   *  reports errors (`ConfirmDeleteDialog`). */
+  onDelete: (imageId: string) => void;
   onOpen: (imageId: string) => void;
   isSelected: boolean;
   onSelectionChange: (imageId: string, selected: boolean) => void;
@@ -29,7 +29,6 @@ export const ImageListItem = ({
   className,
 }: ImageListItemProps) => {
   const { t } = useLanguage();
-  const [isDeleting, setIsDeleting] = React.useState(false);
 
   // The preview first, like the grid card: it shows the segmentation, and for
   // a video frame (no upload thumbnail) it is a 512 px JPEG where the next
@@ -47,15 +46,9 @@ export const ImageListItem = ({
   );
   const src = candidates.find(u => !failed.has(u));
 
-  const handleDelete = async (e: React.MouseEvent) => {
+  const handleDelete = (e: React.MouseEvent) => {
     e.stopPropagation();
-    if (isDeleting) return;
-    setIsDeleting(true);
-    try {
-      await onDelete(image.id);
-    } finally {
-      setIsDeleting(false);
-    }
+    onDelete(image.id);
   };
 
   return (
@@ -157,15 +150,10 @@ export const ImageListItem = ({
           variant="destructive"
           size="icon"
           className="h-9 w-9 sm:h-8 sm:w-8"
-          disabled={isDeleting}
           aria-label={`${t('common.delete')} ${image.name ? image.name.normalize('NFC') : t('common.image')}`}
           onClick={handleDelete}
         >
-          {isDeleting ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
-          ) : (
-            <Trash2 className="h-4 w-4" />
-          )}
+          <Trash2 className="h-4 w-4" />
         </Button>
       </div>
     </motion.div>

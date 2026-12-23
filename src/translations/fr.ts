@@ -364,6 +364,19 @@ export default {
       description:
         'Êtes-vous sûr de vouloir supprimer {{count}} images sélectionnées? Cette action ne peut pas être annulée.',
     },
+    deleteProjectDialog: {
+      title: 'Supprimer le projet ?',
+      description:
+        'Supprimer « {{name}} » avec toutes ses images et segmentations ? Cette action est irréversible.',
+    },
+    deleteImageDialog: {
+      title: "Supprimer l'image ?",
+      description:
+        'Supprimer « {{name}} » et sa segmentation ? Cette action est irréversible.',
+      videoTitle: 'Supprimer la vidéo ?',
+      videoDescription:
+        'Supprimer la vidéo « {{name}} » avec toutes ses images et leurs segmentations ? Cette action est irréversible.',
+    },
     selectProjectHeader: 'Sélectionner un Projet',
     noProjects: 'Aucun projet trouvé',
   },
@@ -988,12 +1001,6 @@ export default {
     noRecentActivity: 'Aucune activité récente',
     statistics: 'Statistiques',
     totalImagesProcessed: "Total d'images traitées",
-    averageProcessingTime: 'Temps de traitement moyen',
-    fromLastMonth: 'du mois dernier',
-    storageUsed: 'Stockage utilisé',
-    of: 'de',
-    apiRequests: 'Requêtes API',
-    thisMonth: 'ce mois',
     recentPublications: 'Publications récentes',
     viewAll: 'Voir tout',
     noPublications: 'Aucune publication pour le moment',

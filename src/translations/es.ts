@@ -361,6 +361,19 @@ export default {
       description:
         '¿Está seguro de que desea eliminar {{count}} imágenes seleccionadas? Esta acción no se puede deshacer.',
     },
+    deleteProjectDialog: {
+      title: '¿Eliminar el proyecto?',
+      description:
+        '¿Eliminar «{{name}}» con todas sus imágenes y segmentaciones? Esta acción no se puede deshacer.',
+    },
+    deleteImageDialog: {
+      title: '¿Eliminar la imagen?',
+      description:
+        '¿Eliminar «{{name}}» y su segmentación? Esta acción no se puede deshacer.',
+      videoTitle: '¿Eliminar el vídeo?',
+      videoDescription:
+        '¿Eliminar el vídeo «{{name}}» con todos sus fotogramas y sus segmentaciones? Esta acción no se puede deshacer.',
+    },
     selectProject: 'Seleccionar Proyecto',
     projectSelection: 'Selección de Proyecto',
     selectProjectHeader: 'Seleccionar Proyecto',
@@ -987,12 +1000,6 @@ export default {
     noRecentActivity: 'Sin actividad reciente',
     statistics: 'Estadísticas',
     totalImagesProcessed: 'Total de imágenes procesadas',
-    averageProcessingTime: 'Tiempo promedio de procesamiento',
-    fromLastMonth: 'desde el mes pasado',
-    storageUsed: 'Almacenamiento usado',
-    of: 'de',
-    apiRequests: 'Solicitudes API',
-    thisMonth: 'este mes',
     recentPublications: 'Publicaciones recientes',
     viewAll: 'Ver todo',
     noPublications: 'Aún no hay publicaciones',

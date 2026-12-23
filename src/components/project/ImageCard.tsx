@@ -22,9 +22,9 @@ import { Checkbox, checkboxTouchTargetClass } from '@/components/ui/checkbox';
 
 interface ImageCardProps {
   image: ProjectImage;
-  /** Resolves when the delete round-trip settles, so the card can show a
-   *  pending state. Errors are handled by the caller. */
-  onDelete: (imageId: string) => void | Promise<void>;
+  /** Asks for the delete. The page confirms it, shows the progress and
+   *  reports errors (`ConfirmDeleteDialog`). */
+  onDelete: (imageId: string) => void;
   onOpen: (imageId: string) => void;
   isSelected: boolean;
   onSelectionChange: (imageId: string, selected: boolean) => void;
@@ -88,7 +88,6 @@ export const ImageCard = ({
   className,
 }: ImageCardProps) => {
   const [isHovered, setIsHovered] = useState(false);
-  const [isDeleting, setIsDeleting] = useState(false);
   const { t } = useLanguage();
 
   // Create ordered list of candidate URLs, with TIFF support
@@ -129,20 +128,9 @@ export const ImageCard = ({
   const statusInfo = getStatusInfo(actualStatus, t);
   const StatusIcon = statusInfo.icon;
 
-  // `onDelete` resolves when the DELETE round-trip finishes (it swallows its
-  // own errors and toasts). On success this card unmounts; on failure it stays
-  // and the button comes back. Either way the control stops reading as dead
-  // for the ~300ms it used to sit there fully interactive, and a second click
-  // can no longer fire a second DELETE for the same image.
-  const handleDelete = async (e: React.MouseEvent) => {
+  const handleDelete = (e: React.MouseEvent) => {
     e.stopPropagation();
-    if (isDeleting) return;
-    setIsDeleting(true);
-    try {
-      await onDelete(image.id);
-    } finally {
-      setIsDeleting(false);
-    }
+    onDelete(image.id);
   };
 
   const handleSelectionChange = (checked: boolean | 'indeterminate') => {
@@ -307,14 +295,9 @@ export const ImageCard = ({
             variant="destructive"
             aria-label={String(t('common.delete'))}
             className="h-9 w-9 bg-red-500/90 shadow-sm hover:bg-red-500 sm:h-8 sm:w-8"
-            disabled={isDeleting}
             onClick={handleDelete}
           >
-            {isDeleting ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <Trash2 className="h-4 w-4" />
-            )}
+            <Trash2 className="h-4 w-4" />
           </Button>
         </div>
 
