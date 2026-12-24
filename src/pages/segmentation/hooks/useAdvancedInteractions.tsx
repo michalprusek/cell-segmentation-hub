@@ -971,7 +971,12 @@ export const useAdvancedInteractions = ({
 
         switch (editMode) {
           case EditMode.View:
-            handleViewModeClick(imagePoint, e);
+            // View with something selected: a selection carried over from
+            // another frame. A press ON a shape is then left to its click, for
+            // the reason given for Move below; with nothing selected it pans.
+            if (!selectedPolygonId || !target?.dataset?.polygonId) {
+              handleViewModeClick(imagePoint, e);
+            }
             break;
           case EditMode.MoveShape:
             // Move has nothing of its own to do with EMPTY canvas — deselect

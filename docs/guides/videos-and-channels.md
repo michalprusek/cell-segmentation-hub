@@ -223,6 +223,10 @@ frame:
 | <kbd>←</kbd> / <kbd>→</kbd> | Previous / next frame |
 | <kbd>Space</kbd>            | Play / pause          |
 
+While a slider, a drop-down or the edge of the sidebar has the focus, the arrows
+move that control instead of the video. A drop-down keeps <kbd>Space</kbd> and
+the letters as well; click into the image to give the keys back to the editor.
+
 **Playback is a fixed 10 fps and stops at the last frame** rather than looping.
 There is no frame-rate control.
 

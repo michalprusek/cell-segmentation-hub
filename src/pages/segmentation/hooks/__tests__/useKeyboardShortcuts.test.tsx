@@ -681,6 +681,28 @@ describe('useKeyboardShortcuts', () => {
 
       document.body.removeChild(textarea);
     });
+
+    it('leaves letters, Delete and Space to a <select>, but not Ctrl+S', () => {
+      const props = makeProps({
+        selectedPolygonId: 'p1',
+        handleDeletePolygon: vi.fn(),
+      });
+      renderHook(() => useKeyboardShortcuts(props));
+      const select = document.createElement('select');
+      document.body.appendChild(select);
+
+      // Typing "d" picks the option that starts with it.
+      fireEvent.keyDown(select, { key: 'd' });
+      fireEvent.keyDown(select, { key: 'Delete' });
+      const space = fireEvent.keyDown(select, { key: ' ', code: 'Space' });
+      expect(props.setEditMode).not.toHaveBeenCalled();
+      expect(props.handleDeletePolygon).not.toHaveBeenCalled();
+      expect(space).toBe(true); // not prevented: it opens the list
+
+      fireEvent.keyDown(select, { key: 's', ctrlKey: true });
+      expect(props.handleSave).toHaveBeenCalledTimes(1);
+      select.remove();
+    });
   });
 
   // -------------------------------------------------------------------------

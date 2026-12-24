@@ -15,6 +15,10 @@ import {
   isVideoTrackingState,
   type VideoTrackingEntry,
 } from '@/types/videoTracking';
+import {
+  parseFilopodiaTrackOverview,
+  type FilopodiaTrackOverview,
+} from '@/types/filopodiaTracks';
 import { TIMEOUTS, FILE_LIMITS, videoUploadTimeoutMs } from '@/lib/constants';
 import { retryWithBackoff, RETRY_CONFIGS } from '@/lib/retryUtils';
 import {
@@ -2468,6 +2472,17 @@ class ApiClient {
     };
   }
 
+  /** Every tracked filopodium of a MEDUSA video, one short row per frame
+   *  (`GET /segmentation/videos/:id/filopodia-tracks`). */
+  async getFilopodiaTracks(
+    containerId: string
+  ): Promise<FilopodiaTrackOverview> {
+    const response = await this.instance.get(
+      `/segmentation/videos/${containerId}/filopodia-tracks`
+    );
+    return parseFilopodiaTrackOverview(containerId, this.extractData(response));
+  }
+
   /** The project's videos that still owe cross-frame tracking, or whose
    *  tracking failed (`GET /projects/:id/video-tracking`). Rows that are not
    *  well formed are left out. */
@@ -3098,10 +3113,9 @@ class ApiClient {
   async getEssayChannels(
     jobId: string
   ): Promise<{ inspection: ChannelInspection; started: boolean }> {
-    const response = await this.instance.get(
-      `/essays/jobs/${jobId}/channels`,
-      { timeout: 0 }
-    );
+    const response = await this.instance.get(`/essays/jobs/${jobId}/channels`, {
+      timeout: 0,
+    });
     return {
       inspection: response.data.inspection as ChannelInspection,
       started: response.data.started === true,

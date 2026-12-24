@@ -20,6 +20,7 @@ import ChannelsSection from './sidebar/ChannelsSection';
 import { useSidebarWidth } from '../hooks/useSidebarWidth';
 import { MIN_PANEL_WIDTH, MAX_PANEL_WIDTH } from '../utils/panelWidth';
 import DisplaySection from './sidebar/DisplaySection';
+import FilopodiaTracksSection from './sidebar/FilopodiaTracksSection';
 import KeyboardShortcutsHelp from './KeyboardShortcutsHelp';
 
 import CanvasContainer from './canvas/CanvasContainer';
@@ -37,6 +38,7 @@ import PropagateToImagesDialog, {
   type PropagateToImagesDialogProps,
 } from './PropagateToImagesDialog';
 import CanvasPolygon from './canvas/CanvasPolygon';
+import FilopodiaTrackOverlay from './canvas/FilopodiaTrackOverlay';
 import CanvasSvgFilters from './canvas/CanvasSvgFilters';
 import ModeInstructions from './canvas/ModeInstructions';
 import CanvasTemporaryGeometryLayer from './canvas/CanvasTemporaryGeometryLayer';
@@ -55,6 +57,7 @@ import type { MTTypeLabel } from '@/lib/api';
 import type { MtTypeChoice } from '../utils/mtTypeTargets';
 import type { useEnhancedSegmentationEditor } from '../hooks/useEnhancedSegmentationEditor';
 import type { useVideoFrames } from '../hooks/useVideoFrames';
+import type { FilopodiaTrackView } from '../hooks/useFilopodiaTrackView';
 import type { CanvasBackgroundDeselectHandlers } from '../hooks/useCanvasBackgroundDeselect';
 import type { usePolygonRenderProps } from '../hooks/usePolygonRenderProps';
 import type { usePolygonHandlers } from '../hooks/usePolygonHandlers';
@@ -105,6 +108,7 @@ export interface SegmentationEditorLayoutProps {
     id: string;
     url?: string;
     name?: string;
+    frameIndex?: number | null;
     segmentationStatus?: React.ComponentProps<
       typeof EditorHeader
     >['segmentationStatus'];
@@ -144,6 +148,8 @@ export interface SegmentationEditorLayoutProps {
   availableInstanceIds: RenderProps['availableInstanceIds'];
   legacyModes: RenderProps['legacyModes'];
   visiblePolygons: RenderProps['visiblePolygons'];
+  /** What the polygon list shows: all but what the track view filters out. */
+  listedPolygons: RenderProps['listedPolygons'];
   frameHiddenIds: RenderProps['frameHiddenIds'];
 
   // Polygon handlers (from usePolygonHandlers + local panel handlers)
@@ -155,6 +161,11 @@ export interface SegmentationEditorLayoutProps {
   handleTogglePolygonVisibility: PolygonHandlers['handleTogglePolygonVisibility'];
   handleDeletePolygonFromPanel: PolygonHandlers['handleDeletePolygonFromPanel'];
   handleSelectPolygon: PolygonHandlers['handleSelectPolygon'];
+  /** The tracks of a MEDUSA video and how they are drawn; null elsewhere. */
+  trackView: FilopodiaTrackView | null;
+  onSelectTrack: (trackId: string | null) => void;
+  /** Moves the playhead to a `frameIndex`. */
+  onGoToFrame: (frameIndex: number) => void;
   /** Canvas right-click delete: removes the whole MT track (all frames) when
    *  the polyline has a trackId, else a single-frame delete. */
   handleDeletePolygonOrTrack: (polygonId: string) => void;
@@ -292,6 +303,7 @@ const SegmentationEditorLayout: React.FC<SegmentationEditorLayoutProps> = ({
   availableInstanceIds,
   legacyModes,
   visiblePolygons,
+  listedPolygons,
   frameHiddenIds,
   setHoveredPolygonId,
   hoveredPolygonId,
@@ -302,6 +314,9 @@ const SegmentationEditorLayout: React.FC<SegmentationEditorLayoutProps> = ({
   handleDeletePolygonFromFrame,
   deleteScopeDialog,
   handleSelectPolygon,
+  trackView,
+  onSelectTrack,
+  onGoToFrame,
   handleDeletePolygonOrTrack,
   handlePropagateTrack,
   handleShowKymograph,
@@ -363,6 +378,14 @@ const SegmentationEditorLayout: React.FC<SegmentationEditorLayoutProps> = ({
     () => withErasePreview(visiblePolygons, erasePreview),
     [visiblePolygons, erasePreview]
   );
+
+  // The track view counts in `frameIndex`, the playhead in positions. The
+  // frame's own row stands in until the container is there, or when it could
+  // not be loaded: the view does not need it.
+  const shownFrame =
+    video.container?.frames?.[video.frameIndex]?.frameIndex ??
+    selectedImage?.frameIndex ??
+    0;
 
   // A video whose channel list is still on its way, or not applied yet: the
   // canvas and the prefetcher must not read "no visible channels" as a
@@ -662,6 +685,11 @@ const SegmentationEditorLayout: React.FC<SegmentationEditorLayoutProps> = ({
                           onRemoveSoma={
                             projectType === 'neurite' ? onRemoveSoma : undefined
                           }
+                          trackColor={trackView?.outlineColor(
+                            polygon.trackId,
+                            shownFrame
+                          )}
+                          fillPercent={trackView?.settings.fill}
                           semanticColor={
                             // Only resolve the by-label colour when it will be
                             // used (semantic mode); in the default instance mode
@@ -722,6 +750,13 @@ const SegmentationEditorLayout: React.FC<SegmentationEditorLayoutProps> = ({
                       ))}
 
                       {/* Vertices are now rendered inside CanvasPolygon component */}
+
+                      {trackView && (
+                        <FilopodiaTrackOverlay
+                          view={trackView}
+                          frame={shownFrame}
+                        />
+                      )}
 
                       {/* Temporary geometry (preview lines, temp points, etc.) */}
                       <CanvasTemporaryGeometryLayer
@@ -812,6 +847,17 @@ const SegmentationEditorLayout: React.FC<SegmentationEditorLayoutProps> = ({
                   // worth nothing without a control that spends it.
                   <DisplaySection />
                 )}
+                {/* Whenever there is a track view, whatever became of the
+                    container above: its filters hide outlines, and this is
+                    where they are switched off. */}
+                {trackView && (
+                  <FilopodiaTracksSection
+                    view={trackView}
+                    frame={shownFrame}
+                    onSelectTrack={onSelectTrack}
+                    onGoToFrame={onGoToFrame}
+                  />
+                )}
                 {/* Microtubule projects use the purpose-built Microtubule
                     Instances panel below (trackId order, per-instance colour,
                     length, delete) — the generic Polygon List would just
@@ -819,7 +865,7 @@ const SegmentationEditorLayout: React.FC<SegmentationEditorLayoutProps> = ({
                 {!isMicrotubuleProject(projectType) && (
                   <PolygonListPanel
                     loading={projectLoading}
-                    polygons={editor.polygons}
+                    polygons={listedPolygons}
                     selectedPolygonId={editor.selectedPolygonId}
                     onSelectPolygon={handleSelectPolygon}
                     hiddenPolygonIds={frameHiddenIds}

@@ -82,10 +82,13 @@ export function keepNewerSegmentationData(
   return replaceEqualDeep(previous, incoming);
 }
 
+/** Matches every frame's entry. */
+export const ALL_SEGMENTATION_POLYGONS = ['segmentation-results'] as const;
+
 /** Canonical React Query key. Keep co-located with the queryFn so a
  *  rename can't drift between call sites. */
 export function segmentationPolygonsQueryKey(imageId: string): QueryKey {
-  return ['segmentation-results', imageId];
+  return [...ALL_SEGMENTATION_POLYGONS, imageId];
 }
 
 /** Fetcher used by both the prefetch hook and the editor's primary

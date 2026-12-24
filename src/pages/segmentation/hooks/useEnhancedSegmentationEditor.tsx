@@ -100,6 +100,9 @@ interface UseEnhancedSegmentationEditorProps {
    *  server, or the next save deletes it from every frame — and returns the
    *  rest, which the editor removes locally. Omit it and all go locally. */
   onEraseRemovePolygons?: (polygonIds: string[]) => string[];
+  /** Escape let go of everything. Also raised with nothing selected here: the
+   *  parent may remember a track that this frame lacks (`forgetTrack`). */
+  onEscape?: () => void;
   // onPolygonSelection is now handled internally via usePolygonSelection for SSOT
 }
 
@@ -127,6 +130,7 @@ export const useEnhancedSegmentationEditor = ({
   onRequestDeletePolygons,
   getScribbleCandidates,
   onEraseRemovePolygons,
+  onEscape,
   // onPolygonSelection is now handled internally
 }: UseEnhancedSegmentationEditorProps) => {
   const { t } = useLanguage();
@@ -136,6 +140,10 @@ export const useEnhancedSegmentationEditor = ({
   const [selectedPolygonId, setSelectedPolygonIdInternal] = useState<
     string | null
   >(null);
+  // How many times the canvas was filled from outside. In the same batch as the
+  // selection it empties, so whoever restores a selection can tell that from
+  // the user deselecting (`usePolygonHandlers`).
+  const [seed, setSeed] = useState(0);
 
   // Wrapped setSelectedPolygonId - fixed to not depend on selectedPolygonId
   const setSelectedPolygonId = useCallback((id: string | null) => {
@@ -395,6 +403,7 @@ export const useEnhancedSegmentationEditor = ({
         // Reset all editor state when switching images
         setPolygons(framePolygons);
         setSelectedPolygonId(null); // Clear selection
+        setSeed(n => n + 1);
 
         // CRITICAL FIX: Only reset to View mode when actually switching images, not on polygon updates
         // This prevents slice/delete mode from being reset when polygons change
@@ -1142,11 +1151,12 @@ export const useEnhancedSegmentationEditor = ({
     // ENHANCED: Return to base state (View mode + No selection)
     setEditMode(EditMode.View);
     setSelectedPolygonIdInternal(null);
+    onEscape?.();
     // setEditMode and setSelectedPolygonIdInternal are stable useState setters,
-    // cancelScribble / cancelErase stable useCallback([]); the deps stay
-    // effectively empty to prevent recreation cycles in downstream callbacks.
+    // cancelScribble / cancelErase stable useCallback([]), and `onEscape` has to be
+    // passed as one; the deps stay effectively empty to prevent recreation cycles in downstream callbacks.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cancelScribble, cancelErase]);
+  }, [cancelScribble, cancelErase, onEscape]);
 
   const keyboardShortcuts = useKeyboardShortcuts({
     projectType,
@@ -1477,6 +1487,7 @@ export const useEnhancedSegmentationEditor = ({
   return {
     // State
     ...editorState,
+    seed,
     vertexDragState,
 
     // Refs

@@ -306,10 +306,22 @@ Mounted twice, so the same handlers are reachable as
 | POST   | `/api/segmentation/batch`                           | Segment up to 50 images. Optional `channels: string[]` (1–8 names) = channels to merge; refused for a model that does not merge channels |
 | POST   | `/api/segmentation/batch/results`                   | Fetch results for up to 1000 images                                                                                                      |
 | POST   | `/api/segmentation/batch/delete`                    | Delete results for up to 10 000 images                                                                                                   |
+| GET    | `/api/segmentation/videos/:videoId/filopodia-tracks` | Every tracked filopodium of a MEDUSA video, one short row per frame (below) |
 | DELETE | `/api/segmentation/videos/:videoId/tracks/:trackId` | Delete a microtubule track from **every** frame                                                                                          |
 
 Track propagation and per-track type assignment are also served from this
 router; see [Microtubule projects](../guides/project-types/microtubules.md).
+
+`GET /api/segmentation/videos/:videoId/filopodia-tracks` answers
+`{ containerId, pixelSizeUm, frameIntervalMs, frames, tracks, untracked }` for
+the editor's track view. `frames` lists the `frameIndex` of every frame of the
+video, ascending. Each of `tracks` is `{ trackId, rows }`, one row per frame the
+filopodium was found on, ascending:
+`[frameIndex, centreX, centreY, tipX, tipY, lengthPx]`, in pixels of the frame.
+`pixelSizeUm` and `frameIntervalMs` are null when the video has none;
+`untracked` counts the outlines without a track. The rows are derived from the
+stored outlines on every call and are meant for display: the measured lengths
+are those of the export. A video of any other project type is a 400.
 
 `POST /api/segmentation/videos/:videoId/tracks/propagate` (body
 `{ fromFrameIndex, polyline }`) answers with `trackId` and four counts. A frame

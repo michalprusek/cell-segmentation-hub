@@ -414,6 +414,49 @@ describe('CanvasPolygon', () => {
     });
   });
 
+  describe('MEDUSA track view', () => {
+    const outline = createMockPolygon({ id: 'f1', trackId: 'filo_a_1' });
+    const tree = (props: Record<string, unknown>) => (
+      <svg width="800" height="600" viewBox="0 0 800 600">
+        <CanvasPolygon
+          {...defaultProps}
+          polygon={outline}
+          projectType="filopodia"
+          {...props}
+        />
+      </svg>
+    );
+    const pathIn = (container: HTMLElement) =>
+      container.querySelector('path.polygon-path') as SVGPathElement;
+
+    it('keeps the colour of the track until a magnitude is coloured', () => {
+      const { container, rerender } = render(tree({}));
+      expect(pathIn(container).getAttribute('stroke')).toBe(
+        colorFromInstanceId('filo_a_1')
+      );
+      // A LIVE component: the memo comparator has to let the change through.
+      rerender(tree({ trackColor: '#fde725' }));
+      expect(pathIn(container).getAttribute('stroke')).toBe('#fde725');
+    });
+
+    it('fills with the colour of the outline, at the chosen opacity', () => {
+      const { container, rerender } = render(tree({}));
+      expect(pathIn(container).style.fill).toBe('');
+      rerender(tree({ trackColor: '#fde725', fillPercent: 40 }));
+      expect(pathIn(container).style.fillOpacity).toBe('0.4');
+      expect(pathIn(container).style.fill).not.toBe('');
+      rerender(tree({ trackColor: '#fde725', fillPercent: 0 }));
+      expect(pathIn(container).style.fillOpacity).toBe('0');
+    });
+
+    it('ignores the colour outside a MEDUSA project', () => {
+      const { container } = render(
+        tree({ projectType: 'spheroid', trackColor: '#fde725' })
+      );
+      expect(pathIn(container).getAttribute('stroke')).not.toBe('#fde725');
+    });
+  });
+
   describe('Multi-selection styling parity with single selection', () => {
     const renderOnce = (props: Record<string, unknown>) => {
       const { container, unmount } = render(

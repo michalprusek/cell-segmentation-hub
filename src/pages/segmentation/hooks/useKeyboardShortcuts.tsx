@@ -5,6 +5,7 @@ import {
   type AnnotationGeometry,
 } from '@/lib/polylineSemantics';
 import { isMicrotubuleProject } from '@/types';
+import { ownsKeyboard } from '../utils/ownsKeyboard';
 
 interface UseKeyboardShortcutsProps {
   /** Project type. `N`/`P` — and Tab-cycling — only reach the create mode this
@@ -80,12 +81,7 @@ export const useKeyboardShortcuts = ({
       // Update Space key state - only when not in input fields
       if (event.code === 'Space') {
         // Don't process Space when typing in inputs
-        const target = event.target as HTMLElement;
-        if (
-          target.tagName !== 'INPUT' &&
-          target.tagName !== 'TEXTAREA' &&
-          !target.isContentEditable
-        ) {
+        if (!ownsKeyboard(event)) {
           isSpacePressed.current = true;
           // Prevent space from scrolling the page when used for panning
           event.preventDefault();
@@ -93,14 +89,7 @@ export const useKeyboardShortcuts = ({
       }
 
       // Don't process shortcuts when typing in inputs
-      const target = event.target as HTMLElement;
-      if (
-        target.tagName === 'INPUT' ||
-        target.tagName === 'TEXTAREA' ||
-        target.isContentEditable
-      ) {
-        return;
-      }
+      if (ownsKeyboard(event)) return;
 
       const key = event.key.toLowerCase();
 
