@@ -26,10 +26,11 @@ const CANONICAL_IDS = [
   'neurite_soma',
   'neurite_soma_merged',
   'neurite_soma_classical',
+  'medusa',
 ] as const;
 
 describe('backend model registry SSOT', () => {
-  it('registry keys are exactly the canonical 14 models', () => {
+  it('registry keys are exactly the canonical 15 models', () => {
     expect(Object.keys(MODEL_REGISTRY).sort()).toEqual(
       [...CANONICAL_IDS].sort()
     );
@@ -56,6 +57,7 @@ describe('backend model registry SSOT', () => {
       microtubules: ['microtubule'],
       microcapsule: ['microcapsule'],
       neurite: ['neurite_soma', 'neurite_soma_merged'],
+      filopodia: ['medusa'],
     });
   });
 });
@@ -140,6 +142,7 @@ describe('resolveDetectHoles', () => {
       'microcapsule',
       'neurite',
       'spheroid_invasive',
+      'filopodia',
     ] as const) {
       expect(resolveDetectHoles(type, false)).toBe(true);
     }

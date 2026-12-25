@@ -46,6 +46,7 @@ if str(PKG_ROOT) not in sys.path:
 
 import mt_pipeline  # noqa: E402
 from mt_pipeline.nd2_io import Position  # noqa: E402
+import layout_fakes as fakes  # noqa: E402
 
 WELL_ID = "K06"
 N_POSITIONS = 3
@@ -64,9 +65,9 @@ _IRM_BASE = 100
 def _position(index: int) -> Position:
     irm = np.full((8, 8), _IRM_BASE + index, dtype=np.uint16)
     other = np.full((8, 8), 11, dtype=np.uint16)
-    return Position(well_id=WELL_ID, position=index, irm=irm, tirf=other,
-                    solution=other, px_um=0.0722,
-                    acquired_at="2026-06-01T20:14:53Z")
+    return Position.from_single(well_id=WELL_ID, position=index, irm=irm, tirf=other,
+                                solution=other, px_um=0.0722,
+                                acquired_at="2026-06-01T20:14:53Z")
 
 
 @pytest.fixture
@@ -113,17 +114,15 @@ def run_evaluate(tmp_path, monkeypatch):
     monkeypatch.setattr(evaluate, "ensure_weights", lambda w: Path(w))
 
     data_dir = tmp_path / "data"
-    data_dir.mkdir()
     nd2 = data_dir / f"Well{WELL_ID}_ChannelIRM_TIRF_488_Seq0141.nd2"
-    nd2.touch()
+    fakes.patch_layout(monkeypatch, mt_pipeline, [fakes.fh(nd2.name, ["IRM", "TIRF 488", "488 InSol"])])
 
-    def _fake_iter_positions(path, **kwargs):
-        if Path(path).name in read_fails:
+    def _fake_iter_positions(source, plan):
+        if Path(source).name in read_fails:
             raise OSError("ND2 header unreadable")
         for i in range(N_POSITIONS):
             yield _position(i)
 
-    monkeypatch.setattr(mt_pipeline, "find_nd2_files", lambda p: [nd2])
     monkeypatch.setattr(mt_pipeline, "iter_positions", _fake_iter_positions)
     monkeypatch.setattr(mt_pipeline, "measure_frame",
                         lambda frame, centerlines, **kw: [

@@ -11,6 +11,7 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import { Server as SocketIOServer } from 'socket.io';
 import { logger } from '../utils/logger';
+import { mlInferenceSlots } from './mlInferenceSlots';
 
 export interface HealthStatus {
   status: 'healthy' | 'degraded' | 'unhealthy';
@@ -40,7 +41,19 @@ export interface SystemMetrics {
   queueLength?: number;
 }
 
+/** One SMTP check answers everybody for this long, whatever its result. The
+ *  check LOGS IN when SMTP_USER is set, and /api/health is public: without
+ *  this, every anonymous request was a login at the mail server, and a wrong
+ *  password was retried until the account got locked. */
+const EMAIL_CHECK_TTL_MS = 5 * 60_000;
+/** A mail server that does not answer must not hold the whole health check:
+ *  nodemailer waits SMTP_CONNECTION_TIMEOUT_MS (15 s), longer than any probe
+ *  (compose 10 s, Kubernetes 10 s). */
+const EMAIL_CHECK_TIMEOUT_MS = 5_000;
+
 export class HealthCheckService {
+  private emailCheck: { startedAt: number; result: Promise<boolean> } | null =
+    null;
   private prisma: PrismaClient;
   private redis: Redis | null = null;
   private mlServiceUrl: string;
@@ -426,7 +439,7 @@ export class HealthCheckService {
       }
 
       // Test email service connection
-      const isConnected = await testConnection();
+      const isConnected = await this.checkEmailConnection(testConnection);
       const responseTime = Date.now() - startTime;
 
       if (isConnected) {
@@ -469,6 +482,33 @@ export class HealthCheckService {
         },
         lastCheck: new Date(),
       };
+    }
+  }
+
+  /** The shared, time-limited SMTP check. A check still running when the limit
+   *  passes counts as "not connected" now and answers later callers when done. */
+  private async checkEmailConnection(
+    testConnection: () => Promise<boolean>
+  ): Promise<boolean> {
+    const now = Date.now();
+    if (
+      !this.emailCheck ||
+      now - this.emailCheck.startedAt >= EMAIL_CHECK_TTL_MS
+    ) {
+      // testConnection reports its own failures; a rejection is one more "no".
+      this.emailCheck = {
+        startedAt: now,
+        result: testConnection().catch(() => false),
+      };
+    }
+    let timer: NodeJS.Timeout | undefined;
+    const limit = new Promise<boolean>(resolve => {
+      timer = setTimeout(() => resolve(false), EMAIL_CHECK_TIMEOUT_MS);
+    });
+    try {
+      return await Promise.race([this.emailCheck.result, limit]);
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -699,7 +739,7 @@ export class HealthCheckService {
           responseTime,
           details: {
             memoryUsedPercent: Math.round(memoryUsedPercent),
-            maxConcurrentStreams: 4,
+            maxConcurrentStreams: mlInferenceSlots.capacity,
             systemCapacity: 'adequate',
           },
           lastCheck: new Date(),
@@ -711,7 +751,7 @@ export class HealthCheckService {
           responseTime,
           details: {
             memoryUsedPercent: Math.round(memoryUsedPercent),
-            maxConcurrentStreams: 4,
+            maxConcurrentStreams: mlInferenceSlots.capacity,
             systemCapacity: 'limited',
           },
           lastCheck: new Date(),

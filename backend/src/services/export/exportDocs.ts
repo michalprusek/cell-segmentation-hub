@@ -16,16 +16,33 @@ import {
   type ProjectType,
 } from '../../types/validation';
 import { buildYoloClassMap } from './formatConverter';
+import { MT_MAX_VIDEO_UM_PER_PX } from './mtScale';
+import {
+  MT_TRACK_FIT_MIN_OBSERVATIONS,
+  MT_TRACK_THEIL_SEN_MAX_POINTS,
+} from './mtGrowthRate';
+
+type ReadmeScaleOptions = Pick<
+  ExportOptions,
+  'pixelToMicrometerScale' | 'pixelScalePrefilled'
+>;
 
 /** The README's one-line statement of units. The sperm report converts each
- *  image by its own pixel size, so a single "Scale Conversion" value there
- *  would be false for every image that carries its own. */
+ *  image by its own pixel size, and a microtubule export each video by its
+ *  own, so a single "Scale Conversion" value there would be false for every
+ *  image or video that carries its own. */
 function readmeScaleLine(
-  projectType: string | null | undefined,
-  scale: number | undefined
+  // `pixelSizeUm` is selected by the export query but not part of the
+  // `ProjectWithImages` type.
+  project: Pick<ProjectWithImages, 'type'> & { pixelSizeUm?: number | null },
+  options: ReadmeScaleOptions
 ): string {
+  const scale = options.pixelToMicrometerScale;
   const entered = scale !== undefined && scale > 0;
-  if (projectType === 'sperm') {
+  if (isMicrotubuleProject(project.type)) {
+    return microtubuleReadmeScaleLine(project.pixelSizeUm ?? null, options);
+  }
+  if (project.type === 'sperm') {
     return (
       '- **Scale**: per image — see the Pixel Size (µm/px) column of the ' +
       'metrics workbook' +
@@ -39,6 +56,84 @@ function readmeScaleLine(
     : '- **Units**: All measurements in pixels';
 }
 
+/**
+ * The README's scale line for a microtubule export, saying what
+ * `videoPixelScale` (mtMetricsExporter.ts) does: each video is converted with
+ * its own pixel size unless the user typed one; the export's (or else the
+ * project's) value only fills in; the kymograph sheets never take either,
+ * and pass over a print resolution as the metrics sheets do
+ * (`plausibleVideoScale`, the kymograph container loaders).
+ * The fill-in mirrors `exportService`, which passes the project's pixel size
+ * when the request carries none, as a prefill.
+ */
+function microtubuleReadmeScaleLine(
+  projectScale: number | null,
+  options: ReadmeScaleOptions
+): string {
+  const sent = options.pixelToMicrometerScale;
+  const typed = sent !== undefined && sent > 0 ? sent : null;
+  const rows =
+    'the `pixelSizeUm` column of `metrics.*` and `metrics_wide.*` gives the scale each row used';
+  const kymographs =
+    "the kymograph sheets always use the video's own pixel size from its file, " +
+    `never this export's, and above ${MT_MAX_VIDEO_UM_PER_PX} um/pixel none (their \`pixel_size_um\` column)`;
+  if (typed !== null && options.pixelScalePrefilled !== true) {
+    return (
+      `- **Scale**: ${typed} um/pixel entered for this export converts every ` +
+      `video in the microtubule metrics sheets; ${kymographs}; ${rows}`
+    );
+  }
+  // As `exportService` passes it (the request's value, else the project's),
+  // and through the same limit as `videoPixelScale`.
+  const candidate =
+    typed ?? (projectScale !== null && projectScale > 0 ? projectScale : null);
+  const fill =
+    candidate !== null && candidate <= MT_MAX_VIDEO_UM_PER_PX ? candidate : null;
+  return (
+    '- **Scale**: per video, each with its own pixel size from its file ' +
+    `(a value above ${MT_MAX_VIDEO_UM_PER_PX} um/pixel, a print resolution, is passed over)` +
+    (fill !== null
+      ? `; ${fill} um/pixel fills in for a video without a usable one`
+      : '; a video without one has blank um columns (the px columns are always filled)') +
+    `; ${rows}; ${kymographs}`
+  );
+}
+
+/** The README's line for the kymograph stage's folder, or '' when the stage
+ *  writes none: off, or kymograph mode with both of its outputs unticked (the
+ *  exporter then returns before creating the folder). Profiles mode always
+ *  writes. Any mode but 'profiles' is kymograph mode, as in the exporter.
+ *
+ *  In kymograph mode the line names only what the ticked outputs write, gated
+ *  as in `exportMtKymographs`: the PNGs only with `includeSegmentedImages`,
+ *  the workbook only with `includeVelocityMetrics` and only when a trajectory
+ *  was found (its `wroteWorkbook`), which a README written before the stage
+ *  runs cannot know, hence the wording. */
+function readmeKymographLine(options: ExportOptions): string {
+  const kymo = options.mtKymographs;
+  if (!kymo?.enabled) {
+    return '';
+  }
+  if (kymo.mode === 'profiles') {
+    return '* profiles/ - Per-frame intensity profiles (<stem>__f<frame>.png) and the intensity matrix CSV of each kymograph\n';
+  }
+  const contents: string[] = [];
+  if (kymo.includeSegmentedImages) {
+    contents.push(
+      'Kymographs with the trajectories drawn on (<video>__<microtubule>__<trackId>__<channel>.png; untracked videos <video>__<polyline>__<channel>.png)'
+    );
+  }
+  if (kymo.includeVelocityMetrics) {
+    contents.push(
+      'velocity_metrics.xlsx with the trajectory velocities, written when any trajectory was found'
+    );
+  }
+  if (contents.length === 0) {
+    return '';
+  }
+  return `* kymographs/ - ${contents.join(' and ')}\n`;
+}
+
 export function generateReadme(
   project: ProjectWithImages,
   options: ExportOptions
@@ -49,7 +144,7 @@ export function generateReadme(
 - **Date**: ${new Date().toISOString()}
 - **Total Images**: ${project.images?.length || 0}
 - **Project ID**: ${project.id}
-${readmeScaleLine(project.type, options.pixelToMicrometerScale)}
+${readmeScaleLine(project, options)}
 
 ## Export Contents
 
@@ -73,7 +168,8 @@ ${options.metricsFormats?.map(f => `- ${f.toUpperCase()} format`).join('\n') || 
 * json/ - Custom JSON format
 ${
   isMicrotubuleProject(project.type)
-    ? '* imagej/ - ImageJ/Fiji ROIs, one <video>_RoiSet.zip per video (each microtubule polyline on its own stack slice, named <type>_<n> per tubulin class (rename overrides; untyped_<n> otherwise), coloured per class/track, drawn at the MT thickness)\n'
+    ? '* imagej/ - ImageJ/Fiji ROIs, one <video>_RoiSet.zip per video (each microtubule polyline on its own stack slice, named <type>_<n> per tubulin class (rename overrides; untyped_<n> otherwise), coloured per class/track, drawn at the MT thickness)\n' +
+      readmeKymographLine(options)
     : ''
 }* metrics/ - Calculated metrics
 * documentation/ - This folder
@@ -135,7 +231,10 @@ export function generateMetricsGuide(
     case 'wound':
       return buildWoundGuide(ctx);
     case 'microtubules':
-      return buildMicrotubuleGuide(ctx);
+      return buildMicrotubuleGuide({
+        ...ctx,
+        scaleInfo: microtubuleScaleInfo(options),
+      });
     case 'microcapsule':
       return buildMicrocapsuleGuide(ctx);
     case 'spheroid':
@@ -214,7 +313,37 @@ annotations).
 `;
 }
 
-function buildMicrotubuleGuide({ lengthUnit, scaleInfo }: UnitContext): string {
+/**
+ * The scale section of the microtubule guide. Not the shared one: an MT
+ * export converts each VIDEO with its own pixel size (`videoPixelScale` in
+ * mtMetricsExporter.ts), so a single "Scale: X um/pixel" line would be wrong
+ * for a project whose videos differ.
+ */
+function microtubuleScaleInfo(options?: ExportOptions): string {
+  const scale =
+    options?.pixelToMicrometerScale && options.pixelToMicrometerScale > 0
+      ? options.pixelToMicrometerScale
+      : null;
+  const rule =
+    scale !== null && options?.pixelScalePrefilled !== true
+      ? `- **This export overrides it:** ${scale} µm/px was entered for this export (typed in the export dialog, or sent with the request) and converts **every** video in the Microtubule Metrics sheets, whatever its file says. The kymograph sheets do not take it: they keep each video's own pixel size (their \`pixel_size_um\` column), under the same ${MT_MAX_VIDEO_UM_PER_PX} µm/px limit.`
+      : scale !== null && scale <= MT_MAX_VIDEO_UM_PER_PX
+        ? `- A video without a usable pixel size of its own uses ${scale} µm/px (the export dialog's prefilled value).`
+        : scale !== null
+          ? `- The export dialog's prefilled ${scale} µm/px is above ${MT_MAX_VIDEO_UM_PER_PX} too and is passed over as well: a video without a usable pixel size of its own has blank µm columns (the px columns are always filled).`
+          : "- A video without a usable pixel size of its own uses the project's pixel size; with neither, its µm columns are blank (the px columns are always filled).";
+  return `
+## Scale (µm per pixel)
+
+- Each **video** is converted with its **own** pixel size, read from its ND2 / TIFF at upload: a project can hold videos with different pixel sizes, and each gets its own. This applies to \`lengthUm\`, \`areaUm2\` and \`growthRateUmPerMin\`.
+- A stored pixel size above ${MT_MAX_VIDEO_UM_PER_PX} µm/px is not a microscope's but a print resolution (a TIFF saved at 72 dpi reads as 352.78 µm/px). It is passed over, and the video is treated as one without a pixel size. The kymographs of such a video follow the same rule: their µm and µm/s columns are blank and \`pixel_size_um\` is empty, while the px and px/frame columns are filled.
+${rule}
+- The last column of both metrics sheets, \`pixelSizeUm\`, is the scale that row was converted with (blank when there was none).
+- Ratios and pixel columns do not depend on the scale.
+`;
+}
+
+function buildMicrotubuleGuide({ scaleInfo }: UnitContext): string {
   return `# Microtubule Metrics Reference Guide
 ${scaleInfo}
 ## Metrics file (\`metrics.csv\` / \`metrics.xlsx\` / \`metrics.json\`)
@@ -246,7 +375,8 @@ notice a missing column.
 - **channel** — sampled channel machine name; blank only on a geometry-only
   fallback row.
 - **lengthPx / lengthUm** — centerline arc length, Sum_i ||p_{i+1} - p_i||
-  (the ${lengthUnit} column is filled when a pixel→µm scale was supplied).
+  (\`lengthUm\` with the video's pixel size, see "Scale" above; blank when
+  no scale is known).
 - **areaPx / areaUm2** — area of the thickness-wide sampling band around the
   centerline (blank on a geometry-only fallback row).
 - **pixelCount** — number of pixels in the sampling band (blank on a
@@ -261,18 +391,147 @@ notice a missing column.
   bright neighbourhood no longer averages away a dim one (this changed from a
   single frame-global background; older exports are not directly comparable).
 - **signalMinusBackground** — meanIntensity − medianBackground
-  (background-corrected mean).
+  (background-corrected mean). When the video was uploaded with a
+  fluorescent-solution reference, this column is also corrected for uneven
+  illumination: the band mean of (pixel − medianBackground) / F(pixel), where
+  F is the illumination profile (see "Uneven illumination" below and
+  \`flatFieldProfile\`).
 - **channelFrameSource** — the frame this row's intensity was actually measured
   on. It equals \`frameIndex\` on every ordinary row, and differs only for a
   channel the microscope refreshed every N-th timepoint (see "Channels the
   microscope did not refresh every frame" below), where it names the frame
   whose exposure stood in. Blank on a geometry-only fallback row, where nothing
-  was measured. It is the **last** column so that the existing ones keep their
-  positions for scripts that read \`metrics.csv\` by column number.
+  was measured.
+- **lengthChangePx / framesSincePrevious / growthRatePxPerFrame /
+  growthRateUmPerMin** — how much this microtubule grew since its previous
+  observation in the same video; see "Growth rate between frames" below. They
+  come after \`channelFrameSource\`, so that every earlier column keeps its
+  position for scripts that read \`metrics.csv\` by column number.
+- **flatFieldProfile** — the illumination profile \`signalMinusBackground\`
+  was divided by, as \`<reference file>:<reference channel>:<profile id>\`;
+  blank when the row was not corrected (no reference at upload, a channel the
+  reference did not cover, an IRM channel, a channel added after upload, or a
+  geometry-only row). The raw statistics and the backgrounds are never
+  corrected. After the growth columns, for the same reason.
+- **secondsSincePrevious / frameTimeS / timeBasis** — when this row's frame
+  was acquired and how long since the previous observation; see "Growth rate
+  between frames" below. They come after \`flatFieldProfile\`, for the
+  same reason.
+- **pixelSizeUm** — the µm/px this row's \`lengthUm\`, \`areaUm2\` and
+  \`growthRateUmPerMin\` were converted with (see "Scale" above): the video's
+  own, the fill-in, or the scale typed for this export. Blank when there was
+  none, and then so are the µm columns. Videos of one export can differ, so it
+  is given per row. It is the **last** column, for the same reason.
 
 Intensity is derived from the **raw 16-bit** ND2/TIFF signal, not the 8-bit
 display-normalised per-channel PNGs. The sampling band width (\`thickness\`)
 and the background margin are set in the export dialog.
+
+### Growth rate between frames
+
+For a **video**, every row of a microtubule that has a \`trackId\` is compared
+with the **previous observation of the same \`trackId\`** in an earlier frame
+of the same video:
+
+- **lengthChangePx** — \`lengthPx\` now minus \`lengthPx\` then, in pixels.
+  **Positive = growth, negative = shrinkage.** It is exactly the difference of
+  the two \`lengthPx\` cells, so you can check it by hand.
+- **framesSincePrevious** — how many frames apart the two observations are:
+  1 for adjacent frames, more when frames are missing in between (the tracker
+  lost the microtubule for a frame or two, or those frames were not exported).
+  The rate uses this real gap; it never pretends a gap was one frame.
+- **growthRatePxPerFrame** — \`lengthChangePx / framesSincePrevious\`.
+- **secondsSincePrevious** — the **real time** between the two observations,
+  in seconds: \`frameTimeS\` now minus \`frameTimeS\` then.
+- **growthRateUmPerMin** — the rate in **µm/min**:
+  \`lengthChangePx × µm/px ÷ (secondsSincePrevious / 60)\`, with the video's
+  own µm/px (the one behind \`lengthUm\`, see "Scale"). Blank when the scale
+  or the time is unknown; the px/frame rate is still given.
+- **frameTimeS** — when this row's frame was acquired, in seconds from the
+  video's first frame. Filled on every row of a video with a clock, including
+  first observations and rows without a \`trackId\`.
+- **timeBasis** — which clock \`frameTimeS\`, \`secondsSincePrevious\` and
+  \`growthRateUmPerMin\` are on:
+  - **\`recorded\`** — the time the microscope stored for **each frame**: the
+    per-frame metadata of an ND2, the \`DeltaT\` of an OME-TIFF. Microscopes
+    do not acquire evenly: on two real ND2 time-lapses the step was 5 s or 4 s
+    almost everywhere, but 25 s resp. 45 s once near the start (the films
+    lasted 621 s and 341 s, not the nominal 600 s and 300 s). On this clock
+    such a pause is counted at its real length, so the growth across it is not
+    inflated.
+  - **\`nominal\`** — frame steps × the video's single frame interval. Used
+    only when the file stored no per-frame times: a TIFF without OME
+    \`DeltaT\`, a video uploaded before per-frame times were kept (re-upload
+    it, or ask an administrator to backfill it, to get the recorded clock),
+    a position of a multi-position ND2 split before then (its source file is
+    not kept, so only a re-upload helps; one uploaded now has a clock per
+    position), and **MP4 and other encoded video**, whose interval
+    is the **playback** frame rate (duration ÷ (frames − 1)), because the
+    file records nothing about the acquisition. A time-lapse exported at
+    30 fps therefore shows a µm/min inflated by its speed-up; use
+    \`growthRatePxPerFrame\` and your own acquisition interval instead.
+  - **blank** — neither is known; the seconds and µm/min are blank too.
+
+  One video is always on one clock: a recorded video never falls back to the
+  nominal interval for some of its frames.
+
+Like \`lengthPx\`, these values belong to the microtubule, not the channel,
+so they repeat on each of its channel rows.
+
+**Blank, not 0**: the four growth values and \`secondsSincePrevious\`, where
+there is nothing to measure, because a zero would claim the microtubule did not
+change (\`frameTimeS\` and \`timeBasis\` are still filled):
+
+- the **first** observation of a track (nothing to compare with);
+- a row with **no \`trackId\`** (tracking did not run or did not link it);
+- a frame holding **two polylines with the same \`trackId\`**;
+- a frame whose geometry was **copied, not detected**: a segmentation channel
+  built from a single still image (one picture on every frame), the frames a
+  sparse segmentation channel did not refresh (they show the last real
+  exposure), and microtubules **propagated** to later frames in the editor. The
+  next real observation is then compared with the last real one, over the
+  real number of frames between them.
+
+How the copied frames are recognised: the still-image and sparse cases from the
+video's channel settings, and every copy (propagate included) from its geometry
+— a copy has exactly the same vertices as an **earlier** geometry of the same
+track (any earlier one, copies included), at most shifted as a whole. Two
+independent detections almost never do (on real production frames, about one
+short two-point polyline in 600 by coincidence, which then leaves one cell
+blank, never a wrong value). Consequences:
+
+- A propagated microtubule that you then **edit by hand** counts as an
+  observation again. The frames after it that still hold the old copy stay
+  blank, and the next real observation is compared with your edit.
+- The channel settings describe the **current** segmentation channel, not the
+  one each frame was segmented from. If a video was segmented from a different
+  channel, only the geometric check applies. If the segmentation channel is
+  switched **later** to a still-image or sparse channel, frames that were
+  really detected are blanked as copies — blank cells, never wrong numbers.
+- **Not caught:** a propagated copy that is the **first** exported observation
+  of its track (its source frame has no \`trackId\`, or the export covers only
+  part of the video and starts inside a run of copies). It becomes the
+  reference, so the next real observation is measured from the copy's frame,
+  over too few frames, and its rate comes out too large (growth or shrinkage
+  alike). Export the whole video, or make sure the source frame is tracked, if
+  you propagated.
+
+**Per-frame values are noisy; for a track's growth rate use \`metrics_tracks\`.**
+The detector traces each filament afresh on every frame and may cover a
+slightly different stretch of it, so the length of a microtubule that is not
+changing still varies a little from frame to frame. A single step's rate is
+the difference of two such lengths, so it carries both errors undivided: on two
+real dynamic films the median single-step |\`growthRateUmPerMin\`| was
+1.5–2.7 µm/min, while the fitted growth of the growing tracks of one of them
+was about 0.56 µm/min. So:
+
+- **How fast does this microtubule grow?** Read \`growthSlopeUmPerMin\` in
+  \`metrics_tracks\` (below): one straight line through every observation of
+  the track, which averages the length noise away.
+- **When does it change?** Read the per-frame columns here. A catastrophe
+  (rapid shrinkage) shows up as a run of large negative values on one
+  \`trackId\`; a rescue as the sign turning back. One line over the whole
+  track cannot show either.
 
 ### Which channel do the intensity numbers come from?
 
@@ -319,6 +578,28 @@ The **Channel totals** below follow the same rule: such a channel's un-exposed
 planes are left out of them too, and the \`frames\` column says how many went
 in.
 
+### Uneven illumination (flat-field correction)
+
+A TIRF field is not lit evenly: once the camera offset is subtracted, its
+corners typically receive 0.6-0.7 of the centre's light, and the brightest
+point is often slightly off-centre. The same microtubule therefore reads up to
+~40 % dimmer in a corner than in the centre.
+
+When the video was uploaded with **"Correct uneven illumination"** and an
+image of a uniform fluorescent solution taken with the same settings, the
+illumination profile F (mean 1 over the frame) was fitted from that image at
+upload. \`signalMinusBackground\` is then divided by F pixel by pixel, at the
+pixel's position on the camera (registration and drift shifts undone), so a
+microtubule in a corner and one in the centre are comparable. Nothing else
+changes: the raw statistics, the backgrounds, the displayed frames and the
+segmentation are untouched, and a corrected value is still in camera counts,
+of a microtubule at the field's average illumination.
+
+The movie cannot serve as its own reference: a raw TIRF frame is about 90 %
+camera offset, so it looks flat even when the illumination is not. That is why
+a separate solution image is needed. \`flatFieldProfile\` names the profile
+each row was corrected with, and is blank on every uncorrected row.
+
 ### Wide view — \`metrics_wide.csv\` / \`.json\`, or the "Microtubule Metrics (wide)" sheet
 
 The same numbers, pivoted: **one row per (frame, microtubule)**, with each
@@ -331,14 +612,19 @@ line without pivoting yourself.
   depend on the channel.
 - Every other column is named **\`<channel>_<measure>\`** — e.g.
   \`IRM_meanIntensity\`, \`TIRF_488_meanIntensity\`,
-  \`IRM_signalMinusBackground\`. The eight per-channel columns are
+  \`IRM_signalMinusBackground\`. The nine per-channel columns are
   \`sumIntensity\`, \`meanIntensity\`, \`medianIntensity\`, \`stdIntensity\`,
-  \`medianBackground\`, \`meanBackground\`, \`signalMinusBackground\` and
-  \`channelFrameSource\`; they mean exactly what the same-named columns in
+  \`medianBackground\`, \`meanBackground\`, \`signalMinusBackground\`,
+  \`channelFrameSource\` and \`flatFieldProfile\`; they mean exactly what the same-named columns in
   \`metrics.csv\` mean, and are read from the same **raw 16-bit** source.
   Two or more fluorescent channels append a further block of **cross-channel
   pair** columns after them — see "Competition between two labelled proteins"
   below.
+- The seven growth columns (\`lengthChangePx\`, \`framesSincePrevious\`,
+  \`growthRatePxPerFrame\`, \`growthRateUmPerMin\`, \`secondsSincePrevious\`,
+  \`frameTimeS\`, \`timeBasis\`) come after every channel and pair block,
+  once per row; see "Growth rate between frames" above. The very last column
+  is \`pixelSizeUm\`, the row's scale, as in \`metrics.csv\`.
 - Columns follow each channel's first appearance, i.e. the video's own channel
   order; rows are in the same reading order as \`metrics.csv\`
   (frame-ascending).
@@ -424,6 +710,46 @@ channel never had. (A timepoint the microscope skipped **entirely**, every
 channel blank, still counts here — it dilutes every channel of that video
 equally, so the columns stay comparable with each other.)
 
+### Growth per microtubule — \`metrics_tracks.csv\` / \`.json\`, or the "Track Growth" sheet
+
+One row per tracked microtubule (\`trackId\`) of each video: its length fitted
+against time over **every** observation of the track. Written whenever some
+microtubule is tracked, on the geometry-only fallback too. It uses exactly the
+observations the per-frame growth columns compare: copies and frames holding
+two polylines of the track are left out (see "Growth rate between frames").
+
+- **video**, **trackId** — which microtubule.
+- **observations** — how many real observations the fit used.
+- **firstFrameIndex**, **lastFrameIndex**, **timeSpanS** — where the track
+  starts and ends, and the seconds between (on the video's clock, the
+  recorded times when it has them; blank without a clock).
+- **growthSlopeUmPerMin** — the **growth rate of the microtubule**: the
+  least-squares slope of length (µm) on time (min). Positive = grows. Use
+  this one to compare microtubules or conditions.
+- **growthSlopeR2** — how well a straight line describes the track (0–1). Near
+  1: steady growth or shrinkage. Low: the length did not change steadily (a
+  catastrophe, a pause, or mostly noise), so read the per-frame columns before
+  trusting one number. Blank when the length never changed.
+- **growthTheilSenUmPerMin** — the same rate estimated robustly (Theil–Sen:
+  the median of the slopes between every pair of observations). Up to ~29 %
+  of the observations can be wrong (one mis-traced length, a mis-linked frame)
+  without moving it, so where it differs much from \`growthSlopeUmPerMin\`, a
+  few outliers are pulling the line. Past ${MT_TRACK_THEIL_SEN_MAX_POINTS}
+  observations it uses every k-th one (k = observations ÷
+  ${MT_TRACK_THEIL_SEN_MAX_POINTS}, rounded up).
+- **growthSlopePxPerFrame** — the least-squares slope of length (px) on the
+  frame index. Filled without a clock or a scale, where the µm/min columns are
+  blank.
+- **timeBasis**, **pixelSizeUm** — the clock and the µm/px the row used, as in
+  \`metrics.csv\`.
+
+The four fitted values are blank for a track with fewer than
+${MT_TRACK_FIT_MIN_OBSERVATIONS} observations (two points always lie on a
+line), and the µm/min ones without a clock or a scale. A straight line assumes
+the microtubule grew (or shrank) at one rate the whole time: for a track that
+switches between growth and catastrophe, fit each phase on the per-frame rows
+instead.
+
 ### Geometry-only fallback
 
 If per-channel intensity could not be computed for the video(s) in this
@@ -476,13 +802,75 @@ microtubule keeps one name in every frame.
 ## Kymograph velocity metrics
 
 When "Velocity metrics" is enabled, \`kymographs/velocity_metrics.xlsx\` holds
-**one worksheet per fluorescent channel** (channel = motor/protein, e.g. a
-separate sheet for kinesin) with **one row per detected moving particle**
-(trajectory) per microtubule:
+**one worksheet per exported channel** (channel = motor/protein, e.g. a
+separate sheet for kinesin) with **one row per trajectory** of each
+microtubule, plus a \`<channel> segments\` sheet with one row per motion or
+pause phase of each trajectory.
+
+### Which microtubules
+
+- **Tracked videos** (the tracker gave the polylines a \`trackId\`): every
+  tracked microtubule, up to 300 microtubules per video (for a video with
+  more, the server log gives how many it has and how many of its saved sets
+  were left out), each on every frame of the video, i.e. the kymograph the
+  kymograph editor shows.
+- **Untracked videos**: the polylines of the first segmented frame, up to 60.
+
+Each is sampled on every fluorescent channel (on the segmentation channel when
+the video has none).
+
+### Frame selection
+
+For tracked videos the selection only picks which videos are exported; the kymograph always uses every frame. Untracked videos keep only the selected frames. In profiles mode the selection still picks the frames, for tracked and untracked videos alike.
+
+### Saved trajectories
+
+A trajectory set saved in the kymograph editor is **measured as saved, never
+re-detected**, by the same code that measures detected trajectories. The
+0.01 µm/s velocity cut-off and the intensity floor apply only to detected
+trajectories: a saved one is kept however slow or faint. A saved set is never
+exported when it is orphaned (its microtubule is gone), nor when its
+microtubule is not in the current segmentation (a video that is being
+segmented or tracked again; the server log gives the number of such sets for
+each video). If the video is re-tracked while the export runs, the
+microtubules that changed identity are missing from the export, saved sets
+included (the server log names each such microtubule and gives the number of
+saved sets among them): export again.
+
+One measurement definition per workbook: the export measures every trajectory, saved or detected, at intensity width 5 with the dialog's line width and reduction; the editor's table uses the editor's settings.
+
+A set can be saved on a channel the export does not sample by default (for example IRM). That channel is exported too, but a channel exported only because a set was saved on it lists only the MTs that have a set there.
+
+### Columns
+
+Both sheets start with the same six identity columns:
+
+- \`video\` — the video's name.
+- \`microtubule\` — the label the kymograph editor shows (the polyline's name,
+  else \`T<n>\`), NOT the video editor's per-frame \`MT<n>\`, which numbers the
+  polylines of one frame and can name another filament on the next; the
+  polyline id for untracked videos.
+- \`trackId\` — the tracker's id of the microtubule; empty for untracked videos.
+- \`track\` — the trajectory's 1-based number within its microtubule and
+  channel: the saved order for a saved set, fastest net velocity first for
+  detected ones.
+- \`source\` — \`auto\` detected, \`edited\` an automatic trajectory edited in
+  the kymograph editor, \`manual\` drawn by hand.
+- \`set_status\` — \`auto\` no saved set, \`saved\` a saved set,
+  \`needs_review\` saved, but the microtubule's geometry changed since; review
+  it in the kymograph editor.
+
+The trajectory sheet then has:
 
 - \`net_velocity_um_s\` / \`net_velocity_px_frame\` — net (displacement / time)
-  velocity. Trajectories with \`|net| < 0.01 µm/s\` are dropped as
+  velocity. Detected trajectories with \`|net| < 0.01 µm/s\` are dropped as
   non-processive and never appear.
+- \`snr\` — the median, over every frame between the trajectory's first and
+  last point (linear interpolation between its points), of the signal read at the trajectory's own sub-pixel column on every frame, on the kymograph with each row's median subtracted and
+  its polarity corrected, divided by the kymograph's noise σ (1.4826 × the MAD
+  of the residual after a Gaussian high-pass of σ = 2 px). **Changed with the
+  kymograph editor release**: SNR from earlier exports was read at the
+  detected columns only and is not comparable.
 - \`total_run_length_um\` — total directed distance over processive runs (≥6
   frames); \`total_run_time_s\` — total time in those runs (pauses excluded).
   Both blank when the container is uncalibrated.
@@ -498,19 +886,68 @@ separate sheet for kinesin) with **one row per detected moving particle**
   uncalibrated blank. **Changed 2026-09-01**: before that date the background
   was two 1-D blocks of columns beside the trajectory, which a neighbouring
   streak could fall inside, and the median was numpy's rather than ImageJ's —
-  so these three columns are not comparable across that date.
+  so these three columns are not comparable across that date. On a video
+  uploaded with a fluorescent-solution reference,
+  \`intensity_minus_background\` is also corrected for uneven illumination
+  (each sample divided by the profile F at its camera position, see
+  \`flat_field_profile\`); \`intensity_signal\` and
+  \`intensity_background\` stay raw.
 - \`bright\` — \`TRUE\` when the trajectory's signal is an intensity outlier
   (\`> median + 3.5·MAD\` of the other trajectories on the same kymograph),
   typically a multi-motor aggregate rather than a single motor.
 - \`edge_touch\` — \`left\` / \`right\` / \`both\` / \`none\`: whether the
   trajectory reaches a kymograph end (the motor continues onto microtubule
   outside the imaged segment, so its run length is right-censored).
+- \`pixel_size_um\` / \`frame_interval_ms\` — the video's calibration; blank
+  when the upload carried none.
+- \`time_edge\` — \`first\` / \`last\` / \`both\` / \`none\`: whether the
+  trajectory reaches the first or last frame of its kymograph (the particle
+  was already there when the recording began, or still there when it ended,
+  so its run is censored by the recording window). Within 5 frames counts,
+  because automatic detection stops a few frames short of a trajectory's real
+  ends. A microtubule's kymograph has a row for every frame of the video, so
+  these are the video's first and last frames that still exist. Right after
+  the calibration, so the earlier columns keep their positions.
+- \`flat_field_profile\` — the illumination profile
+  \`intensity_minus_background\` was divided by
+  (\`<reference file>:<reference channel>:<profile id>\`); blank when it was
+  not corrected. The same for every row of one video and channel.
+- \`time_basis\` — the clock every second and µm/s of the row is on:
+  \`recorded\` = the time the microscope stored for each frame (ND2 frame
+  metadata, OME \`DeltaT\`), \`nominal\` = frame steps × \`frame_interval_ms\`,
+  blank = neither is known (the seconds and µm/s are then blank too). On the
+  recorded clock a span of rows lasts the difference of its first and last
+  frame's recorded times, so a pause in the acquisition (25 s instead of 5 s
+  between two frames, say) is counted at its real length; \`*_px_frame\` stays
+  per kymograph row. The phases themselves are still found in rows. The
+  0.01 µm/s cut-off for detected trajectories uses the same clock. The last
+  column, after \`flat_field_profile\`.
+
+### Segments sheet (\`<channel> segments\`)
+
+One row per phase of each trajectory; the phases tile it end to end, so a
+pause is as much a phase as a run. After the six identity columns:
+
+- \`segment\` — the phase's 1-based number within its trajectory, in time
+  order.
+- \`kind\` — \`run\` (processive motion) or \`pause\`.
+- \`direction\` — +1 / -1 for a run, 0 for a pause.
+- \`start_frame\` / \`end_frame\` — real frame indices of the video.
+- \`run_time_s\` — the phase's duration; \`run_length_um\` — its distance.
+- \`velocity_um_s\` / \`velocity_px_frame\` — the fitted slope over the phase.
+- \`intensity_signal\` / \`intensity_background\` /
+  \`intensity_minus_background\` — as above, measured over the phase.
+- \`pixel_size_um\` / \`frame_interval_ms\` — as above.
+- \`flat_field_profile\` — as above.
+- \`time_basis\` — as above.
 
 ## Visualisation
 
-Generated kymograph PNGs are stored alongside the metrics workbook when
-any polyline was opened in the editor's kymograph modal during the
-session.
+With "segmented images" checked, each kymograph PNG in \`kymographs/\` has its
+trajectories drawn on: detected ones solid, edited ones with long dashes,
+hand-drawn ones with short dashes; colour marks the direction. A tracked
+video's file is \`<video>__<microtubule>__<trackId>__<channel>.png\`, an
+untracked one's \`<video>__<polyline>__<channel>.png\`.
 
 ## Known limitations
 
@@ -519,9 +956,16 @@ session.
   under a hard curvature bound (0.25 rad/px), which rules out kinked
   joins but cannot separate two filaments that cross at a shallow angle.
   Splits/merges may surface as multiple short tracks for one real MT.
-- Tracking does not currently model catastrophe / rescue events
-  explicitly — sharp drops in length within a single trackId are the
-  best heuristic for now.
+- Tracking does not model catastrophe / rescue events explicitly. It keeps
+  one \`trackId\` through steady growth and shrinkage and through a sudden
+  large loss of length (checked on synthetic filaments, not yet on a real
+  dynamic-microtubule video); the event shows up as a large negative
+  \`growthRatePxPerFrame\` within that \`trackId\`. A microtubule that shrinks
+  below the detector's minimum length (10 px: \`min_length\` 15 at the
+  instancer's 1.5x working scale) disappears. The tracker bridges a gap of up
+  to two missing frames (\`max_gap\` 3, counted from the last frame seen to the
+  frame it returns); a microtubule missing for three or more frames in a row
+  comes back under a new \`trackId\`.
 `;
 }
 
@@ -695,8 +1139,8 @@ PMC6971071), which is the paper's primary read-out, the **Disintegration
 Index (DI)**, a distance-weighted secondary read-out, and the panel of
 companion metrics and quality flags defined by the paper's released scoring
 script
-(\`spheroid_seg/compute_di.py\` of the spheroid-disintegration paper; code DOI
-10.5281/zenodo.22295119). Every definition below is that script's, ported
+(\`spheroid_seg/compute_di.py\` of the spheroid-disintegration paper, not yet
+published). Every definition below is that script's, ported
 verbatim to \`backend/segmentation/api/disintegration_metrics.py\`.
 
 ## Where the numbers come from
@@ -775,11 +1219,11 @@ anchor; inspect the image. The flag does not change DI.
 screens for gross disintegration and is not a ranking: an intact spheroid, one
 held compact and one that has begun to disperse can all read low, and the
 model has not been shown to order them the way an expert would. At and above
-0.61 the model's fraction follows the expert's on the paper's dataset; the flag
-is then 0. The value itself is computed the same way either way. (Until
-November 2026 the export had two flags here, an unvalidated range and a
-below-floor flag; they are now this one. Until October 2026 the flags keyed on
-\`[0.15, 0.30)\` and on DI < 0.6.)
+0.61 the flag is 0: there the model ranked spheroids much as the expert did in
+four of the five batches of the paper's dataset. The value itself is computed
+the same way either way. (Until December 2026 the export had two flags here, an
+unvalidated range and a below-floor flag; they are now this one. Until October
+2026 the flags keyed on \`[0.15, 0.30)\` and on DI < 0.6.)
 
 ## Pixel size, resampling and the input-scale warning
 

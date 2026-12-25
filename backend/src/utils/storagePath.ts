@@ -78,3 +78,15 @@ export function assertSafeStorageSegment(
   // analyser (and a reader at the call site) can actually check.
   return path.basename(segment);
 }
+
+/**
+ * Where an Automated Essays job's result zip lives, relative to the uploads
+ * volume. Every run of a job writes the same file, so the job id alone finds
+ * it, also after a rerun detached it from the row.
+ */
+export function essayResultZipKey(jobId: string): string {
+  return path.posix.join(
+    'essays-results',
+    `${assertSafeStorageSegment(jobId, 'essays jobId')}.zip`
+  );
+}

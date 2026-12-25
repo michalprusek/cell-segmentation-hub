@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { usePolygonHandlers } from '../usePolygonHandlers';
@@ -30,6 +31,7 @@ const makePoly = (over: Partial<Polygon> = {}): Polygon =>
 const makeEditor = (polygons: Polygon[] = []) => ({
   polygons,
   selectedPolygonId: null as string | null,
+  seed: 1,
   handleDeletePolygon: vi.fn(),
   handlePolygonSelection: vi.fn(),
   setSelectedPolygonId: vi.fn(),
@@ -59,6 +61,55 @@ describe('usePolygonHandlers', () => {
   });
 
   // ─── handleTogglePolygonVisibility ────────────────────────────────────────
+
+  // Hidden before it had a track, so under its id. A save on a shared frame (or
+  // a propagate) then mints a trackId, which becomes its key: it must not
+  // reappear because of that.
+  it('a hidden polyline stays hidden when it receives a trackId', () => {
+    const poly = makePoly({ id: 'p1' });
+    const other = makePoly({ id: 'p2', trackId: 'track-2' });
+    const { result } = renderHook(() =>
+      usePolygonHandlers({
+        editor: makeEditor([poly, other]),
+        imageId: 'img-1',
+      })
+    );
+    act(() => {
+      result.current.handleTogglePolygonVisibility('p1');
+    });
+    act(() =>
+      result.current.renameHiddenKeys(
+        new Map([
+          ['p1', 'track-1'],
+          ['p2', 'track-2'],
+        ])
+      )
+    );
+    expect([...result.current.hiddenPolygonIds]).toEqual(['track-1']);
+  });
+
+  // Ids are per-frame ordinals: `p1` with a track on the NEXT frame is another
+  // microtubule, not the hidden one having received its track.
+  it('a polyline of another frame that wears the same id is not hidden by it', () => {
+    const { result, rerender } = renderHook(
+      props => usePolygonHandlers(props),
+      {
+        initialProps: {
+          editor: makeEditor([makePoly({ id: 'p1' })]),
+          imageId: 'img-1',
+        },
+      }
+    );
+    act(() => {
+      result.current.handleTogglePolygonVisibility('p1');
+    });
+    const next = makePoly({ id: 'p1', trackId: 'track-7' });
+    rerender({ editor: makeEditor([next]), imageId: 'img-2' });
+    expect(result.current.hiddenPolygonIds.has(polygonKey(next))).toBe(false);
+    // Not even when the save of that frame reports its tracks.
+    act(() => result.current.renameHiddenKeys(new Map([['p1', 'track-7']])));
+    expect([...result.current.hiddenPolygonIds]).toEqual(['p1']);
+  });
 
   it('toggles a polygon into hidden set (by stable key)', () => {
     const poly = makePoly({ id: 'p1' });
@@ -142,83 +193,197 @@ describe('usePolygonHandlers', () => {
     expect(editor.handlePolygonSelection).toHaveBeenCalledWith(null);
   });
 
-  it('persists trackId when selecting a polygon that has one', () => {
-    const poly = makePoly({ id: 'p1', trackId: 'mt-42' } as Partial<Polygon>);
-    editor = makeEditor([poly]);
+  it('selects a track by id without going through the edit mode', () => {
+    editor = makeEditor([makePoly({ id: 'p1', trackId: 'filo_a_1' })]);
     const { result } = renderHook(() =>
       usePolygonHandlers({ editor, imageId: 'img-1' })
     );
-
-    act(() => {
-      result.current.handleSelectPolygon('p1');
-    });
-
-    expect(result.current.persistedSelectionTrackId).toBe('mt-42');
-    expect(editor.handlePolygonSelection).toHaveBeenCalledWith('p1');
+    act(() => result.current.handleSelectTrack('filo_a_1'));
+    expect(editor.setSelectedPolygonId).toHaveBeenLastCalledWith('p1');
+    // It would delete the shape in delete mode.
+    expect(editor.handlePolygonSelection).not.toHaveBeenCalled();
   });
 
-  it('sets persistedSelectionTrackId to null when polygon has no trackId', () => {
-    const poly = makePoly({ id: 'p1' });
-    editor = makeEditor([poly]);
-    const { result } = renderHook(() =>
-      usePolygonHandlers({ editor, imageId: 'img-1' })
-    );
-
-    act(() => {
-      result.current.handleSelectPolygon('p1');
-    });
-
-    expect(result.current.persistedSelectionTrackId).toBeNull();
-  });
-
-  // ─── MT cross-frame selection remap effect ────────────────────────────────
-
-  it('re-selects the matching polygon when a new frame loads with the same trackId', () => {
-    const polyOnFrame1 = makePoly({
-      id: 'pA',
-      trackId: 'mt-7',
-    } as Partial<Polygon>);
-    editor = makeEditor([polyOnFrame1]);
-    editor.selectedPolygonId = null;
-
+  it('remembers a track that is not on this frame and selects it later', () => {
+    editor = makeEditor([makePoly({ id: 'p1', trackId: 'filo_a_1' })]);
     const { result, rerender } = renderHook(
-      ({ ed, imgId }: { ed: typeof editor; imgId: string }) =>
-        usePolygonHandlers({ editor: ed, imageId: imgId }),
-      { initialProps: { ed: editor, imgId: 'frame-1' } }
+      ({ imageId }) => usePolygonHandlers({ editor, imageId }),
+      { initialProps: { imageId: 'img-1' } }
     );
-
-    // Select polygon on frame 1, capturing trackId
-    act(() => {
-      result.current.handleSelectPolygon('pA');
-    });
-
-    // Simulate frame change: editor now has a different polygon id for the same MT
-    const polyOnFrame2 = makePoly({
-      id: 'pB',
-      trackId: 'mt-7',
-    } as Partial<Polygon>);
-    const editor2 = makeEditor([polyOnFrame2]);
-    editor2.selectedPolygonId = null;
-
-    rerender({ ed: editor2, imgId: 'frame-2' });
-
-    expect(editor2.setSelectedPolygonId).toHaveBeenCalledWith('pB');
+    act(() => result.current.handleSelectTrack('filo_a_9'));
+    expect(editor.setSelectedPolygonId).toHaveBeenLastCalledWith(null);
+    editor = makeEditor([makePoly({ id: 'x', trackId: 'filo_a_9' })]);
+    rerender({ imageId: 'img-2' });
+    expect(editor.setSelectedPolygonId).toHaveBeenLastCalledWith('x');
   });
 
-  it('does NOT call setSelectedPolygonId if the same polygon is already selected', () => {
-    const poly = makePoly({ id: 'pA', trackId: 'mt-7' } as Partial<Polygon>);
-    editor = makeEditor([poly]);
-    editor.selectedPolygonId = 'pA'; // already selected
+  // ─── selection and its track, across frames ───────────────────────────────
 
-    renderHook(
-      ({ ed }: { ed: typeof editor }) =>
-        usePolygonHandlers({ editor: ed, imageId: 'frame-1' }),
-      { initialProps: { ed: editor } }
-    );
+  describe('the selection and its track', () => {
+    const t1 = makePoly({ id: 'p1', trackId: 't1' });
+    const t2 = makePoly({ id: 'p2', trackId: 't2' });
+    const drawn = makePoly({ id: 'drawn' });
 
-    // The effect runs on mount; since selectedPolygonId === match.id,
-    // setSelectedPolygonId must NOT be called (would cause an infinite loop).
-    expect(editor.setSelectedPolygonId).not.toHaveBeenCalled();
+    /** The hook on an editor that keeps its state, like the real one: a new
+     *  frame empties the selection and raises `seed` in one batch. */
+    function setup(polygons: Polygon[]) {
+      const { result } = renderHook(() => {
+        const [frame, setFrame] = useState({
+          polygons,
+          selected: null as string | null,
+          seed: 0,
+        });
+        const select = (selected: string | null) =>
+          setFrame(now => ({ ...now, selected }));
+        const editor = {
+          ...makeEditor(frame.polygons),
+          selectedPolygonId: frame.selected,
+          seed: frame.seed,
+          handlePolygonSelection: select,
+          setSelectedPolygonId: select,
+        };
+        return {
+          handlers: usePolygonHandlers({ editor, imageId: 'img' }),
+          selected: frame.selected,
+          select,
+          load: (next: Polygon[]) =>
+            setFrame(now => ({
+              polygons: next,
+              selected: null,
+              seed: now.seed + 1,
+            })),
+          edit: (next: Polygon[]) =>
+            setFrame(now => ({
+              ...now,
+              polygons: next,
+              selected: next.some(p => p.id === now.selected)
+                ? now.selected
+                : null,
+            })),
+        };
+      });
+      return {
+        run: (step: (now: typeof result.current) => void) =>
+          act(() => step(result.current)),
+        /** [selected polygon, remembered track] */
+        state: () => [
+          result.current.selected,
+          result.current.handlers.persistedSelectionTrackId,
+        ],
+        hidden: () => [...result.current.handlers.hiddenPolygonIds],
+      };
+    }
+
+    // `select` is what the canvas, the context menu and Escape call: none of
+    // them goes through `handleSelectPolygon`.
+    it.each([
+      ['a row of the panel', 'handleSelectPolygon'],
+      ['the context menu, Edit', 'handleEditPolygonFromContextMenu'],
+      ['the context menu, Slice', 'handleSlicePolygonFromContextMenu'],
+    ] as const)('%s replaces an earlier selection', (_, gesture) => {
+      const { run, state } = setup([t1, t2]);
+      run(now => now.handlers.handleSelectTrack('t1'));
+      expect(state()).toEqual(['p1', 't1']);
+      run(now => now.handlers[gesture]('p2'));
+      expect(state()).toEqual(['p2', 't2']);
+    });
+
+    it('a click on the canvas replaces it, also with a shape of no track', () => {
+      const { run, state } = setup([t1, t2, drawn]);
+      run(now => now.handlers.handleSelectTrack('t1'));
+      run(now => now.select('p2'));
+      expect(state()).toEqual(['p2', 't2']);
+      run(now => now.select('drawn'));
+      expect(state()).toEqual(['drawn', null]);
+    });
+
+    it('Escape deselects for good', () => {
+      const { run, state } = setup([t1, t2]);
+      run(now => now.handlers.handleSelectTrack('t1'));
+      run(now => now.select(null));
+      expect(state()).toEqual([null, null]);
+      run(now => now.load([t1, t2]));
+      expect(state()).toEqual([null, null]);
+    });
+
+    it('follows the track to the next frame', () => {
+      const { run, state } = setup([t1, t2]);
+      run(now => now.select('p1'));
+      run(now => now.load([makePoly({ id: 'p9', trackId: 't1' })]));
+      expect(state()).toEqual(['p9', 't1']);
+    });
+
+    it('follows the track to the next frame, over one that lacks it', () => {
+      const { run, state } = setup([t1, t2]);
+      run(now => now.select('p1'));
+      run(now => now.load([]));
+      run(now => now.load([makePoly({ id: 'p7', trackId: 't2' })]));
+      expect(state()).toEqual([null, 't1']);
+      run(now => now.load([makePoly({ id: 'p9', trackId: 't1' })]));
+      expect(state()).toEqual(['p9', 't1']);
+    });
+
+    it('selects a track picked in the list once a frame has it', () => {
+      const { run, state } = setup([t1]);
+      run(now => now.select('p1'));
+      run(now => now.handlers.handleSelectTrack('t2'));
+      expect(state()).toEqual([null, 't2']);
+      run(now => now.load([t1, t2]));
+      expect(state()).toEqual(['p2', 't2']);
+    });
+
+    it.each([
+      ['selecting nothing', 'handleSelectPolygon'],
+      ['Escape', 'forgetTrack'],
+    ] as const)('%s also forgets a track this frame lacks', (_, gesture) => {
+      const { run, state } = setup([t1]);
+      run(now => now.handlers.handleSelectTrack('t2'));
+      run(now => now.handlers[gesture](null));
+      expect(state()).toEqual([null, null]);
+      run(now => now.load([t1, t2]));
+      expect(state()).toEqual([null, null]);
+    });
+
+    it('leaves the second of two shapes with one track selected', () => {
+      const twin = makePoly({ id: 'twin', trackId: 't1' });
+      const { run, state } = setup([t1, twin]);
+      run(now => now.select('twin'));
+      expect(state()).toEqual(['twin', 't1']);
+      run(now => now.edit([t1, twin, drawn]));
+      expect(state()).toEqual(['twin', 't1']);
+      // A save fills the frame again.
+      run(now => now.load([t1, twin]));
+      expect(state()).toEqual(['twin', 't1']);
+    });
+
+    it('shows a hidden track again when it is picked in the list', () => {
+      const { run, state, hidden } = setup([t1, t2]);
+      run(now => now.handlers.handleTogglePolygonVisibility('p1'));
+      run(now => now.handlers.handleTogglePolygonVisibility('p2'));
+      run(now => now.handlers.handleSelectTrack('t1'));
+      expect(state()).toEqual(['p1', 't1']);
+      expect(hidden()).toEqual(['t2']);
+    });
+
+    it('a deleted shape is selected again on the next frame, and by undo', () => {
+      const { run, state } = setup([t1, t2]);
+      run(now => now.select('p1'));
+      run(now => now.edit([t2]));
+      expect(state()).toEqual([null, 't1']);
+      run(now => now.edit([t1, t2]));
+      expect(state()).toEqual(['p1', 't1']);
+      run(now => now.edit([t2]));
+      run(now => now.load([makePoly({ id: 'p9', trackId: 't1' })]));
+      expect(state()).toEqual(['p9', 't1']);
+    });
+
+    it('remembers the track a save gives to the selected shape', () => {
+      const { run, state } = setup([drawn]);
+      run(now => now.select('drawn'));
+      expect(state()).toEqual(['drawn', null]);
+      run(now => now.edit([{ ...drawn, trackId: 't5' }]));
+      expect(state()).toEqual(['drawn', 't5']);
+    });
   });
 
   // ─── handleDeletePolygonFromContextMenu ───────────────────────────────────

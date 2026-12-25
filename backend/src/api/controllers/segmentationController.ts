@@ -1,6 +1,8 @@
 import { Request, Response } from 'express';
 import {
+  PropagateTargetError,
   SegmentationService,
+  SegmentationConflictError,
   VideoAccessError,
 } from '../../services/segmentationService';
 import { ImageService } from '../../services/imageService';
@@ -12,6 +14,7 @@ import {
   SEGMENTATION_MODEL_ERROR_MESSAGE,
 } from '../../constants/segmentationModels';
 import { modelMergesChannels } from '../../constants/modelRegistry';
+import { canUseModel } from '../../services/moduleAccess';
 
 class SegmentationController {
   private segmentationService: SegmentationService;
@@ -133,7 +136,8 @@ class SegmentationController {
   ): Promise<void> => {
     try {
       const { imageId } = req.params;
-      const { polygons, imageWidth, imageHeight } = req.body;
+      const { polygons, imageWidth, imageHeight, expectedUpdatedAt } =
+        req.body;
 
       // Validate user authentication
       const userId = this.validateUser(req, res);
@@ -156,11 +160,22 @@ class SegmentationController {
         polygons,
         userId,
         imageWidth,
-        imageHeight
+        imageHeight,
+        expectedUpdatedAt as string | null | undefined
       );
 
       ResponseHelper.success(res, result, 'Výsledky segmentace aktualizovány');
     } catch (error) {
+      // Built on a stale read: the client reloads, it must not retry blindly.
+      if (error instanceof SegmentationConflictError) {
+        ResponseHelper.conflict(
+          res,
+          error.message,
+          'SegmentationController',
+          'SEGMENTATION_STALE'
+        );
+        return;
+      }
       logger.error(
         'Failed to update segmentation results',
         error instanceof Error ? error : undefined,
@@ -282,6 +297,17 @@ class SegmentationController {
       ResponseHelper.notFound(res, notFoundMessage);
       return;
     }
+    // A row the op read moved before its compare-and-set write: the op was
+    // rolled back. The editor reloads, as for a stale save.
+    if (error instanceof SegmentationConflictError) {
+      ResponseHelper.conflict(
+        res,
+        error.message,
+        'SegmentationController',
+        'SEGMENTATION_STALE'
+      );
+      return;
+    }
     // Geometry-shape failure (also gated at the route, so this is defensive).
     if (error instanceof Error && /at least 2( finite)? points/i.test(error.message)) {
       ResponseHelper.validationError(res, error.message);
@@ -372,6 +398,59 @@ class SegmentationController {
   };
 
   /**
+   * Propagate microtubule polylines to other images of the project: pictures
+   * that were uploaded as separate files and so have no following frame.
+   */
+  propagateTracksToImages = async (
+    req: Request,
+    res: Response
+  ): Promise<void> => {
+    try {
+      const { imageId } = req.params;
+      const { targetIds, polylines, emptyTargetIds } = req.body;
+
+      const userId = this.validateUser(req, res);
+      if (!userId) {
+        return;
+      }
+      if (!this.validateParams(req.params, ['imageId'], res)) {
+        return;
+      }
+
+      const targets = await this.segmentationService.propagateTracksToImages(
+        imageId as string,
+        targetIds,
+        polylines,
+        userId,
+        emptyTargetIds
+      );
+
+      ResponseHelper.success(
+        res,
+        { targets },
+        'Mikrotubuly propagovány do dalších obrázků'
+      );
+    } catch (error) {
+      if (error instanceof PropagateTargetError) {
+        ResponseHelper.validationError(res, error.message);
+        return;
+      }
+      logger.error(
+        'Failed to propagate microtubules to other images',
+        error instanceof Error ? error : undefined,
+        'SegmentationController',
+        { imageId: req.params.imageId, userId: req.user?.id }
+      );
+      this.handleTrackOpError(
+        error,
+        res,
+        'Chyba při propagaci mikrotubulů do dalších obrázků',
+        'Obrázek nenalezen nebo bez přístupu'
+      );
+    }
+  };
+
+  /**
    * Delete a whole microtubule track (every frame of the video).
    */
   deleteTrack = async (req: Request, res: Response): Promise<void> => {
@@ -386,10 +465,15 @@ class SegmentationController {
         return;
       }
 
+      // `?watch=<imageId>`: the frame the editor shows, so the response can
+      // tell it which version this delete moved that frame to.
+      const watch =
+        typeof req.query.watch === 'string' ? req.query.watch : undefined;
       const result = await this.segmentationService.deleteTrackAcrossVideo(
         videoId as string,
         trackId as string,
-        userId
+        userId,
+        watch
       );
 
       ResponseHelper.success(res, result, 'Track mikrotubulu smazán');
@@ -454,9 +538,10 @@ class SegmentationController {
   setTrackType = async (req: Request, res: Response): Promise<void> => {
     try {
       const { videoId } = req.params;
-      const { trackIds, mtType } = req.body as {
+      const { trackIds, mtType, watchImageId } = req.body as {
         trackIds?: unknown;
         mtType?: unknown;
+        watchImageId?: unknown;
       };
 
       const userId = this.validateUser(req, res);
@@ -471,7 +556,8 @@ class SegmentationController {
         videoId as string,
         Array.isArray(trackIds) ? (trackIds as string[]) : [],
         typeof mtType === 'string' && mtType.length > 0 ? mtType : null,
-        userId
+        userId,
+        typeof watchImageId === 'string' ? watchImageId : undefined
       );
 
       ResponseHelper.success(res, result, 'Typ mikrotubulu nastaven');
@@ -524,7 +610,12 @@ class SegmentationController {
       // later wires this method onto a different route without the
       // same validator chain we still refuse. Single source of truth
       // in constants/segmentationModels.ts.
-      if (!(SEGMENTATION_MODELS as readonly string[]).includes(model)) {
+      // A restricted model (MEDUSA) does not exist for a user without its
+      // module: same answer as an unknown model.
+      if (
+        !(SEGMENTATION_MODELS as readonly string[]).includes(model) ||
+        !(await canUseModel(userId, model))
+      ) {
         ResponseHelper.validationError(res, SEGMENTATION_MODEL_ERROR_MESSAGE);
         return;
       }
@@ -624,7 +715,16 @@ class SegmentationController {
       );
       ResponseHelper.success(res, result);
     } catch (error) {
-      // 400 rather than 500: every failure this can produce is a statement
+      if (error instanceof SegmentationConflictError) {
+        ResponseHelper.conflict(
+          res,
+          error.message,
+          'SegmentationController',
+          'SEGMENTATION_STALE'
+        );
+        return;
+      }
+      // 400 rather than 500: every other failure this can produce is a statement
       // about the INPUT — no soma polygons, a frame whose file is missing —
       // and the message is the only thing that says which. There is no code to
       // forward: the one failure that had a nameable remedy was a missing

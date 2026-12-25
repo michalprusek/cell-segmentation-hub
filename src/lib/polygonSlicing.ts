@@ -1,10 +1,7 @@
+import { splitShapeIdentity } from './shapeSplit';
 import { logger } from '@/lib/logger';
 import type { Point, Polygon } from './segmentation';
-import {
-  lineIntersection,
-  lineRayIntersection,
-  createPolygon,
-} from './polygonGeometry';
+import { lineIntersection, lineRayIntersection } from './polygonGeometry';
 
 /**
  * Polygon slicing functionality inspired by SpheroSeg
@@ -36,7 +33,8 @@ function computeAndPushIntersection(
  * @param polygon The polygon to slice
  * @param sliceStart The start point of the slice line
  * @param sliceEnd The end point of the slice line
- * @returns An array of two new polygons if slicing was successful, or null if slicing failed
+ * @returns The two halves — the larger keeps the polygon's identity, both keep
+ *   what it is (see `splitShapeIdentity`) — or null if slicing failed
  */
 export function slicePolygon(
   polygon: Polygon,
@@ -319,17 +317,17 @@ export function slicePolygon(
     return null;
   }
 
-  // Create new polygon objects
-  const newPolygon1 = createPolygon(cleanPolygon1Points, polygon.color);
-  const newPolygon2 = createPolygon(cleanPolygon2Points, polygon.color);
-
-  // Copy additional properties if they exist
-  if (polygon.confidence !== undefined) {
-    newPolygon1.confidence = polygon.confidence;
-    newPolygon2.confidence = polygon.confidence;
-  }
-
-  return [newPolygon1, newPolygon2];
+  // The larger half stays THIS shape (id, trackId, name, instanceId); both
+  // keep what it is — hole or outline, class, part class, label, the border
+  // flag. Built from the points alone, as it used to be, a sliced hole was
+  // saved filled, a class fell back to 'spheroid', a microcapsule marked not
+  // relevant was measured again, and a propagated polygon's trackId vanished,
+  // so the save deleted it from every frame. See `splitShapeIdentity`.
+  const [polygon1, polygon2] = splitShapeIdentity(polygon, [
+    cleanPolygon1Points,
+    cleanPolygon2Points,
+  ]);
+  return [polygon1, polygon2];
 }
 
 /**
@@ -494,48 +492,10 @@ export function slicePolyline(
   const second = [hit.point, ...points.slice(hit.edgeIndex + 1)];
   if (first.length < 2 || second.length < 2) return null;
 
-  // Generate fresh instance ids so the two halves register as separate
-  // instances in the MT panel + colour palette. Keep the prefix style
-  // (`mt_<hex>` / `sperm_<hex>`) the rest of the pipeline expects so
-  // tracker + colour-hash continue to recognise them.
-  const prefix = polygon.instanceId?.startsWith('mt_')
-    ? 'mt_'
-    : polygon.instanceId?.startsWith('sperm_')
-      ? 'sperm_'
-      : '';
-  const makeInstanceId = () => {
-    const hex = Math.floor(Math.random() * 0xffffffff)
-      .toString(16)
-      .padStart(8, '0');
-    return prefix ? `${prefix}${hex}` : hex;
-  };
-
-  const base: Partial<Polygon> = {
-    type: polygon.type,
-    geometry: 'polyline',
-    confidence: polygon.confidence,
-    class: polygon.class,
-    partClass: polygon.partClass,
-    // trackId is intentionally NOT copied — the original MT split into
-    // two, so each half is a fresh "object" from the tracker's POV.
-    // Without dropping it, both halves would inherit the same trackId
-    // and the Hungarian matcher would behave erratically next frame.
-  };
-
-  const polyA: Polygon = {
-    ...(base as Polygon),
-    id: `polyline_${Date.now()}_a_${Math.random().toString(36).slice(2, 7)}`,
-    points: first,
-    instanceId: makeInstanceId(),
-    area: 0,
-  };
-  const polyB: Polygon = {
-    ...(base as Polygon),
-    id: `polyline_${Date.now()}_b_${Math.random().toString(36).slice(2, 7)}`,
-    points: second,
-    instanceId: makeInstanceId(),
-    area: 0,
-  };
+  // The longer half stays THIS microtubule (id, instanceId, trackId, name);
+  // the other is a new one in this frame only. See `splitShapeIdentity`
+  // for why one half must keep the trackId.
+  const [polyA, polyB] = splitShapeIdentity(polygon, [first, second]);
   return [polyA, polyB];
 }
 

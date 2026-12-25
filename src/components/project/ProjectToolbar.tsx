@@ -74,6 +74,9 @@ interface ProjectToolbarProps {
   /** Gate for the "Add channel" button — true only for microtubule projects. */
   canAddChannel?: boolean;
   showSelectAll?: boolean;
+  /** The sort menu and the grid/list switch. Off where they would act on
+   *  nothing on screen (the project page's kymograph view). Default true. */
+  showViewControls?: boolean;
   // Export state callbacks
   onExportingChange?: (isExporting: boolean) => void;
   onDownloadingChange?: (isDownloading: boolean) => void;
@@ -117,6 +120,7 @@ const ProjectToolbar = ({
   hasRemovableChannels = false,
   canAddChannel = false,
   showSelectAll = false,
+  showViewControls = true,
   onExportingChange,
   onDownloadingChange,
   onCreateFolder,
@@ -393,106 +397,110 @@ const ProjectToolbar = ({
           </Button>
         )}
 
-        {/* Sort dropdown menu */}
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              variant="outline"
-              size="sm"
-              className="flex h-10 flex-1 items-center justify-center sm:h-9 sm:flex-none"
-            >
-              <SlidersHorizontal className="mr-1 h-4 w-4" />
-              {t('common.sort')}
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-48">
-            <DropdownMenuItem onClick={() => onSort('name')}>
-              <div className="flex justify-between w-full items-center">
-                <span>{t('common.name')}</span>
-                {sortField === 'name' && (
-                  <span className="text-xs">
-                    {sortDirection === 'asc' ? '↑' : '↓'}
-                  </span>
-                )}
-              </div>
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={() => onSort('updatedAt')}>
-              <div className="flex justify-between w-full items-center">
-                <span>{t('dashboard.lastChange')}</span>
-                {sortField === 'updatedAt' && (
-                  <span className="text-xs">
-                    {sortDirection === 'asc' ? '↑' : '↓'}
-                  </span>
-                )}
-              </div>
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={() => onSort('segmentationStatus')}>
-              <div className="flex justify-between w-full items-center">
-                <span>{t('common.status')}</span>
-                {sortField === 'segmentationStatus' && (
-                  <span className="text-xs">
-                    {sortDirection === 'asc' ? '↑' : '↓'}
-                  </span>
-                )}
-              </div>
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+        {showViewControls && (
+          <>
+            {/* Sort dropdown menu */}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="flex h-10 flex-1 items-center justify-center sm:h-9 sm:flex-none"
+                >
+                  <SlidersHorizontal className="mr-1 h-4 w-4" />
+                  {t('common.sort')}
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-48">
+                <DropdownMenuItem onClick={() => onSort('name')}>
+                  <div className="flex justify-between w-full items-center">
+                    <span>{t('common.name')}</span>
+                    {sortField === 'name' && (
+                      <span className="text-xs">
+                        {sortDirection === 'asc' ? '↑' : '↓'}
+                      </span>
+                    )}
+                  </div>
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onClick={() => onSort('updatedAt')}>
+                  <div className="flex justify-between w-full items-center">
+                    <span>{t('dashboard.lastChange')}</span>
+                    {sortField === 'updatedAt' && (
+                      <span className="text-xs">
+                        {sortDirection === 'asc' ? '↑' : '↓'}
+                      </span>
+                    )}
+                  </div>
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onClick={() => onSort('segmentationStatus')}>
+                  <div className="flex justify-between w-full items-center">
+                    <span>{t('common.status')}</span>
+                    {sortField === 'segmentationStatus' && (
+                      <span className="text-xs">
+                        {sortDirection === 'asc' ? '↑' : '↓'}
+                      </span>
+                    )}
+                  </div>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
 
-        {/* View mode buttons */}
-        <div className="flex items-center h-10 sm:h-9 border rounded-md bg-background">
-          <Button
-            variant={viewMode === 'grid' ? 'default' : 'ghost'}
-            size="sm"
-            className="h-10 sm:h-9 px-2.5 rounded-r-none min-w-[44px] justify-center"
-            onClick={() => setViewMode('grid')}
-          >
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              className="lucide lucide-grid-2x2"
-            >
-              <rect width="18" height="18" x="3" y="3" rx="2" />
-              <path d="M3 12h18" />
-              <path d="M12 3v18" />
-            </svg>
-          </Button>
-          <Button
-            variant={viewMode === 'list' ? 'default' : 'ghost'}
-            size="sm"
-            className="h-10 sm:h-9 px-2.5 rounded-l-none min-w-[44px] justify-center"
-            onClick={() => setViewMode('list')}
-          >
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              className="lucide lucide-list"
-            >
-              <line x1="8" x2="21" y1="6" y2="6" />
-              <line x1="8" x2="21" y1="12" y2="12" />
-              <line x1="8" x2="21" y1="18" y2="18" />
-              <line x1="3" x2="3.01" y1="6" y2="6" />
-              <line x1="3" x2="3.01" y1="12" y2="12" />
-              <line x1="3" x2="3.01" y1="18" y2="18" />
-            </svg>
-          </Button>
-        </div>
+            {/* View mode buttons */}
+            <div className="flex items-center h-10 sm:h-9 border rounded-md bg-background">
+              <Button
+                variant={viewMode === 'grid' ? 'default' : 'ghost'}
+                size="sm"
+                className="h-10 sm:h-9 px-2.5 rounded-r-none min-w-[44px] justify-center"
+                onClick={() => setViewMode('grid')}
+              >
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  width="16"
+                  height="16"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  className="lucide lucide-grid-2x2"
+                >
+                  <rect width="18" height="18" x="3" y="3" rx="2" />
+                  <path d="M3 12h18" />
+                  <path d="M12 3v18" />
+                </svg>
+              </Button>
+              <Button
+                variant={viewMode === 'list' ? 'default' : 'ghost'}
+                size="sm"
+                className="h-10 sm:h-9 px-2.5 rounded-l-none min-w-[44px] justify-center"
+                onClick={() => setViewMode('list')}
+              >
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  width="16"
+                  height="16"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  className="lucide lucide-list"
+                >
+                  <line x1="8" x2="21" y1="6" y2="6" />
+                  <line x1="8" x2="21" y1="12" y2="12" />
+                  <line x1="8" x2="21" y1="18" y2="18" />
+                  <line x1="3" x2="3.01" y1="6" y2="6" />
+                  <line x1="3" x2="3.01" y1="12" y2="12" />
+                  <line x1="3" x2="3.01" y1="18" y2="18" />
+                </svg>
+              </Button>
+            </div>
+          </>
+        )}
       </div>
 
       {/* Export Dialog */}

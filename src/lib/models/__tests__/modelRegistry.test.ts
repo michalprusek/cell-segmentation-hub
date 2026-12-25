@@ -12,7 +12,7 @@ import {
 
 /**
  * SSOT contract tests for the frontend model registry. These assert the
- * canonical 14-model set, declaration order, the verified project-type
+ * canonical 15-model set, declaration order, the verified project-type
  * compatibility matrix, and the full derived `ModelInfo` shape — guarding
  * against drift between the registry and what consumers expect.
  */
@@ -32,6 +32,7 @@ const CANONICAL_IDS: ModelType[] = [
   'neurite_soma',
   'neurite_soma_merged',
   'neurite_soma_classical',
+  'medusa',
 ];
 
 const MODEL_INFO_KEYS: Array<keyof ModelInfo> = [
@@ -46,10 +47,10 @@ const MODEL_INFO_KEYS: Array<keyof ModelInfo> = [
 ];
 
 describe('model registry SSOT', () => {
-  it('registry keys are exactly the canonical 14 models, in order', () => {
+  it('registry keys are exactly the canonical 15 models, in order', () => {
     expect(Object.keys(MODEL_REGISTRY)).toEqual(CANONICAL_IDS);
     expect(ALL_MODEL_IDS).toEqual(CANONICAL_IDS);
-    expect(ALL_MODEL_IDS).toHaveLength(14);
+    expect(ALL_MODEL_IDS).toHaveLength(15);
   });
 
   it('MODEL_TYPE_COMPATIBILITY deep-equals the verified matrix (incl. order)', () => {
@@ -67,6 +68,7 @@ describe('model registry SSOT', () => {
       microtubules: ['microtubule'],
       microcapsule: ['microcapsule'],
       neurite: ['neurite_soma', 'neurite_soma_merged'],
+      filopodia: ['medusa'],
     });
   });
 
@@ -316,6 +318,22 @@ describe('model registry SSOT', () => {
           batchSize: 1,
         },
       },
+      medusa: {
+        id: 'medusa',
+        name: 'MEDUSA (filopodia)',
+        displayName: 'MEDUSA (filopodia)',
+        description:
+          'Filopodia segmentation and tracking for live-cell actin movies (restricted). Needs the pixel size in µm/px.',
+        size: 'large',
+        defaultThreshold: 0.5,
+        category: 'filopodia',
+        performance: {
+          avgTimePerImage: 5,
+          throughput: 0.2,
+          p95Latency: 10,
+          batchSize: 1,
+        },
+      },
     });
   });
 
@@ -335,6 +353,7 @@ describe('model registry SSOT', () => {
       neurite_soma: 'neurite_soma',
       neurite_soma_merged: 'neurite_soma_merged',
       neurite_soma_classical: 'neurite_soma_classical',
+      medusa: 'medusa',
     });
   });
 

@@ -116,9 +116,7 @@ describe('SegmentationService — pixel_size_um on /segment', () => {
 
   /** The value of one multipart field, or null when it was not sent. */
   const field = (name: string): string | null => {
-    const body = (post.mock.calls[0]?.[1] as { getBuffer(): Buffer })
-      .getBuffer()
-      .toString();
+    const body = (post.mock.calls[0]?.[1] as Buffer).toString();
     const m = new RegExp(`name="${name}"\\r\\n\\r\\n([^\\r]*)\\r\\n`).exec(
       body
     );

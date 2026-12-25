@@ -5,10 +5,18 @@ import {
   validationResult,
   body,
   param,
+  query,
   ValidationError,
 } from 'express-validator';
 import { ResponseHelper } from '../../utils/response';
-import { buildKymograph } from '../../services/kymographService';
+import {
+  buildKymograph,
+  withWireTimeEdges,
+} from '../../services/kymographService';
+import { checkContainerAccess } from '../../services/kymographs/kymographAccess';
+import { KymographRequestAbortedError } from '../../services/kymographs/kymographMlGate';
+import { getFilopodiaTrackOverview } from '../../services/tracking/filopodiaTrackOverview';
+import { abortSignalFor } from '../../utils/requestAbort';
 import { logger } from '../../utils/logger';
 import { MAX_MERGE_CHANNELS } from '../../constants/modelRegistry';
 import {
@@ -91,6 +99,20 @@ router.put(
       .optional()
       .isInt({ min: 1 })
       .withMessage('Výška obrázku musí být kladné číslo'),
+    // The precondition: null ("I hold no polygons") or the ISO `updatedAt` the
+    // edit is based on. Absent = no precondition. STRICT ISO 8601: `Date.parse`
+    // normalises an impossible date (Feb 30 → Mar 2), which could then match a
+    // different stored version.
+    body('expectedUpdatedAt')
+      .optional({ values: 'null' })
+      .isString()
+      .bail()
+      .isISO8601({ strict: true, strictSeparator: true })
+      .withMessage('expectedUpdatedAt musí být null nebo datum ISO 8601')
+      .bail()
+      // ...WITH a timezone: without one it would be read as server-local time.
+      .matches(/(?:Z|[+-]\d{2}:\d{2})$/)
+      .withMessage('expectedUpdatedAt musí být null nebo datum ISO 8601'),
   ],
   handleValidation,
   segmentationController.updateSegmentationResults
@@ -115,6 +137,9 @@ router.delete(
 // which in a batch would refuse the whole selection.
 const isFiniteNumber = (value: unknown): boolean =>
   typeof value === 'number' && Number.isFinite(value);
+
+// `isString()` also accepts an array of strings.
+const isString = (value: unknown): value is string => typeof value === 'string';
 
 /**
  * @route POST /api/segmentation/videos/:videoId/tracks/propagate
@@ -212,6 +237,72 @@ router.post(
   segmentationController.propagateTracks
 );
 
+// Far above the largest project on record (624 images, 2026-10-24).
+const MAX_PROPAGATE_TARGETS = 2000;
+
+/**
+ * @route POST /api/segmentation/images/:imageId/tracks/propagate-to-images
+ * @description Copy microtubules into other images of the project: pictures
+ *   uploaded as separate files, or videos (every frame). Each says what it is
+ *   known by (`key`), so a repeated request replaces its own copies.
+ * @access Private
+ */
+router.post(
+  '/images/:imageId/tracks/propagate-to-images',
+  [
+    param('imageId').isUUID().withMessage('ID obrázku musí být platné UUID'),
+    body('targetIds')
+      .isArray({ min: 1, max: MAX_PROPAGATE_TARGETS })
+      .withMessage(
+        `targetIds musí být pole s 1 až ${MAX_PROPAGATE_TARGETS} položkami`
+      ),
+    // A string first: a UUID check alone also accepts ['<uuid>'].
+    body('targetIds.*')
+      .custom(isString)
+      .bail()
+      .isUUID()
+      .withMessage('targetIds musí být platná UUID'),
+    // Those of them the caller believes hold no segmentation.
+    body('emptyTargetIds')
+      .optional()
+      .isArray({ max: MAX_PROPAGATE_TARGETS })
+      .withMessage('emptyTargetIds musí být pole'),
+    body('emptyTargetIds.*')
+      .custom(isString)
+      .bail()
+      .isUUID()
+      .withMessage('emptyTargetIds musí být platná UUID'),
+    body('polylines')
+      .isArray({ min: 1, max: MAX_PROPAGATED_POLYLINES })
+      .withMessage(
+        `polylines musí být pole s 1 až ${MAX_PROPAGATED_POLYLINES} položkami`
+      ),
+    body('polylines.*').isObject().withMessage('polyline musí být objekt'),
+    body('polylines.*.points')
+      .isArray({ min: 2 })
+      .withMessage('polyline musí mít alespoň 2 body'),
+    body('polylines.*.points.*.x')
+      .custom(isFiniteNumber)
+      .withMessage('Souřadnice x musí být číslo'),
+    body('polylines.*.points.*.y')
+      .custom(isFiniteNumber)
+      .withMessage('Souřadnice y musí být číslo'),
+    body('polylines.*.key')
+      .custom((v: unknown) => isString(v) && v.length >= 1 && v.length <= 200)
+      .withMessage('key musí být neprázdný řetězec'),
+    body('polylines.*.name')
+      .optional({ nullable: true })
+      .custom(isString)
+      .withMessage('name musí být řetězec'),
+    body('polylines.*.mtType')
+      .optional({ nullable: true })
+      .custom((v: unknown) => isString(v) && v.length <= 200)
+      .withMessage('mtType musí být řetězec'),
+  ],
+  handleValidation,
+  segmentationController.propagateTracksToImages
+);
+
 /**
  * @route DELETE /api/segmentation/videos/:videoId/tracks/:trackId
  * @description Delete a whole microtubule track across every frame of the video
@@ -227,9 +318,65 @@ router.delete(
       .notEmpty()
       .isLength({ max: 200 })
       .withMessage('trackId musí být neprázdný řetězec'),
+    // The frame the editor shows (see `WatchedFrameVersion`).
+    // ONE scalar UUID: a repeated `?watch=` arrives as an array, which a
+    // per-element UUID check would accept and the controller then drops.
+    query('watch')
+      .optional()
+      .custom((v: unknown) => typeof v === 'string')
+      .withMessage('watch musí být jedno UUID')
+      .bail()
+      .isUUID()
+      .withMessage('watch musí být platné UUID'),
   ],
   handleValidation,
   segmentationController.deleteTrack
+);
+
+/**
+ * @route GET /api/segmentation/videos/:videoId/filopodia-tracks
+ * @description Every tracked filopodium of a MEDUSA video as one short row per
+ *              frame (middle, tip, length), for the editor's track view. A
+ *              video of another project type is a 400.
+ * @access Private (owner, or an accepted share)
+ */
+router.get(
+  '/videos/:videoId/filopodia-tracks',
+  [param('videoId').isUUID().withMessage('ID videa musí být platné UUID')],
+  handleValidation,
+  async (req: Request, res: Response) => {
+    const videoId = req.params.videoId as string;
+    try {
+      const { status, container } = await checkContainerAccess(
+        req.user?.id,
+        videoId
+      );
+      if (status === 401) {
+        ResponseHelper.unauthorized(res);
+        return;
+      }
+      if (status === 403) {
+        ResponseHelper.forbidden(res, 'Access denied to this project');
+        return;
+      }
+      if (!container) {
+        ResponseHelper.notFound(res, 'Video container not found');
+        return;
+      }
+      const overview = await getFilopodiaTrackOverview(container);
+      if (!overview) {
+        ResponseHelper.badRequest(res, 'Not a video of a MEDUSA project');
+        return;
+      }
+      ResponseHelper.success(res, overview);
+    } catch (error) {
+      ResponseHelper.internalError(
+        res,
+        error as Error,
+        'Failed to read the filopodia tracks'
+      );
+    }
+  }
 );
 
 /**
@@ -276,6 +423,13 @@ router.patch(
       .isString()
       .isLength({ max: 100 })
       .withMessage('mtType musí být řetězec'),
+    body('watchImageId')
+      .optional()
+      .custom((v: unknown) => typeof v === 'string')
+      .withMessage('watchImageId musí být jedno UUID')
+      .bail()
+      .isUUID()
+      .withMessage('watchImageId musí být platné UUID'),
   ],
   handleValidation,
   segmentationController.setTrackType
@@ -409,9 +563,15 @@ router.post(
 /**
  * @route POST /api/segmentation/kymograph
  * @description Build a kymograph for one microtubule polyline across all
- *   frames of its container video. The frontend KymographModal posts
- *   here; we orchestrate the per-frame polyline + channel-file
- *   resolution and delegate the sampling + rendering to the ML service.
+ *   frames of its container video; Node resolves the per-frame polylines and
+ *   channel files, the ML service samples and renders. The kymograph editor
+ *   uses it only for a transient, untracked polyline (/api/kymographs serves
+ *   tracked ones). A polyline that has become tracked since is answered in
+ *   track mode, and the result says so: `trackId` is the track it was served
+ *   for, null for a static line, and the editor then redirects to that track.
+ *   The result also carries `rowFrames` (the frameIndex of every kymograph
+ *   row), tracks with `id`/`source`, and points and phases in frameIndex
+ *   space.
  * @access Private
  */
 router.post(
@@ -458,74 +618,63 @@ router.post(
   ],
   handleValidation,
   async (req: Request, res: Response) => {
+    const signal = abortSignalFor(res);
     try {
-      // Authz: ensure the caller owns (or has accepted-share access to)
-      // the project containing the requested video container before
-      // even invoking the ML service.
-      const userId = req.user?.id;
-      if (!userId) {
+      // Authz before the ML is asked anything: the project's owner, or a user
+      // it is shared with by an accepted share (the /api/kymographs check).
+      const { status } = await checkContainerAccess(
+        req.user?.id,
+        req.body.videoContainerId
+      );
+      if (status === 401) {
         ResponseHelper.error(res, 'Unauthorized', 401);
         return;
       }
-      const { prisma } = await import('../../db/prismaClient');
-      const container = await prisma.image.findUnique({
-        where: { id: req.body.videoContainerId },
-        select: { projectId: true, isVideoContainer: true },
-      });
-      if (!container || !container.isVideoContainer) {
+      if (status === 404) {
         ResponseHelper.error(res, 'Video container not found', 404);
         return;
       }
-      const user = await prisma.user.findUnique({
-        where: { id: userId },
-        select: { email: true },
-      });
-      const project = await prisma.project.findFirst({
-        where: {
-          id: container.projectId,
-          OR: [
-            { userId },
-            {
-              shares: {
-                some: {
-                  status: 'accepted',
-                  OR: [
-                    { sharedWithId: userId },
-                    ...(user?.email ? [{ email: user.email }] : []),
-                  ],
-                },
-              },
-            },
-          ],
-        },
-        select: { id: true },
-      });
-      if (!project) {
+      if (status === 403) {
         ResponseHelper.error(res, 'Access denied to this project', 403);
         return;
       }
-      const result = await buildKymograph({
-        videoContainerId: req.body.videoContainerId,
-        polylineId: req.body.polylineId,
-        frameIndex: req.body.frameIndex,
-        sourceChannel: req.body.sourceChannel,
-        channelColor: req.body.channelColor,
-        detectVelocity: req.body.detectVelocity === true,
-        intensityWidth:
-          req.body.intensityWidth != null
-            ? Number(req.body.intensityWidth)
-            : undefined,
-        lineWidth:
-          req.body.lineWidth != null ? Number(req.body.lineWidth) : undefined,
-        lineReduce: req.body.lineReduce as 'mean' | 'max' | undefined,
-        minIntensityMinusBg:
-          req.body.minIntensityMinusBg != null
-            ? Number(req.body.minIntensityMinusBg)
-            : undefined,
-        // The modal re-asks for the same kymograph every time the user
-        // reopens it, so this is the one caller a cached response pays for.
-        useCache: true,
-      });
+      const result = await buildKymograph(
+        {
+          videoContainerId: req.body.videoContainerId,
+          polylineId: req.body.polylineId,
+          frameIndex: req.body.frameIndex,
+          sourceChannel: req.body.sourceChannel,
+          channelColor: req.body.channelColor,
+          detectVelocity: req.body.detectVelocity === true,
+          intensityWidth:
+            req.body.intensityWidth != null
+              ? Number(req.body.intensityWidth)
+              : undefined,
+          lineWidth:
+            req.body.lineWidth != null ? Number(req.body.lineWidth) : undefined,
+          lineReduce: req.body.lineReduce as 'mean' | 'max' | undefined,
+          minIntensityMinusBg:
+            req.body.minIntensityMinusBg != null
+              ? Number(req.body.minIntensityMinusBg)
+              : undefined,
+          // The image-only call is the editor's picture of an untracked
+          // polyline (`renderTransientKymograph`, `useKymographRender`), which
+          // it paints from the raw samples with its own window and colour, as
+          // it does a tracked microtubule's. The trajectory call draws nothing.
+          includeRaw: req.body.detectVelocity !== true,
+          // The same transient kymograph is asked for again each time the
+          // user opens it, so a cached response pays for itself here.
+          useCache: true,
+        },
+        // The signal drops the request while it still waits for the ML slot;
+        // a build the ML is already running completes either way.
+        { signal, priority: 'interactive' }
+      );
+      // The client left while the ML was building it: nobody reads the
+      // answer.
+      if (signal.aborted) {
+        return;
+      }
       // No hand-rolled ETag / Cache-Control here, deliberately. This is a
       // POST, so no browser caches the response or sends If-None-Match on it;
       // and `res.json` already emits a body-derived weak ETag (Express only
@@ -533,8 +682,19 @@ router.post(
       // only make it WORSE — see commit 5108335, where a request-derived ETag
       // suppressed the correct one and turned every 304 into a lie. The
       // repeat-request win lives in buildKymograph's Redis cache instead.
-      ResponseHelper.success(res, result);
+      ResponseHelper.success(res, withWireTimeEdges(result));
     } catch (err) {
+      if (err instanceof KymographRequestAbortedError) {
+        // Its client left before its turn on the ML; not a failure.
+        logger.debug(
+          'Kymograph request dropped: client left',
+          'SegmentationRoutes'
+        );
+        if (!res.headersSent) {
+          res.status(499).end();
+        }
+        return;
+      }
       const message = (err as Error).message;
       logger.error(
         `Kymograph build failed: ${message}`,

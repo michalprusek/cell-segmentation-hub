@@ -23,8 +23,9 @@ tuned default of 0.2; no such tuning exists.)
 
 The served checkpoint is `prod_s42`, one of the five production replicates
 deposited with the spheroid-disintegration paper (SHA-256
-`d47d28ad338de2e7424969e8da1dc39df2663bcf1777e681647caffa1f49ea15`, Zenodo
-10.5281/zenodo.22295117). The paper's numbers are five-replicate means unless a
+`d47d28ad338de2e7424969e8da1dc39df2663bcf1777e681647caffa1f49ea15`; its Zenodo
+record, reserved DOI 10.5281/zenodo.22295117, stays a draft until the paper is
+published, so the DOI does not resolve yet). The paper's numbers are five-replicate means unless a
 replicate is named, so a single image scored here is one replicate's read-out.
 
 The **core is predicted directly**, not derived by thresholding intensity inside

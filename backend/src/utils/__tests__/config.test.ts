@@ -462,6 +462,33 @@ describe('schema transformations', () => {
 // ---------------------------------------------------------------------------
 
 describe('cross-field validation (refine)', () => {
+  // UPLOAD_DIR is served at /uploads/; an export zip is named after its
+  // project, so one there could be fetched by guessing a title.
+  it.each([
+    ['/app/uploads', '/app/uploads/exports'],
+    ['/app/uploads', '/app/uploads'],
+    ['/app/uploads/', '/app/uploads/a/../exports'],
+    ['./uploads', 'uploads/exports'],
+    // A name that only starts with two dots is still inside.
+    ['/app/uploads', '/app/uploads/..exports'],
+    // The other way round: the storage GC would expire the uploads.
+    ['/app/uploads', '/app'],
+    ['./uploads', '.'],
+  ])('UPLOAD_DIR=%s with EXPORT_DIR=%s overlapping it triggers exit', async (upload, exp) => {
+    const { spy } = await importFreshConfig({ UPLOAD_DIR: upload, EXPORT_DIR: exp });
+    expect(spy).toHaveBeenCalledWith(1);
+  });
+
+  it.each([
+    ['/app/uploads', '/app/exports'],
+    ['/app/uploads', '/app/uploads-exports'],
+    ['./uploads', './exports'],
+  ])('UPLOAD_DIR=%s with EXPORT_DIR=%s beside it is accepted', async (upload, exp) => {
+    const { spy, mod } = await importFreshConfig({ UPLOAD_DIR: upload, EXPORT_DIR: exp });
+    expect(spy).not.toHaveBeenCalled();
+    expect(mod.config?.EXPORT_DIR).toBe(exp);
+  });
+
   it('STORAGE_TYPE=s3 without S3_ACCESS_KEY triggers exit', async () => {
     const { spy } = await importFreshConfig({
       STORAGE_TYPE: 's3',

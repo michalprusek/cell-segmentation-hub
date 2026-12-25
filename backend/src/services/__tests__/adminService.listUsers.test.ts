@@ -57,6 +57,7 @@ const row = (over: Record<string, unknown> = {}) => ({
   createdAt: new Date('2026-03-04T05:06:07Z'),
   profile: { username: 'one' },
   _count: { projects: 2 },
+  moduleAccess: [],
   ...over,
 });
 
@@ -79,6 +80,19 @@ describe('listUsers', () => {
       isAdmin: false,
       createdAt: '2026-03-04T05:06:07.000Z',
       projectCount: 2,
+      modules: [],
+    });
+  });
+
+  it('lists the restricted modules each account holds', async () => {
+    prismaMock.user.findMany.mockResolvedValue([
+      row({ moduleAccess: [{ module: 'medusa' }] }),
+    ]);
+    const result = await listUsers({});
+    expect(result.users[0].modules).toEqual(['medusa']);
+    expect(argsOf().select.moduleAccess).toEqual({
+      select: { module: true },
+      orderBy: { module: 'asc' },
     });
   });
 

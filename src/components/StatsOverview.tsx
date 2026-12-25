@@ -1,18 +1,16 @@
 import { logger } from '@/lib/logger';
 import React, { useState, useEffect } from 'react';
-
-// Constants
-const MAX_PAGES = 40;
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Microscope, Image, FileUp, HardDrive } from 'lucide-react';
-import apiClient from '@/lib/api';
-import { fetchAllProjects } from '@/lib/fetchAllProjects';
+import apiClient, { type DashboardStats } from '@/lib/api';
 import { useAuth, useLanguage } from '@/contexts/exports';
 import { getErrorMessage } from '@/types';
 import { StatsGrid } from '@/components/layout';
 
 interface StatCardProps {
+  /** Stable handle for tests: which tile a number landed in. */
+  id: string;
   title: string;
   value: string;
   description: string;
@@ -26,6 +24,7 @@ interface StatCardProps {
 }
 
 const StatCard = ({
+  id,
   title,
   value,
   description,
@@ -38,7 +37,10 @@ const StatCard = ({
   // view. Tighter padding below `sm` (paired with the 2-up grid in
   // StatsOverview) puts the whole strip in one glance without dropping a
   // single number.
-  <Card className="transition-all duration-300 hover:shadow-md dark:bg-gray-800 dark:border-gray-700">
+  <Card
+    data-testid={`stat-card-${id}`}
+    className="transition-all duration-300 hover:shadow-md dark:bg-gray-800 dark:border-gray-700"
+  >
     <CardHeader className="flex flex-row items-start justify-between gap-2 p-4 pb-1 sm:p-6 sm:pb-2">
       <CardTitle className="text-xs font-medium text-gray-500 dark:text-gray-400 sm:text-sm">
         {title}
@@ -87,199 +89,120 @@ const StatCard = ({
 const StatsOverview = () => {
   const { user } = useAuth();
   const { t } = useLanguage();
-  const [projectCount, setProjectCount] = useState(0);
-  const [_imageCount, _setImageCount] = useState(0);
-  const [completedImageCount, setCompletedImageCount] = useState(0);
-  const [todayUploadCount, setTodayUploadCount] = useState(0);
+  const userId = user?.id;
+  const [counts, setCounts] = useState<DashboardStats | null>(null);
+  const [countsFailed, setCountsFailed] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [storageUsed, setStorageUsed] = useState('0 MB');
-  const [storageGrowth, setStorageGrowth] = useState('0 MB');
-  const [failedProjectCount, setFailedProjectCount] = useState(0);
+  const [storageUsed, setStorageUsed] = useState<string | null>(null);
+  const [averageImageSizeMB, setAverageImageSizeMB] = useState<number | null>(
+    null
+  );
 
   useEffect(() => {
+    if (!userId) return;
     const abortController = new AbortController();
-    const signal = abortController.signal;
+    const { signal } = abortController;
 
+    // ONE request for the counts. This used to walk every project's images,
+    // one request per project and all projects at once: a user with 361
+    // projects sent 361+ requests per visit, nginx's per-address limit
+    // (30 r/s, burst 80) answered most with 503, the client retried each up
+    // to three times, and the user's own next requests (the project page they
+    // clicked into) were rejected with them. The walk's `{ signal }` was also
+    // passed as a third argument `getProjectImages` does not take, so leaving
+    // the dashboard cancelled nothing. Both calls below carry the signal.
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+
+    // `Promise.resolve().then(...)` turns a call that throws synchronously
+    // into a rejection `allSettled` can report, so no path leaves the strip
+    // on its loading skeletons.
     const fetchStats = async () => {
-      if (!user) return;
+      const [countsResult, storageResult] = await Promise.allSettled([
+        Promise.resolve().then(() =>
+          apiClient.getDashboardStats(startOfToday, { signal })
+        ),
+        Promise.resolve().then(() => apiClient.getUserStorageStats({ signal })),
+      ]);
+      if (signal.aborted) return;
 
-      try {
-        // Every page. The count came from `total` and was therefore right,
-        // but the per-project statistics below iterate this list — so with
-        // the server's default of 10 the image totals were summed over the
-        // first ten projects only, while the project count beside them was
-        // correct. That consistency is what made it hard to notice.
-        //
-        // `signal` also moves out of the params object: `getProjects` spreads
-        // its argument into the axios QUERY STRING, so passing it there sent
-        // a literal `?signal=[object AbortSignal]` and aborted nothing. The
-        // walk takes a cancellation predicate instead, which stops it between
-        // pages for real.
-        const projects = await fetchAllProjects(
-          params => apiClient.getProjects(params),
-          {},
-          () => signal.aborted
+      if (countsResult.status === 'fulfilled' && countsResult.value) {
+        setCounts(countsResult.value);
+        setCountsFailed(false);
+      } else {
+        logger.error(
+          'Error fetching dashboard stats:',
+          countsResult.status === 'rejected'
+            ? getErrorMessage(countsResult.reason)
+            : 'empty answer'
         );
-        if (signal.aborted) return;
-
-        const projectsCount = projects.length;
-
-        // Get statistics for all projects
-        let totalImages = 0;
-        let completedImages = 0;
-        let todayImages = 0;
-
-        const today = new Date();
-        today.setHours(0, 0, 0, 0);
-
-        // Fetch all project images in parallel
-        const imagePromises = projects.map(async project => {
-          try {
-            // Fetch all images for each project by making multiple requests if needed
-            let allImages: any[] = [];
-            let page = 1;
-            let hasMore = true;
-            const limit = 50; // Maximum allowed by backend
-
-            while (hasMore && !signal.aborted) {
-              const imagesResponse = await apiClient.getProjectImages(
-                project.id,
-                {
-                  limit,
-                  page,
-                },
-                { signal }
-              );
-
-              if (signal.aborted) break;
-
-              allImages = [...allImages, ...(imagesResponse?.images || [])];
-
-              // Check if we've fetched all images
-              hasMore = imagesResponse.total
-                ? page * limit < imagesResponse.total
-                : (imagesResponse?.images?.length ?? 0) === limit;
-              page++;
-
-              // Safety limit to prevent infinite loops
-              if (page > MAX_PAGES) break;
-            }
-
-            return {
-              projectId: project.id,
-              images: allImages,
-              success: true,
-            };
-          } catch (error) {
-            logger.error(
-              `Error fetching images for project ${project.id}:`,
-              error
-            );
-            return {
-              projectId: project.id,
-              images: [],
-              success: false,
-            };
-          }
-        });
-
-        const imageResults = await Promise.all(imagePromises);
-
-        // Aggregate results
-        let failedProjects = 0;
-        for (const result of imageResults) {
-          if (result.success && result.images && Array.isArray(result.images)) {
-            totalImages += result.images.length;
-            completedImages += result.images.filter(img => {
-              // Handle both field names from backend
-              const status = img.segmentationStatus || img.segmentation_status;
-              return status === 'completed' || status === 'segmented';
-            }).length;
-            todayImages += result.images.filter(img => {
-              // Handle both field names for created date
-              const createdAt = img.createdAt || img.created_at;
-              return new Date(createdAt) >= today;
-            }).length;
-          } else if (!result.success) {
-            failedProjects += 1;
-          }
-        }
-
-        setProjectCount(projectsCount);
-        _setImageCount(totalImages);
-        setCompletedImageCount(completedImages);
-        setTodayUploadCount(todayImages);
-        setFailedProjectCount(failedProjects);
-
-        // Fetch storage stats
-        try {
-          if (signal.aborted) return;
-
-          const storageStats = await apiClient.getUserStorageStats({ signal });
-
-          if (signal.aborted) return;
-
-          // Format storage used based on size
-          let formattedStorage: string;
-          if (storageStats.totalStorageGB >= 1) {
-            formattedStorage = `${storageStats.totalStorageGB} GB`;
-          } else {
-            formattedStorage = `${storageStats.totalStorageMB} MB`;
-          }
-          setStorageUsed(formattedStorage);
-
-          // Calculate growth (placeholder for now - could be enhanced with historical data)
-          if (storageStats.totalImages > 0) {
-            const avgSize = storageStats.averageImageSizeMB;
-            setStorageGrowth(`~${avgSize} MB per image`);
-          }
-        } catch (error) {
-          logger.error('Error fetching storage stats:', error);
-          // Keep default values on error
-        }
-      } catch (error: unknown) {
-        logger.error('Error fetching stats:', error);
-        const errorMessage = getErrorMessage(error) || 'Failed to fetch stats';
-        logger.error('Stats error:', errorMessage);
-      } finally {
-        setLoading(false);
+        setCountsFailed(true);
       }
+
+      if (storageResult.status === 'fulfilled' && storageResult.value) {
+        const storageStats = storageResult.value;
+        setStorageUsed(
+          storageStats.totalStorageGB >= 1
+            ? `${storageStats.totalStorageGB} GB`
+            : `${storageStats.totalStorageMB} MB`
+        );
+        setAverageImageSizeMB(
+          storageStats.totalImages > 0 ? storageStats.averageImageSizeMB : null
+        );
+      } else {
+        logger.error(
+          'Error fetching storage stats:',
+          storageResult.status === 'rejected'
+            ? getErrorMessage(storageResult.reason)
+            : 'empty answer'
+        );
+      }
+
+      setLoading(false);
     };
 
     fetchStats();
 
-    // Cleanup function to abort requests when component unmounts
     return () => {
       abortController.abort();
     };
-  }, [user]);
+  }, [userId]);
+
+  // A count the server did not answer shows a dash, never a 0 that reads as
+  // "you have nothing".
+  const countText = (value: number | undefined) =>
+    value === undefined ? '—' : String(value);
 
   const stats = [
     {
+      id: 'projects',
       title: t('dashboard.stats.totalProjects'),
-      value: String(projectCount),
+      value: countText(counts?.projectCount),
       description: t('dashboard.stats.totalProjectsDesc'),
       icon: <Microscope size={16} />,
     },
     {
+      id: 'processed',
       title: t('dashboard.stats.processedImages'),
-      value: String(completedImageCount),
+      value: countText(counts?.processedImageCount),
       description: t('dashboard.stats.processedImagesDesc'),
       icon: <Image size={16} />,
     },
     {
+      id: 'today',
       title: t('dashboard.stats.uploadedToday'),
-      value: String(todayUploadCount),
+      value: countText(counts?.uploadedSinceCount),
       description: t('dashboard.stats.uploadedTodayDesc'),
       icon: <FileUp size={16} />,
     },
     {
+      id: 'storage',
       title: t('dashboard.stats.storageUsed'),
-      value: storageUsed,
+      value: storageUsed ?? '—',
       description:
-        storageGrowth !== '0 MB'
-          ? storageGrowth
-          : t('dashboard.stats.totalSpaceUsed'),
+        averageImageSizeMB === null
+          ? t('dashboard.stats.totalSpaceUsed')
+          : t('dashboard.stats.averagePerImage', { size: averageImageSizeMB }),
       icon: <HardDrive size={16} />,
     },
   ];
@@ -289,15 +212,13 @@ const StatsOverview = () => {
       {/* 2-up on phones. StatsGrid's own `grid-cols-1` is overridden by
           tailwind-merge (last wins within the same utility group). */}
       <StatsGrid className="grid-cols-2">
-        {stats.map((stat, index) => (
-          <StatCard key={index} {...stat} loading={loading} />
+        {stats.map(stat => (
+          <StatCard key={stat.id} {...stat} loading={loading} />
         ))}
       </StatsGrid>
-      {!loading && failedProjectCount > 0 && (
+      {!loading && countsFailed && (
         <p className="mt-2 text-xs text-amber-600 dark:text-amber-400">
-          {t('dashboard.stats.incompleteWarning', {
-            count: failedProjectCount,
-          })}
+          {t('dashboard.stats.loadFailed')}
         </p>
       )}
     </div>

@@ -16,16 +16,25 @@ import ProjectImages from '@/components/project/ProjectImages';
 import ProjectUploaderSection from '@/components/project/ProjectUploaderSection';
 import { QueueStatsPanel } from '@/components/project/QueueStatsPanel';
 import { ExportProgressPanel } from '@/components/project/ExportProgressPanel';
+import { VideoTrackingPanel } from '@/components/project/VideoTrackingPanel';
 import {
   SegmentChannelDialog,
   extractChannelsFromPaths,
 } from '@/components/project/SegmentChannelDialog';
 import { AddChannelDialog } from '@/components/project/AddChannelDialog';
+import ConfirmDeleteDialog from '@/components/project/ConfirmDeleteDialog';
 import { RemoveChannelDialog } from '@/components/project/RemoveChannelDialog';
+import ProjectKymographView from '@/components/project/kymographs/ProjectKymographView';
+import ProjectViewToggle from '@/components/project/kymographs/ProjectViewToggle';
 import { Skeleton } from '@/components/ui/skeleton';
 import { SkeletonProjectImageGrid } from '@/components/ui/skeleton-variants';
 import { useSharedAdvancedExport } from '@/pages/export/hooks/useSharedAdvancedExport';
 import { useProjectData } from '@/hooks/useProjectData';
+import { useKymographVideos } from '@/hooks/useKymographVideos';
+import {
+  useProjectViewMode,
+  type ProjectViewMode,
+} from '@/hooks/useProjectViewMode';
 import { useImagePreviewUpdates } from '@/hooks/useImagePreviewUpdates';
 import { useImageFilter } from '@/hooks/useImageFilter';
 import { useProjectImageActions } from '@/hooks/useProjectImageActions';
@@ -47,7 +56,11 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { getErrorMessage, isMicrotubuleProject } from '@/types';
+import {
+  getErrorMessage,
+  isMicrotubuleProject,
+  type ProjectImage,
+} from '@/types';
 import { useProjectModel } from '@/hooks/useProjectModel';
 import {
   modelMergesChannels,
@@ -82,6 +95,11 @@ const ProjectDetail = () => {
   );
   const [showDeleteDialog, setShowDeleteDialog] = useState<boolean>(false);
   const [isBatchDeleting, setIsBatchDeleting] = useState<boolean>(false);
+  // The image keeps its place after the dialog closes: its name is still on
+  // screen during the closing animation.
+  const [imageToDelete, setImageToDelete] = useState<ProjectImage | null>(null);
+  const [showDeleteImageDialog, setShowDeleteImageDialog] =
+    useState<boolean>(false);
   const [showDeleteAnnotationsDialog, setShowDeleteAnnotationsDialog] =
     useState<boolean>(false);
   const [isDeletingAnnotations, setIsDeletingAnnotations] =
@@ -159,6 +177,32 @@ const ProjectDetail = () => {
   // silently subject to it: the user cannot see or change the value there, so
   // the request carries the documented default instead of the per-user global.
   const effectiveDetectHoles = offersDetectHoles ? detectHoles : true;
+
+  // Frames or kymographs. Also after `useProjectData`, for the same reason as
+  // above: it reads `projectType`.
+  const isMtProject = isMicrotubuleProject(projectType);
+  const {
+    videos: kymographVideos,
+    hasTrackedVideos,
+    isLoading: kymographVideosLoading,
+  } = useKymographVideos(id, isMtProject);
+  const { view: requestedView, setView } = useProjectViewMode(id);
+  // A remembered or linked 'kymographs' shows only on an MT project with a
+  // tracked video; while the list loads it is kept, so a reload does not
+  // flash the frame gallery.
+  const view: ProjectViewMode =
+    requestedView === 'kymographs' &&
+    isMtProject &&
+    (hasTrackedVideos || kymographVideosLoading)
+      ? 'kymographs'
+      : 'frames';
+  // Every selection action (Delete, Segment, channels, the export's
+  // selection) acts on frame ids that the kymograph view does not show.
+  useEffect(() => {
+    if (view === 'kymographs') {
+      setSelectedImageIds(prev => (prev.size === 0 ? prev : new Set()));
+    }
+  }, [view]);
 
   const handleProjectTitleChange = useCallback(
     async (nextTitle: string) => {
@@ -481,6 +525,13 @@ const ProjectDetail = () => {
       onImagesChange: updateImages,
       images,
     });
+
+  const requestDeleteImage = (imageId: string) => {
+    const image = images.find(img => img.id === imageId);
+    if (!image) return;
+    setImageToDelete(image);
+    setShowDeleteImageDialog(true);
+  };
 
   // Status reconciliation for keeping UI in sync with backend
   const {
@@ -1419,6 +1470,11 @@ const ProjectDetail = () => {
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.3 }}
           >
+            {isMtProject && hasTrackedVideos && (
+              <div className="mb-4">
+                <ProjectViewToggle value={view} onChange={setView} />
+              </div>
+            )}
             <ProjectToolbar
               searchTerm={searchTerm}
               onSearchChange={handleSearch}
@@ -1445,7 +1501,11 @@ const ProjectDetail = () => {
               onRemoveChannel={() => setShowRemoveChannelDialog(true)}
               hasRemovableChannels={projectChannels.length > 0}
               canAddChannel={isMicrotubuleProject(projectType)}
-              showSelectAll={true}
+              // The kymograph view shows no frames to search, select, sort
+              // or lay out; the export stays.
+              showSearchBar={view === 'frames'}
+              showSelectAll={view === 'frames'}
+              showViewControls={view === 'frames'}
               onExportingChange={() => {}} // No longer needed - hook handles state
               onDownloadingChange={() => {}} // No longer needed - hook handles state
             />
@@ -1465,6 +1525,9 @@ const ProjectDetail = () => {
               globalQueueStats={globalQueueStats}
             />
 
+            {/* Videos whose cross-frame tracking is still to come or failed */}
+            <VideoTrackingPanel projectId={id} projectType={projectType} />
+
             {/* Export Progress Panel */}
             <ExportProgressPanel
               isExporting={exportHook.isExporting}
@@ -1478,7 +1541,13 @@ const ProjectDetail = () => {
               wsConnected={exportHook.wsConnected}
             />
 
-            {loading ? (
+            {view === 'kymographs' && id ? (
+              <ProjectKymographView
+                projectId={id}
+                videos={kymographVideos}
+                loading={kymographVideosLoading}
+              />
+            ) : loading ? (
               // A skeleton grid rather than a lone spinner in an empty h-64
               // box: it shows how much is coming and holds the layout, so the
               // page does not jump when the images arrive. Matches the
@@ -1518,7 +1587,7 @@ const ProjectDetail = () => {
               <>
                 <ProjectImages
                   images={paginatedImages}
-                  onDelete={handleDeleteImage}
+                  onDelete={requestDeleteImage}
                   onOpen={handleOpenImage}
                   viewMode={viewMode}
                   currentPage={currentPage}
@@ -1547,6 +1616,31 @@ const ProjectDetail = () => {
           </motion.div>
         )}
       </div>
+
+      {/* One dialog for the page, not one per card: a click inside a dialog
+          that a card renders bubbles to the card and opens the image. */}
+      <ConfirmDeleteDialog
+        open={showDeleteImageDialog}
+        onOpenChange={setShowDeleteImageDialog}
+        title={String(
+          t(
+            imageToDelete?.isVideoContainer
+              ? 'projects.deleteImageDialog.videoTitle'
+              : 'projects.deleteImageDialog.title'
+          )
+        )}
+        description={String(
+          t(
+            imageToDelete?.isVideoContainer
+              ? 'projects.deleteImageDialog.videoDescription'
+              : 'projects.deleteImageDialog.description',
+            { name: imageToDelete?.name?.normalize('NFC') ?? '' }
+          )
+        )}
+        onConfirm={async () => {
+          if (imageToDelete) await handleDeleteImage(imageToDelete.id);
+        }}
+      />
 
       {/* Delete confirmation dialog.
           `isBatchDeleting` already existed but was only ever read as a

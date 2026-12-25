@@ -55,6 +55,13 @@ export enum WebSocketEvent {
   // Images of a project whose preview changed. Sent to the project room.
   // Payload: ImagePreviewsUpdatedData.
   IMAGE_PREVIEWS_UPDATED = 'imagePreviewsUpdated',
+  // Kymograph thumbnails of one finished (container, channel) render job.
+  // Sent to the project room. Payload: KymographPreviewsUpdatedData.
+  KYMOGRAPH_PREVIEWS_UPDATED = 'kymographPreviewsUpdated',
+  // The cross-frame tracking of one video container changed state
+  // (services/tracking/trackingDebt.ts). Sent to the project room. Payload:
+  // VideoTrackingStateData.
+  VIDEO_TRACKING_STATE = 'videoTrackingState',
 
   // Dashboard events
   DASHBOARD_UPDATE = 'dashboardUpdate',
@@ -138,6 +145,9 @@ export interface SegmentationUpdateData {
   progress?: number;
   polygonCount?: number;
   processingTime?: number;
+  /** The stored result changed again after it was announced (neurites were
+   *  assigned). Not another finished image: batch counters ignore it. */
+  refresh?: boolean;
 }
 
 /**
@@ -302,6 +312,20 @@ export interface UploadFailedData {
 export interface ImagePreviewsUpdatedData {
   projectId: string;
   previews: Array<{ imageId: string; previewUrl: string }>;
+}
+
+export type { KymographPreviewsUpdatedData } from './kymograph';
+
+/** Payload of `VIDEO_TRACKING_STATE`. `done`: the tracker converged and the
+ *  container owes nothing any more. */
+export interface VideoTrackingStateData {
+  projectId: string;
+  containerId: string;
+  /** The container's name, for a message that names the video. */
+  name: string;
+  state: 'pending' | 'running' | 'failed' | 'done';
+  /** ISO time of the change. */
+  at: string;
 }
 
 export interface ProjectUpdateData {

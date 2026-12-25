@@ -3,7 +3,14 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { Keyboard, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useLanguage } from '@/contexts/exports';
+import { isMicrotubuleProject } from '@/types';
 import { annotationGeometryForProjectType } from '@/lib/polylineSemantics';
+
+/** One heading of the sheet and its rows. */
+export interface ShortcutCategory {
+  title: string;
+  shortcuts: Array<{ key: string; description: string; condition?: string }>;
+}
 
 interface KeyboardShortcutsHelpProps {
   className?: string;
@@ -14,6 +21,10 @@ interface KeyboardShortcutsHelpProps {
    *  the reader blames themselves for the missing polygon. Undefined lists
    *  both, matching the toolbar's fail-open. */
   projectType?: string | null;
+  /** Another editor's shortcuts: replace the segmentation editor's list. */
+  categories?: ShortcutCategory[];
+  /** Replaces the footer, which names the segmentation editor. */
+  footerNote?: string;
 }
 
 const KeyboardShortcutsHelp: React.FC<KeyboardShortcutsHelpProps> = ({
@@ -21,6 +32,8 @@ const KeyboardShortcutsHelp: React.FC<KeyboardShortcutsHelpProps> = ({
   isOpen: externalIsOpen,
   onToggle,
   projectType,
+  categories,
+  footerNote,
 }) => {
   const geometry = annotationGeometryForProjectType(projectType);
   const [internalIsOpen, setInternalIsOpen] = useState(false);
@@ -37,17 +50,22 @@ const KeyboardShortcutsHelp: React.FC<KeyboardShortcutsHelpProps> = ({
     }
   };
 
-  // Escape used to fall through to the editor's global key handler, which
-  // switched the edit mode underneath while this overlay stayed open. Own the
-  // key while we are on top, and park focus on Close so the sheet is
-  // dismissible without a mouse.
+  // Keys used to fall through to the editor's global key handlers: Escape
+  // switched the edit mode underneath, Delete removed the selected shape
+  // behind the overlay. Own the keyboard while we are on top (Enter and Space
+  // keep their native effect on Close), and park focus on Close, the only
+  // control of the sheet: Tab stays there instead of reaching the editor
+  // behind it.
   useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
+      event.stopPropagation();
       if (event.key === 'Escape') {
         event.preventDefault();
-        event.stopPropagation();
         handleToggle(false);
+      } else if (event.key === 'Tab') {
+        event.preventDefault();
+        closeButtonRef.current?.focus();
       }
     };
     const previouslyFocused = document.activeElement as HTMLElement | null;
@@ -63,7 +81,7 @@ const KeyboardShortcutsHelp: React.FC<KeyboardShortcutsHelpProps> = ({
   }, [isOpen]);
 
   // Organized shortcuts by category
-  const shortcutCategories = [
+  const ownCategories = [
     {
       title: t('segmentation.shortcuts.categories.modes'),
       shortcuts: [
@@ -94,6 +112,19 @@ const KeyboardShortcutsHelp: React.FC<KeyboardShortcutsHelpProps> = ({
           ? []
           : [{ key: 'P', description: t('segmentation.mode.createPolyline') }]),
         { key: 'S', description: t('segmentation.shortcuts.sliceMode') },
+        // Microtubule projects only — the gate of the rail and the shortcut.
+        ...(isMicrotubuleProject(projectType)
+          ? [
+              {
+                key: 'X',
+                description: t('segmentation.shortcuts.eraserMode'),
+              },
+              {
+                key: '[ / ]',
+                description: t('segmentation.shortcuts.eraserRadius'),
+              },
+            ]
+          : []),
         { key: 'D', description: t('segmentation.shortcuts.deleteMode') },
       ],
     },
@@ -132,6 +163,7 @@ const KeyboardShortcutsHelp: React.FC<KeyboardShortcutsHelpProps> = ({
       ],
     },
   ];
+  const shortcutCategories = categories ?? ownCategories;
 
   return (
     <div className={`${className}`}>
@@ -220,7 +252,7 @@ const KeyboardShortcutsHelp: React.FC<KeyboardShortcutsHelpProps> = ({
               </div>
 
               <div className="mt-5 text-xs text-gray-500 dark:text-gray-400 border-t border-gray-200 dark:border-gray-700 pt-3">
-                {t('segmentation.shortcuts.footerNote')}
+                {footerNote ?? t('segmentation.shortcuts.footerNote')}
               </div>
             </motion.div>
           </motion.div>

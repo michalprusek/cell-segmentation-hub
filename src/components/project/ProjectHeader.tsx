@@ -11,9 +11,10 @@ import {
   SelectTrigger,
 } from '@/components/ui/select';
 import { useLanguage } from '@/contexts/useLanguage';
+import { AuthContext } from '@/contexts/AuthContext.types';
 import DashboardHeader from '@/components/DashboardHeader';
 import ProjectModelSelector from '@/components/project/ProjectModelSelector';
-import { PROJECT_TYPES, type ProjectType } from '@/types';
+import { PROJECT_TYPES, canPickProjectType, type ProjectType } from '@/types';
 import type { ModelType } from '@/lib/models/modelRegistry';
 import { cn } from '@/lib/utils';
 
@@ -35,6 +36,8 @@ const PROJECT_TYPE_BADGE: Record<ProjectType, string> = {
     'bg-rose-100 text-rose-800 dark:bg-rose-900/40 dark:text-rose-200 border-rose-300 dark:border-rose-700',
   neurite:
     'bg-indigo-100 text-indigo-800 dark:bg-indigo-900/40 dark:text-indigo-200 border-indigo-300 dark:border-indigo-700',
+  filopodia:
+    'bg-lime-100 text-lime-800 dark:bg-lime-900/40 dark:text-lime-200 border-lime-300 dark:border-lime-700',
 };
 
 interface ProjectHeaderProps {
@@ -96,6 +99,10 @@ const SCALE_MAX_UM_PER_PX = 1000;
  *  type joins this list together with a model that reads the value. */
 const PROJECT_TYPES_WITH_SEGMENTATION_PIXEL_SIZE: readonly ProjectType[] = [
   'spheroid_invasive',
+  // MEDUSA (`medusa`) refuses to segment without a pixel size: it measures
+  // filopodia in µm. A movie whose TIFF records it fills the frames itself;
+  // this box is the fallback for files that do not.
+  'filopodia',
 ];
 
 /** A plain decimal: digits with at most one separator. No sign, exponent,
@@ -143,6 +150,9 @@ const ProjectHeader = ({
   onVerifiedChange,
   folderId,
 }: ProjectHeaderProps) => {
+  // Read the context directly (not `useAuth`, which throws outside a
+  // provider) so the component still renders in isolation.
+  const profile = React.useContext(AuthContext)?.profile ?? null;
   // Inline rename, following the same gesture the microtubule panel uses:
   // Enter or blur commits, Escape cancels.
   const [renaming, setRenaming] = useState(false);
@@ -332,7 +342,11 @@ const ProjectHeader = ({
                       </span>
                     </SelectTrigger>
                     <SelectContent>
-                      {PROJECT_TYPES.map(pt => (
+                      {PROJECT_TYPES.filter(
+                        pt =>
+                          pt === projectType ||
+                          canPickProjectType(pt, profile?.modules)
+                      ).map(pt => (
                         <SelectItem key={pt} value={pt} className="text-xs">
                           {t(`projects.types.${pt}`)}
                         </SelectItem>
@@ -447,7 +461,9 @@ const ProjectHeader = ({
                         min: SCALE_MIN_UM_PER_PX,
                         max: SCALE_MAX_UM_PER_PX,
                       })
-                    : t('projects.pixelSizeHint')}
+                    : projectType === 'filopodia'
+                      ? t('projects.pixelSizeHintFilopodia')
+                      : t('projects.pixelSizeHint')}
                 </p>
               </div>
             )}

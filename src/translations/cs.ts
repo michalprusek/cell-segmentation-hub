@@ -149,8 +149,10 @@ export default {
     about: {
       badge: 'Kdo za tím stojí',
       title: 'Odkud platforma pochází',
-      description1:
-        'Naše platforma byla vyvinuta Bc. Michalem Průškem, studentem Fakulty jaderné a fyzikálně inženýrské ČVUT v Praze, pod vedením Ing. Adama Novozámského, Ph.D.',
+      developedByIntro: 'Naše platforma byla vyvinuta Ing.',
+      developerName: 'Michalem Průškem',
+      developedByRest:
+        ', doktorandem Fakulty jaderné a fyzikálně inženýrské ČVUT v Praze a výzkumným pracovníkem Ústavu teorie informace a automatizace AV ČR (ÚTIA), pod vedením Ing. Adama Novozámského, Ph.D., a prof. Ing. Filipa Šroubka, Ph.D., DSc.',
       description2:
         'Tento projekt je ve spolupráci se skupinou Ing. Silvie Rimpelové, Ph.D. z Ústavu biochemie a mikrobiologie VŠCHT Praha.',
       description3:
@@ -158,6 +160,22 @@ export default {
       contactText: 'Pro dotazy nás prosím kontaktujte na',
       supportText:
         'Pokud byste chtěli projekt podpořit finančně, ozvěte se mi prosím na',
+    },
+    citation: {
+      badge: 'Citace',
+      title: 'Jak citovat SpheroSeg',
+      intro:
+        'Pokud vám SpheroSeg pomohl ve výzkumu, citujte ho prosím. Citace závisí na modulu, který jste použili, proto ho vyberte níže:',
+      copyBibtex: 'Kopírovat BibTeX',
+      copied: 'BibTeX zkopírován do schránky',
+      copyFailed:
+        'Kopírování se nezdařilo. Označte text a zkopírujte ho ručně.',
+      modulesLabel: 'Modul',
+      otherModule: 'Jiný modul / SpheroSeg jako celek',
+      notes: {
+        dinov3:
+          'Tyto váhy jsou odvozeným dílem DINOv3 a šíří se pod licencí DINOv3: pokud publikujete výsledky získané s jejich pomocí, uveďte, že jste použili DINOv3.',
+      },
     },
     acknowledgments: {
       badge: 'Poděkování',
@@ -167,6 +185,9 @@ export default {
       lukasContribution:
         'za poskytnutí celého modulu pro segmentaci hojení ran (wound healing) této platformě.',
       visitPage: 'Navštívit stránku',
+      // Heading only: the e-INFRA CZ formula itself is shown in English
+      // in every locale (src/lib/einfraAcknowledgement.ts).
+      computeLabel: 'Výpočetní prostředky',
     },
     cta: {
       title: 'Přineste vlastní snímky.',
@@ -246,8 +267,9 @@ export default {
       uploadedTodayDesc: 'Mikroskopické snímky',
       storageUsed: 'Využité úložiště',
       totalSpaceUsed: 'Celkem využitého místa',
-      incompleteWarning:
-        'Statistiky mohou být neúplné — nepodařilo se načíst {{count}} projekt(y)',
+      averagePerImage: '~{{size}} MB na obrázek',
+      loadFailed:
+        'Statistiky se nepodařilo načíst. Zkuste stránku načíst znovu.',
     },
     completed: 'Dokončeno',
     processing: 'Zpracování',
@@ -260,6 +282,7 @@ export default {
     createProjectDesc:
       'Přidat nový projekt pro organizaci vašich mikroskopických snímků a analýz.',
     projectType: 'Typ projektu',
+    selectProjectType: 'Vyberte typ projektu…',
     renameProject: 'Přejmenovat projekt',
     projectRenamed: 'Projekt přejmenován',
     projectRenameFailed: 'Projekt se nepodařilo přejmenovat',
@@ -270,6 +293,8 @@ export default {
     pixelSizeUnset: 'nenastaveno',
     pixelSizeHint:
       'Snímky mezi 0,64 a 2,56 µm/px se převzorkují na 1,28 µm/px, při kterých byl model rozpadu sféroidů ověřen; ostatní se segmentují tak, jak byly nahrány, a snímky 2048 × 2048 při 1,28 µm/px nepotřebují nic. Platí pro nové segmentace.',
+    pixelSizeHintFilopodia:
+      'MEDUSA převzorkuje každý snímek na 0,0968 µm/px, na kterých byla natrénována. Film, jehož TIFF velikost pixelu obsahuje, ji použije u každého snímku; tato hodnota je záloha. Snímky bez velikosti pixelu se nesegmentují.',
     pixelSizeInvalid:
       'Zadejte velikost pixelu mezi {{min}} a {{max}} µm/px, nebo pole nechte prázdné.',
     pixelSizeUpdated: 'Velikost pixelu uložena; platí pro nové segmentace',
@@ -289,6 +314,7 @@ export default {
       microtubules: 'Mikrotubuly',
       microcapsule: 'Mikrokapsle',
       neurite: 'Neurity a somata',
+      filopodia: 'MEDUSA',
     },
     projectNamePlaceholder: 'např. Buňky HeLa, destička 3',
     projectDescPlaceholder:
@@ -333,6 +359,19 @@ export default {
       description:
         'Opravdu chcete smazat {{count}} vybraných obrázků? Tuto akci nelze vrátit zpět.',
     },
+    deleteProjectDialog: {
+      title: 'Smazat projekt?',
+      description:
+        'Smazat „{{name}}“ se všemi obrázky a segmentacemi? Tuto akci nelze vrátit zpět.',
+    },
+    deleteImageDialog: {
+      title: 'Smazat obrázek?',
+      description:
+        'Smazat „{{name}}“ i s jeho segmentací? Tuto akci nelze vrátit zpět.',
+      videoTitle: 'Smazat video?',
+      videoDescription:
+        'Smazat video „{{name}}“ se všemi snímky a jejich segmentacemi? Tuto akci nelze vrátit zpět.',
+    },
     selectProject: 'Vybrat projekt',
     projectSelection: 'Výběr projektu',
     selectProjectHeader: 'Vybrat projekt',
@@ -369,6 +408,7 @@ export default {
       'Tento email je již zaregistrován. Zkuste se přihlásit nebo použijte jiný email.',
     validationErrors: {
       projectNameRequired: 'Zadejte prosím název projektu',
+      projectTypeRequired: 'Zvolte typ projektu',
       loginRequired: 'Pro vytvoření projektu se musíte přihlásit',
       emailRequired: 'E-mail je povinný',
       passwordRequired: 'Heslo je povinné',
@@ -448,6 +488,47 @@ export default {
       confirm: 'Registrovat a nahrát',
       decline: 'Nahrát bez registrace',
     },
+    flatField: {
+      label: 'Opravit nerovnoměrné osvětlení (flat field)',
+      help: 'TIRF osvětlení je uprostřed zorného pole silnější než na okrajích, takže stejný mikrotubulus má ve středu vyšší intenzitu. Vyberte snímek fluorescenčního roztoku nasnímaný se stejným nastavením: intenzity po odečtení pozadí v exportovaných tabulkách se pak vydělí jeho profilem osvětlení. Surové sloupce, zobrazené snímky i segmentace zůstávají beze změny. Samotné video jako referenci použít nejde: surový TIRF snímek je převážně offset kamery, takže vypadá rovnoměrně, i když osvětlení rovnoměrné není.',
+      pick: 'Vybrat referenční soubory',
+      pickHint:
+        'Pro každý fluorescenční kanál jeden soubor .nd2 nebo .tif s fluorescenčním roztokem, přiřazený podle laserové linky (např. 488) nebo vlnové délky. Jednokanálový .tif nese linku v názvu souboru (InSol 488.tif). IRM se nikdy neopravuje.',
+      remove: 'Odebrat {{name}}',
+      needReference: 'Vyberte referenční soubor, nebo opravu vypněte.',
+      stillImages:
+        'Opravují se jen videa a stacky (.nd2, vícestránkový .tif); jednotlivé obrázky se nahrají beze změny.',
+      tooLarge:
+        'Soubor {{name}} je větší než 1 GB; reference s roztokem má obvykle jen několik snímků.',
+      tooMany: 'Nejvýše {{max}} referenčních souborů.',
+      wrongType: '{{name}}: reference musí být soubor .nd2 nebo .tif.',
+      applied:
+        '{{file}}: intenzity kanálů {{channels}} se budou opravovat na nerovnoměrné osvětlení.',
+      notApplied:
+        '{{file}}: kanál {{channel}} se na nerovnoměrné osvětlení neopraví, {{reason}}.',
+      reason: {
+        noReference: 'neodpovídá mu žádný referenční soubor',
+        ambiguous:
+          'odpovídá mu víc referencí: nahrajte pro jeho laserovou linku jediný snímek roztoku',
+        unreadable: 'referenční soubor nešlo přečíst',
+        sizeMismatch: 'reference má jinou velikost snímku',
+        unsupportedData: 'jeho snímky nejsou surové hodnoty z kamery',
+        noPlanes: 'chybí snímek, ze kterého by šel odhadnout offset kamery',
+        weakReference:
+          'reference je na spolehlivý profil příliš tmavá: malá chyba offsetu kamery by ho zkreslila',
+        badFit: 'z reference nevyšel použitelný profil osvětlení',
+        otherLine: 'referenční soubor je z jiné laserové linky',
+        irmChannel: 'soubor ho zaznamenal na světelné cestě IRM',
+        lineConflict:
+          'název kanálu a laserová linka uložená v souboru si odporují',
+        notSmooth: 'reference není hladká (bublina, okraj nebo nečistota)',
+        saturated: 'reference je saturovaná (přeexponovaná)',
+        offsetMismatch: 'reference byla pořízena s jiným nastavením kamery',
+        other: 'profil se nepodařilo sestavit',
+      },
+      timeApart:
+        '{{file}}: reference pro kanál {{channel}} byla pořízena {{hours}} h od videa. Pokud se mikroskop mezitím seřizoval, pořiďte novou.',
+    },
     projectRequired: 'Před nahráním obrázků musíte vybrat projekt',
     pending: 'Čekající',
     uploading: 'Nahrávání',
@@ -501,6 +582,7 @@ export default {
           'Korekce posunu snímku (pozice {{index}}/{{total}})',
         position: 'Pozice {{index}}/{{total}}',
         generatingThumbnail: 'Generování náhledu',
+        flatField: 'Sestavování profilu osvětlení',
         persistingPositions: 'Ukládání pozic',
         videoReady: 'Video připraveno',
       },
@@ -664,6 +746,10 @@ export default {
           description:
             'Klasická segmentace neuritů a somat bez trénování, určená pro fluorescenční snímky, na nichž je buňka vidět až po spojení několika kanálů. Kanály zaškrtnete před segmentací; každý se normalizuje na vlastní šum a sloučí se do jednoho obrazu ve stupních šedi. Neurity hledá Meijeringův hřebenový filtr, somata test šířky a tvaru. Běží na CPU, zhruba sekundu na snímek 1024 × 1024. Slabá, rozplizlá somata najde jen někdy — zkontrolujte je v editoru.',
         },
+        medusa: {
+          name: 'MEDUSA (filopodia)',
+          description: 'Segmentace a sledování filopodií (omezený přístup)',
+        },
       },
     },
     detectHoles: 'Detekce Děr',
@@ -705,6 +791,7 @@ export default {
         'nnU-Net v2 ResEnc-M (2D, ansámbl 4 foldů) pro segmentaci neuritů a somat na fluorescenčních snímcích sloučených z několika kanálů: kanály zaškrtnete, každý se normalizuje na vlastní šum pozadí a sloučí se do jednoho šedotónového obrazu. Dice na držených snímcích 0,843 neurit / 0,879 soma, na 15 ručně opravených snímcích ze čtyř jamek při asi 0,18 µm/px. Při slabém barvení najde jen část neuritů a často žádná somata, proto takové snímky zkontrolujte v editoru.',
       neurite_soma_classical:
         'Klasická segmentace neuritů a somat bez neuronové sítě a bez vah (Meijeringův hřebenový filtr a tvarová pravidla; jen CPU, asi 1,3 s na snímek 1024 × 1024). Pro fluorescenční snímky, na nichž je buňka vidět až po spojení několika kanálů: zaškrtnete kanály, každý se normalizuje na vlastní šum pozadí a sloučí se do jednoho obrazu ve stupních šedi. Slabá, rozplizlá somata najde jen někdy — zkontrolujte je v editoru.',
+      medusa: 'Segmentace a sledování filopodií (omezený přístup)',
     },
     dataUsageTitle: 'Použití dat a soukromí',
     dataUsageDescription:
@@ -810,6 +897,38 @@ export default {
       selected: 'Vybráno: {{count}}',
     },
     resizeSidebar: 'Změnit šířku panelu',
+    // Shown when the server refuses a save as built on a stale read
+    // (409 SEGMENTATION_STALE); see StaleSaveDialog.
+    staleSave: {
+      title: 'Snímek se mezitím na serveru změnil',
+      body: 'Po otevření byl aktualizován – například doběhlo trackování nebo ho uložil někdo jiný. Vaše neuložené úpravy vznikly na předchozí verzi a nelze je uložit přes novou. Načtěte snímek znovu a pokračujte z jeho aktuálního stavu; neuložené úpravy tohoto snímku se zahodí.',
+      reload: 'Načíst snímek znovu',
+      keepEditing: 'Pokračovat v úpravách',
+      leftBehind:
+        'Změna snímku, ze kterého jste už odešli, byla odmítnuta: snímek se mezitím na serveru změnil, takže se změna neuložila.',
+      reloadedSince:
+        'Změna byla odmítnuta, protože se tento snímek mezitím změnil na serveru. Od té doby byl znovu načten, proveďte prosím změnu znovu.',
+    },
+    propagateToImages: {
+      title: 'Propagovat do dalších obrázků: {{count}} mikrotubul(ů)',
+      description:
+        'Zvolené obrázky dostanou kopii na stejných souřadnicích, vedle toho, co už obsahují; dřívější kopie téhož mikrotubulu se nahradí, originál nikdy. Používejte jen pro obrázky téhož pole, které jsou prostorově zarovnané (registrované); aplikace je nezarovnává. Video dostane kopii na každý snímek. Akci nelze vrátit.',
+      empty: 'V projektu nejsou žádné další obrázky.',
+      chosen: 'Vybráno {{count}} z {{total}}',
+      selectAll: 'Vybrat vše',
+      selectNone: 'Zrušit výběr',
+      otherSize: 'jiné rozměry',
+      busy: 'právě se segmentuje',
+      segmented: 'už má segmentaci',
+      frames: 'snímků: {{count}}',
+      confirm: 'Propagovat (obrázků: {{count}})',
+      failed: 'Propagace do dalších obrázků se nezdařila',
+      partial:
+        'Mikrotubuly jsou teď v {{done}} z {{total}} obrázků. Nikoli, nebo jen zčásti: {{names}}',
+      origin: 'Beze změny, protože mikrotubuly pocházejí odtud: {{names}}',
+      noChange: 'Není co měnit – zvolené obrázky už tyto tvary mají',
+      success: 'Propagováno do obrázků: {{count}}',
+    },
     trackOps: {
       propagateSelectedSuccess:
         'Mikrotubuly propagované do dalších snímků: {{count}}',
@@ -825,6 +944,10 @@ export default {
         'Není co měnit – následující snímky už tyto tvary mají',
       deleteTrackSuccess: 'Track odstraněn z {{count}} snímků',
       deleteTrackFailed: 'Smazání tracku selhalo',
+      deleteManyFrameSuccess:
+        'Z tohoto snímku odstraněno {{count}} mikrotubulů; zbytek jejich tracků zůstává',
+      deleteManyTrackSuccess:
+        'Ze všech snímků videa odstraněno {{count}} mikrotubulů',
       deleteFrameSuccess:
         'Mikrotubulus odstraněn z tohoto snímku; zbytek tracku zůstává',
       deleteFrameFailed: 'Odstranění mikrotubulu z tohoto snímku selhalo',
@@ -852,6 +975,7 @@ export default {
       slice: 'Rozřezat',
       delete: 'Smazat',
       deletePolygon: 'Smazat polygon',
+      erasePolyline: 'Guma',
       assignNeurite: 'Přiřadit k somě',
       unknown: 'Neznámý',
     },
@@ -879,6 +1003,9 @@ export default {
         'Spuštění modelu přepíše současnou segmentaci. Ruční úpravy polygonů na tomto snímku budou ztraceny.',
       select: 'Vybrat',
       undoTooltip: 'Zpět (Ctrl+Z)',
+      eraserRadius: 'Poloměr gumy',
+      eraserRadiusHint:
+        'Poloměr gumy v pixelech obrázku. Mění se i klávesami [ a ].',
       undo: 'Zpět',
       redoTooltip: 'Znovu (Ctrl+Y)',
       redo: 'Znovu',
@@ -949,6 +1076,8 @@ export default {
       createPolygon: 'Vytvořit nový polygon',
       sliceMode: 'Režim řezání',
       deleteMode: 'Režim mazání',
+      eraserMode: 'Guma (mikrotubuly)',
+      eraserRadius: 'Poloměr gumy: menší / větší',
 
       // Action shortcuts
       save: 'Uložit',
@@ -1073,8 +1202,16 @@ export default {
         dragShape: 'Klikněte na tvar a táhnutím jej přesuňte',
         rigid: 'Přesune se celý tvar — vrcholy si zachovají vzájemné rozestupy',
       },
+      erasePolyline: {
+        dragToErase:
+          'Táhněte přes mikrotubuly — část pod gumou se odstraní; přejetím prostředku se mikrotubul rozdělí na dva',
+        radius: 'Poloměr: posuvník v horní liště nebo klávesy [ a ]',
+        escCancels: 'Esc zruší tah',
+      },
       deletePolygon: {
-        clickToDelete: 'Klikněte na polygon pro jeho smazání',
+        scribbleToDelete:
+          'Klikněte nebo táhněte přes tvary — vše, čeho se tah dotkne, se po puštění tlačítka smaže',
+        escCancelsScribble: 'Esc tah zruší',
       },
       view: {
         selectPolygon: 'Klikněte na polygon pro jeho výběr',
@@ -1094,6 +1231,7 @@ export default {
         editVertices: 'Režim úpravy vrcholů',
         moveShape: 'Režim přesouvání',
         deletePolygon: 'Režim mazání polygonu',
+        erasePolyline: 'Režim gumy',
         view: 'Režim zobrazení',
       },
       shiftIndicator: '⚡ SHIFT: Automatické přidávání bodů',
@@ -1217,12 +1355,6 @@ export default {
     noRecentActivity: 'Žádná nedávná aktivita',
     statistics: 'Statistiky',
     totalImagesProcessed: 'Celkem zpracovaných obrázků',
-    averageProcessingTime: 'Průměrná doba zpracování',
-    fromLastMonth: 'od minulého měsíce',
-    storageUsed: 'Využité úložiště',
-    of: 'z',
-    apiRequests: 'API požadavky',
-    thisMonth: 'tento měsíc',
     recentPublications: 'Nedávné publikace',
     viewAll: 'Zobrazit vše',
     noPublications: 'Zatím žádné publikace',
@@ -1371,6 +1503,7 @@ export default {
     },
     segmentation: {
       deleted: 'Polygon byl smazán',
+      deletedCount: 'Smazáno objektů: {{count}}',
       cannotDeleteVertex:
         'Nelze smazat vrchol - polygon potřebuje alespoň 3 body',
       vertexDeleted: 'Vrchol byl úspěšně smazán',
@@ -1486,6 +1619,10 @@ export default {
     imagesDeleted_other: '{{count}} obrázky smazány',
   },
   export: {
+    lostJob: 'Server o tomto exportu už neví, nejspíš ho přerušil restart.',
+    lostJobRestarted:
+      'Server se restartoval, zatímco export čekal na sledování videí; export byl spuštěn znovu se stejným nastavením.',
+    startAgain: 'Spustit znovu',
     // Neurite-only metric controls.
     neuriteMetrics: {
       title: 'Metriky neuritů',
@@ -1520,7 +1657,9 @@ export default {
       lineReduceMax: 'Maximum',
       minIntensityLabel: 'Min. intenzita trajektorie',
       minIntensityHelp:
-        'Zahodit trajektorie slabší než tolik syrových jednotek intenzity nad vlastním pozadím. Absolutní, takže nezávisí na škálování obrazu — ale není přenosné mezi kanály. Prázdné ponechá vše.',
+        'Zahodit trajektorie slabší než tolik syrových jednotek intenzity nad vlastním pozadím. Absolutní, takže nezávisí na škálování obrazu — ale není přenosné mezi kanály. Prázdné ponechá vše. Platí jen pro automaticky detekované trajektorie: uložené úpravy kymografů se exportují tak, jak byly uloženy.',
+      trackedSelectionNotice:
+        'U sledovaných videí výběr určuje jen to, která videa se exportují; jejich kymografy vždy použijí všechny snímky. Částečně vybráno: {{videos}}.',
     },
     mt: {
       sectionTitle: 'Metriky mikrotubulů',
@@ -1581,6 +1720,8 @@ export default {
     pixelToMicrometerScale: 'Kalibrace pixel na mikrometry',
     scaleDescription:
       'Určete, kolik mikrometrů představuje jeden pixel pro převod měření',
+    scaleMicrotubuleHint:
+      'U videí mikrotubulů se pro každé video použije velikost pixelu uložená v jeho souboru a tato hodnota jen doplní videa, která ji nemají. Hodnota, kterou sem zadáte ručně, ji v tabulkách metrik nahradí u všech videí; kymografy si ponechají vlastní velikost pixelu každého videa.',
     scalePlaceholder: 'např. 0,5 (1 pixel = 0,5 µm)',
     scaleUnit: 'µm/pixel',
     scaleWarning:
@@ -1665,6 +1806,7 @@ export default {
       modelSelection: 'Modely',
       segmentationProcess: 'Segmentace',
       segmentationEditor: 'Editor',
+      kymographs: 'Editor kymografu',
       exportFeatures: 'Export',
       automatedEssays: 'Automatizované eseje',
       segmenter: 'Segmenter',
@@ -1680,7 +1822,7 @@ export default {
       description:
         'SpheroSeg je platforma pro segmentaci a měření mikroskopických snímků a časosběrných videí s pomocí umělé inteligence. Nabízí sedm typů projektů opřených o třináct segmentačních modelů, editor polygonů a polyline, sledování mikrotubulů napříč snímky a dávkový export.',
       developedBy:
-        'Platformu vyvinul Bc. Michal Průšek z Fakulty jaderné a fyzikálně inženýrské ČVUT v Praze pod vedením Ing. Adama Novozámského, Ph.D., ve spolupráci s výzkumníky z Ústavu biochemie a mikrobiologie VŠCHT Praha.',
+        'Platformu vyvinul Ing. Michal Průšek, doktorand Fakulty jaderné a fyzikálně inženýrské ČVUT v Praze a výzkumný pracovník Ústavu teorie informace a automatizace AV ČR (ÚTIA), pod vedením Ing. Adama Novozámského, Ph.D., a prof. Ing. Filipa Šroubka, Ph.D., DSc., ve spolupráci s výzkumníky z Ústavu biochemie a mikrobiologie VŠCHT Praha.',
       addresses:
         'Začalo to obtížnou úlohou vymezit hranice sferoidů v mikroskopii. Dnes platforma pokrývá i rozpadající se sferoidy, testy hojení ran, morfologii spermií, časosběrná videa mikrotubulů, mikrokapsle a kultivované neurony — každý typ s vlastním modelem, měřeními i formátem exportu.',
     },
@@ -1705,7 +1847,7 @@ export default {
         step1: 'Na nástěnce klikněte na „Nový projekt“',
         step2: 'Zadejte název a volitelně popis',
         step3:
-          'Zvolte typ projektu odpovídající vašemu vzorku (viz Typy projektů níže)',
+          'Zvolte typ projektu odpovídající vašemu vzorku — volba je povinná a nic není předvybrané (viz Typy projektů níže)',
         step4: 'Klikněte na „Vytvořit projekt“ a nahrajte data',
       },
     },
@@ -1811,7 +1953,7 @@ export default {
       containers: 'Kontejnery a snímky',
       containerFacts: {
         frames:
-          'Z jednoho nahrání vznikne kontejner a jeden záznam na snímek; snímky se v rozhraní číslují od 1.',
+          'Z jednoho nahrání vznikne kontejner a jeden záznam na snímek; snímky se v rozhraní číslují od 1. Editor kymografu čísluje snímky také od 1, stejně jako počítadlo snímků ve Video editoru, zatímco sloupce start_frame a end_frame v exportu kymografů jsou indexy snímků počítané od 0; smazání snímku posune čísla pozdějších snímků v editoru, tyto indexy však ne.',
         hidden:
           'Samotný kontejner se v galerii nezobrazuje a nikdy se nesegmentuje — segmentují se jen snímky.',
         positions:
@@ -1834,7 +1976,7 @@ export default {
         'Pokud není žádný název kanálu rozpoznatelný, není označen žádný zdroj a použije se první kanál. U mikrotubulů to má následky: model pracuje jen s IRM, takže na fluorescenčním kanálu vytvoří přesvědčivé polyline, pod nimiž ale nic není.',
       windowLevel: 'Zobrazení 16bitových dat',
       windowLevelDescription:
-        'Snímky s vysokou bitovou hloubkou se pro zobrazení mapují posuvníky Min a Max, doplněnými o Jas a Kontrast. Nad nimi je histogram aktivního kanálu na stejné ose jako posuvníky, s vyznačeným oknem, a tlačítko Auto nastaví Min a Max podle aktuálního snímku stejně jako Auto v ImageJ; každý další stisk saturuje víc. Okno je zvlášť pro každý kanál, nikoli sdílené: kanál se při prvním zobrazení automaticky přizpůsobí vlastním datům, poté si drží vaše meze a rozsah jen rozšiřuje, když přijdou jasnější snímky. Nastavení platí po dobu relace; barvy a krytí kanálů se pamatují. Přepínač Vyhlazovat obraz nahoře v kartě Zobrazení při přiblížení prolíná sousední pixely; po vypnutí je každý pixel snímku ostrý čtverec. Tento přepínač si prohlížeč pamatuje a Resetovat ho nemění.',
+        'Snímky s vysokou bitovou hloubkou se pro zobrazení mapují posuvníky Min a Max, doplněnými o Jas a Kontrast. Nad nimi je histogram aktivního kanálu na stejné ose jako posuvníky, s vyznačeným oknem, a tlačítko Auto nastaví Min a Max podle aktuálního snímku stejně jako Auto v ImageJ; každý další stisk saturuje víc. Okno je zvlášť pro každý kanál, nikoli sdílené: kanál se při prvním zobrazení automaticky přizpůsobí vlastním datům, poté si drží vaše meze a rozsah jen rozšiřuje, když přijdou jasnější snímky. Min, Max, Jas a Kontrast si aplikace pamatuje pro každý obrázek (video se počítá jako jeden obrázek) a pro váš účet, bez ukládání: obrázek se otevře tak, jak jste ho naposledy nechali, i po obnovení stránky nebo na jiném počítači. Kanály, na které jste nesáhli, se dál přizpůsobují automaticky, a Resetovat vrátí obrázek k automatickému přizpůsobení. Barvy a krytí kanálů se pamatují také. Přepínač Vyhlazovat obraz nahoře v kartě Zobrazení při přiblížení prolíná sousední pixely; po vypnutí je každý pixel snímku ostrý čtverec. Tento přepínač si prohlížeč pamatuje a Resetovat ho nemění.',
       navigation: 'Pohyb po snímcích',
       keys: {
         step: 'Předchozí / další snímek',
@@ -1848,6 +1990,10 @@ export default {
           'Přidat kanál: dodatečně připojí další kanál k vybraným snímkům, buď jeden obrázek otisknutý na všechny, nebo video párované snímek po snímku.',
         tracking:
           'Sledování napříč snímky proběhne automaticky, jakmile jsou hotové všechny snímky, a dá každému vláknu stabilní identitu i barvu. Předtím se každý snímek segmentovaný ze stránky projektu dekóduje ještě jednou s křivkami obou sousedních snímků, aby se vlákno dělilo ze snímku na snímek stejně; snímek, který jste upravili nebo znovu segmentovali v editoru, zůstane, jak je.',
+        kymographs:
+          'Jakmile má video sledované mikrotubuly, stránka projektu nabídne zobrazení Kymografy a video editor tlačítko Kymografy, které otevře editor kymografu.',
+        flatField:
+          'Oprava nerovnoměrného osvětlení (flat field) při nahrání, volitelná: v dialogu nahrávání zaškrtněte Opravit nerovnoměrné osvětlení a ke každému fluorescenčnímu kanálu přidejte snímek fluorescenčního roztoku. Osvětlení změřené z tohoto snímku dělí intenzity po odečtení pozadí v exportu mikrotubulů i v kymografech, takže vlákno v rohu vyjde stejně jasné jako totéž vlákno uprostřed (bez opravy jsou rohy až asi o 40 % tmavší). Snímek roztoku je nutný, protože surový snímek TIRF vypadá rovnoměrně osvětlený: asi 90 % hodnoty každého pixelu tvoří offset kamery a nerovnoměrnost je jen v několika jednotkách nad ním. Bez referenčního snímku se nic neopravuje; IRM, přidané kanály, statické snímky a videa nahraná jako .mp4 nebo .avi (kódované snímky, ne hodnoty z kamery) se neopravují nikdy. Reference jiné laserové linky, reference příliš tmavá na spolehlivý profil, reference s bublinou nebo okrajem komůrky a přesvícená reference se nepoužijí a karta nahrávání řekne proč.',
       },
     },
 
@@ -2033,7 +2179,7 @@ export default {
     segmentationEditor: {
       title: 'Segmentační editor',
       description:
-        'Místo, kde výsledky kontrolujete a opravujete. Sedm režimů úprav, plné ovládání klávesnicí a panely, které se mění podle typu projektu.',
+        'Místo, kde výsledky kontrolujete a opravujete. Režimy úprav (některé jen v typech projektů, kterým slouží), plné ovládání klávesnicí a panely, které se mění podle typu projektu.',
       editingModes: 'Režimy úprav',
       modes: {
         view: {
@@ -2064,12 +2210,17 @@ export default {
         sliceMode: {
           title: 'Řez (S)',
           description:
-            'Rozdělí tvar čárou zadanou dvěma kliknutími. Funguje na uzavřených polygonech i na polyline.',
+            'Rozdělí tvar čárou zadanou dvěma kliknutími. Funguje na uzavřených polygonech i na polyline. Větší polovina zůstane původním tvarem (i se stopou, pokud ji má); obě poloviny si ponechají, zda jde o obrys, nebo otvor, jeho třídu i typový label.',
+        },
+        erasePolyline: {
+          title: 'Guma (X)',
+          description:
+            'Jen v projektech mikrotubulů. Táhněte přes mikrotubuly: část pod gumou mizí už během tahu a přejetím prostředku se mikrotubul rozdělí na dva — nic není třeba vybírat. Poloměr (v pixelech obrázku) nastavíte posuvníkem v horní liště nebo klávesami [ a ]. Nejdelší kus si ponechá stopu, název a barvu mikrotubulu; ostatní kusy se stanou novými mikrotubuly v tomto snímku. Typový label si ponechají všechny kusy. Sledovaný mikrotubul smazaný celý se odstraní jen z tohoto snímku, a to na serveru, takže to nelze vrátit zpět. Je-li segmentačním zdrojem videa kanál přidaný jako jeden obrázek otištěný na jeho snímky, uložení zkopíruje snímek i do ostatních snímků, které ten obrázek pokrývá, takže se řez projeví i v nich. Esc tah zruší; vše ostatní, co tah udělá, je jeden krok zpět.',
         },
         deletePolygon: {
           title: 'Mazání (D)',
           description:
-            'Kliknutím tvary odstraníte. Režim zůstává aktivní a nic se nepotvrzuje.',
+            'Klikněte nebo táhněte přes tvary: vše, čeho se tah dotkne, vybledne a po puštění tlačítka se smaže. Esc tah zruší. Zpět vrátí tvary bez tracku. Sledované mikrotubuly se mažou na serveru a vrátit nejdou, proto se editor nejdřív jednou za všechny zeptá, zda je odstranit z tohoto snímku, nebo z celého videa. Režim zůstává aktivní.',
         },
       },
       keyFeatures: 'Co editor nabízí',
@@ -2077,7 +2228,7 @@ export default {
         undoRedo:
           'Zpět a Znovu pro geometrii i vlastnosti tvarů. Historie je pro každý snímek zvlášť a při změně snímku se resetuje.',
         saving:
-          'Ukládání na povel: tlačítkem Uložit, klávesou Ctrl+S, nebo automaticky při přechodu na jiný snímek.',
+          'Ukládá se výslovně: tlačítkem Uložit nebo klávesou Ctrl+S. Při odchodu drobečkovou navigací, tlačítkem Kymografy nebo položkou Zobrazit kymograf s neuloženými úpravami se editor zeptá, zda je nejdřív uložit.',
         zoomPan:
           'Přiblížení k ukazateli myši, posun tažením a přizpůsobení snímku klávesou R nebo 0. Obrysy, body i jejich zvýraznění mají na obrazovce od přiblížení 0,7× výše stejnou velikost; při větším oddálení se obrysy ztenčují, aby nezakryly velký snímek zobrazený zmenšeně. Při jakémkoli přiblížení lze snímek posunout tak, aby se kterýkoli jeho okraj dostal až doprostřed zobrazení.',
         polygonManagement:
@@ -2101,6 +2252,8 @@ export default {
         p: 'Nová polyline',
         s: 'Řez',
         d: 'Mazání tvarů',
+        x: 'Guma (projekty mikrotubulů)',
+        brackets: 'Poloměr gumy menší / větší',
         tab: 'Procházení režimů',
         ctrlZ: 'Zpět',
         ctrlY: 'Znovu',
@@ -2124,15 +2277,117 @@ export default {
       },
       saveNote: 'Průběžné automatické ukládání neexistuje.',
       saveNoteText:
-        'Práce se uloží po stisku Uložit nebo Ctrl+S a na pozadí při přechodu na jiný snímek. Kliknutí v drobečkové navigaci odejde okamžitě a uloží na pozadí, takže při rozsáhlejších úpravách stiskněte nejdřív Ctrl+S. U videa smazání sledovaného tvaru a uložení odstraní tvar ze všech snímků.',
+        'Práce se uloží jen po stisku Uložit nebo Ctrl+S, případně volbou „Uložit a odejít“, když se na to zeptá drobečková navigace, tlačítko Kymografy nebo položka Zobrazit kymograf. Přechod na jiný snímek nebo obrázek neukládá — neuložené úpravy aktuálního snímku se zahodí. Pokud se snímek na serveru po otevření změnil (doběhlo trackování nebo ho uložil někdo jiný), uložení se odmítne a nabídne se nové načtení: přepsání by mohlo smazat trackované mikrotubuly na ostatních snímcích. U videa odstranění trackovaného tvaru a uložení odstraní tvar ze všech snímků.',
       typeSpecific: 'Co se mění podle typu projektu',
       typeSpecificList: {
         microtubules:
-          'Mikrotubuly: panel instancí se stabilními barvami podle stopy, vlastní typové štítky, přiřazení celé stopě, propagace a mazání stopy a zobrazení kymografu.',
+          'Mikrotubuly: panel instancí se stabilními barvami podle stopy, vlastní typové štítky, přiřazení celé stopě, propagace do následujících snímků nebo do dalších obrázků projektu, mazání stopy a tlačítko Kymografy, které otevře editor kymografu.',
         sperm:
           'Spermie: panel instancí, kde před kreslením zvolíte aktivní buňku a část, plus přeřazení z kontextové nabídky.',
         disintegration:
           'Rozpadající se sferoidy: husté jádro se vykresluje zeleně. Podíl mimo jádro i index rozpadu se počítají až při exportu.',
+      },
+    },
+
+    kymographs: {
+      title: 'Editor kymografu',
+      description:
+        'Každý sledovaný mikrotubul (jedno trackId) má jeden kymograf: jeden řádek pro každý snímek videa, vzorkovaný podél mikrotubulu. V editoru kymografu opravíte, co detekoval KymoButler, dokreslíte, co přehlédl, a výsledek uložíte; export pak měří to, co jste uložili.',
+      opening: 'Jak ho otevřít',
+      openingList: {
+        projectPage:
+          'Ze stránky projektu: přepněte na Kymografy a klikněte na kartu.',
+        videoEditor:
+          'Z video editoru (režim videa, projekt s mikrotubuly): tlačítko Kymografy otevře vybraný mikrotubul, pokud je sledovaný, jinak první. Tlačítko Video editor v editoru kymografu vás vrátí na snímek řádku, na který jste naposledy ukázali myší, jinak na první snímek mikrotubulu.',
+        contextMenu:
+          'Klikněte pravým tlačítkem na polylajn a zvolte Zobrazit kymograf.',
+        untracked:
+          'Polylajn bez stopy se otevře jen pro čtení: jeho kymograf i detekci si prohlédnete, ale jeho trajektorie nelze uložit. Pokud už stopu má, když se editor otevírá, editor otevře rovnou tuto stopu.',
+        precomputed:
+          'Kymografy se počítají na pozadí, jakmile je video sledované, takže mikrotubul se obvykle otevře rovnou se svým kymografem. Když ještě hotový není, editor ukáže zvětšenou miniaturu mikrotubulu s nápisem Počítám kymograf…, dokud nedorazí celý kymograf. Při výchozí Šířce linie 1 se mikrotubuly těsně před a za otevřeným načtou předem, takže předchozí / další se ukáže hned.',
+      },
+      editing: 'Úpravy trajektorií',
+      editingList: {
+        tools:
+          'Nástroje jsou na liště vlevo od kymografu, stejně jako ve video editoru: V vybírá, P kreslí (kliknutím přidáte bod, dvojklikem nebo Enterem kreslení dokončíte, Esc ho zruší; když začnete na konci vybrané trajektorie, prodloužíte ji odtud), S rozdělí trajektorii stejně jako Rozřezat ve video editoru (klikněte na trajektorii a pak na dva body úsečky přes ni; Esc vrací o krok zpět), J spojí dvě trajektorie, D smaže trajektorii, na kterou kliknete. Tab a Shift+Tab přepínají nástroje, když je fokus na stránce, na kymografu nebo na liště (jinde Tab jako obvykle přesune fokus), a uprostřed kreslení, spojování či řezu nedělají nic; další kliknutí na aktivní nástroj vrátí Výběr. (Do prosince 2026 kreslilo D a spojovalo M.)',
+        vertices:
+          'Vrchol vybrané trajektorie přesunete tažením a smažete kliknutím pravým tlačítkem; Shift+kliknutím na úsek vybrané trajektorie vrchol vložíte.',
+        firstEdit:
+          'První úprava detekované trajektorie ji převede na kotevní body (Ramer–Douglas–Peucker, tolerance 0,5 sloupce) a označí ji jako upravenou (dlouhé čárky); trajektorie, kterou nakreslíte, je ruční (krátké čárky); detekované trajektorie zůstávají plné.',
+        rules:
+          'Každý bod trajektorie leží na pozdějším snímku než bod před ním, body zůstávají na kymografu a trajektorie má vždy aspoň 2 body.',
+        splitMerge:
+          'Spojení napojí dvě trajektorie v bodech, na které kliknete, v libovolném pořadí: dřívější do jejího bodu, pozdější od jejího bodu dál, takže žádný snímek nikdy nenese dva body.',
+        redetect:
+          'Znovu detekovat po potvrzení nahradí všechny trajektorie, a to jako jeden krok, který lze vrátit. Min. intenzita v editoru platí jen pro Znovu detekovat.',
+        metrics:
+          'Tabulka měří vaše trajektorie stejným kódem jako detekované (vyhlazení přes 2,5 snímku, pauza je nejvýše 0,10 sloupce za snímek, běh trvá aspoň 6 snímků) poté, co doplní každý snímek mezi vašimi body lineární interpolací. Používá šířku linie, redukci napříč šířkou a šířku intenzity nastavené v editoru. CSV rychlostí stáhne tato čísla; dokud tabulka ukazuje Aktualizuji…, je tlačítko neaktivní, než se vaše trajektorie znovu změří. Sloupec Kraj ukazuje ← → ↔, když trajektorie dosáhne levého nebo pravého konce kymografu, a ↑ ↓ ↕, když dosáhne prvního nebo posledního snímku (do 5 snímků): její běh pak useklo zorné pole nebo konec záznamu.',
+        display:
+          'Zobrazení v postranním panelu funguje jako ve video editoru: Vyhlazovat obraz, histogram s Auto, Min a Max, Jas, Kontrast a Resetovat. Kymograf se kreslí ve vašem prohlížeči z jeho surových intenzit, v barvě kanálu. Min, Max, Jas a Kontrast si tento prohlížeč pamatuje pro každého uživatele, video a kanál, odděleně od nastavení video editoru, Vyhlazovat obraz pro všechny kymografy; dokud je nezměníte, Min a Max pokrývají celý rozsah intenzit kymografu od nejtmavší po nejsvětlejší, stejně jako ve video editoru. Když server surové intenzity nepošle, Min a Max nejsou k dispozici a Jas, Kontrast a Vyhlazovat obraz působí na obrázek ze serveru.',
+        hide: 'Ikona oka na liště a v sekci Trajektorie (klávesa T) trajektorie skryje, abyste viděli kymograf pod nimi; pruhy změněných snímků zůstanou. Výběr nástroje je znovu zobrazí; Delete, Zpět a Znovu při skrytých trajektoriích nefungují, protože by měnily čáry, které nevidíte. Volbu si pamatuje tento prohlížeč.',
+      },
+      shortcutGroups: {
+        tools: 'Nástroje',
+        actions: 'Úpravy',
+        view: 'Zobrazení',
+        navigation: 'Navigace',
+      },
+      shortcutsList: {
+        select: 'Výběr',
+        draw: 'Kreslit nebo prodloužit trajektorii',
+        split: 'Rozdělit',
+        merge: 'Spojit',
+        deleteTrajectory: 'Smazat vybranou trajektorii',
+        undo: 'Zpět',
+        redo: 'Znovu',
+        save: 'Uložit',
+        finish: 'Dokončit kreslení',
+        cancel: 'Zrušit kreslení, spojování nebo řez',
+        deleteTool: 'Nástroj Smazat',
+        cycleTools: 'Další / předchozí nástroj',
+        zoom: 'Přiblížit / oddálit, přizpůsobit',
+        toggleTrajectories: 'Zobrazit nebo skrýt trajektorie',
+        help: 'Klávesové zkratky',
+        prevNext: 'Předchozí / další mikrotubul',
+      },
+      saving: 'Ukládání a sdílení',
+      savingList: {
+        perChannel:
+          'Trajektorie se ukládají zvlášť pro každé video, mikrotubul a kanál.',
+        shared:
+          'Uložená sada patří projektu: vlastník i každý spolupracovník, který sdílení přijal, vidí a upravuje tutéž sadu.',
+        inFlight:
+          'Uložení uloží ten stav, který jste ukládali. Úprava nebo krok zpět provedený během ukládání zůstane neuložený a druhé uložení počká na první.',
+        conflict:
+          'Pokud stejný kymograf po vašem otevření uložil někdo jiný nebo se mikrotubul ve videu změnil, vaše uložení nebo Přijmout se odmítne a nabídne se nové načtení; nic se nepřepíše.',
+        unsaved:
+          'Přepnutí mikrotubulu, kanálu nebo stránky s neuloženými úpravami se nejdřív zeptá: Uložit a pokračovat, Zahodit změny nebo Zrušit; zeptá se i zavření karty, a to i tehdy, když uložení ještě nedorazilo na server.',
+        revert:
+          'Vrátit na automatické smaže uloženou sadu; kymograf se vrátí k automatické detekci.',
+      },
+      reviewNote: 'Když se segmentace změní',
+      reviewNoteText:
+        'Každé sledování dá každému mikrotubulu nové trackId a může se později samo zopakovat; pokaždé uložené úpravy následují mikrotubul, jehož polylajny jsou shodné aspoň v 90 % snímků. Pokud se jeho geometrie na některých snímcích změnila (počítají se i snímky, kde chyběl), sada se označí Ke kontrole, změněné snímky se zvýrazní a sloupce se přeškálují, když se změnila jeho délka; Přijmout (nebo uložení) to potvrdí. Bez shody se úpravy přesunou do seznamu Osiřelé úpravy, kde je připojíte k mikrotubulu nebo smažete. Pokud se jejich mikrotubul později vrátí (jeho polylajny se obnoví), nelze ho na tom kanálu uložit, dokud k němu úpravy nepřipojíte nebo je nesmažete. Zatímco se video segmentuje nebo sleduje, jsou tam uvedeny i úpravy, jejichž mikrotubul dočasně chybí: připojit je půjde až po dokončení a obvykle svůj mikrotubul najdou samy. Úpravy v seznamu Osiřelé úpravy se nikdy neexportují.',
+      projectPage: 'Kymografy na stránce projektu',
+      projectPageText:
+        'Projekty s mikrotubuly, které mají aspoň jedno sledované video, nabízejí přepínač Snímky / Kymografy. Volba se drží v adrese a pro každý projekt se pamatuje v tomto prohlížeči. Každé video má sekci s počty snímků, mikrotubulů, upravených a ke kontrole a s kartou pro každý mikrotubul, 30 najednou (Zobrazit další přidá dalších 30); kanál se volí jednou pro celý projekt. Mikrotubuly videa se načtou, až se jeho sekce přiblíží k obrazovce, vždy jedno video po druhém; do té doby drží jeho místo šedé zástupné karty. Náhledy se vykreslí na pozadí, když jsou poprvé potřeba, a objeví se bez nového načtení; uložené trajektorie jsou do nich zakreslené.',
+      export: 'Export',
+      exportList: {
+        allTracks:
+          'Export obsahuje každý sledovaný mikrotubul, nejvýše 300 na video (nesledovaná videa: polylajny prvního snímku, který nějaké má, nejvýše 60).',
+        savedSets:
+          'Uložená sada (i ta, která čeká na kontrolu) se exportuje tak, jak je uložená; práh rychlosti 0,01 µm/s a minimální intenzita platí jen pro automatickou detekci. Osiřelé úpravy se neexportují, stejně jako úpravy, jejichž mikrotubul v aktuální segmentaci není (video, které se znovu segmentuje nebo sleduje).',
+        retrack:
+          'Pokud se video během exportu znovu sleduje, mikrotubuly, které změnily identitu, v exportu chybějí, včetně uložených úprav: exportujte znovu.',
+        measurement:
+          'Export měří každou trajektorii, uloženou i detekovanou, při šířce intenzity 5 se šířkou linie a redukcí z dialogu; tabulka v editoru používá nastavení editoru.',
+        setChannels:
+          'Kanál exportovaný jen proto, že na něm byla uložena sada, uvádí jen mikrotubuly, které tam sadu mají.',
+        columns:
+          'Nové sloupce: trackId, source (auto, edited, manual) a set_status (auto, saved, needs_review); start_frame a end_frame jsou skutečná čísla snímků počítaná od 0.',
+        frameSelection:
+          'U sledovaných videí výběr snímků určuje jen to, která videa se exportují; jejich kymografy vždy použijí všechny snímky. Profily intenzity výběr dodrží.',
+        snr: 'SNR se nyní čte podél každé trajektorie v jejím vlastním subpixelovém sloupci, u detekovaných i uložených trajektorií stejně, takže není srovnatelné s exporty z doby před touto změnou.',
       },
     },
 
@@ -2141,6 +2396,8 @@ export default {
       title: 'Export',
       description:
         'Exporty běží na pozadí a po dokončení se samy stáhnou. Na uživatele běží vždy jen jeden; výsledkem je jediný ZIP.',
+      trackingWait:
+        'Videa mikrotubulů a filopodií se sledují napříč snímky, jakmile je segmentovaný jejich poslední snímek; u dlouhého videa to trvá minuty. Jakmile je segmentovaný kterýkoli jeho snímek, export, který video zahrnuje, počká, až jeho sledování skončí, a řádek s průběhem to oznámí; po dvou hodinách skončí a požádá o nový export. Stránka projektu tato videa po dobu čekání vypisuje. Video, jehož sledování selhalo, se exportuje bez ID stop (a u mikrotubulů bez rychlostí růstu) a export to oznámí.',
       packageContents: 'Co balíček obsahuje',
       contents: {
         originalImages: {
@@ -2186,7 +2443,7 @@ export default {
         sperm:
           'Sperm Metrics — délka hlavičky, krčku, bičíku a celková, jeden řádek na buňku. Každý snímek se přepočítá vlastní velikostí pixelu (sloupec Pixel Size): z JPEGu nebo TIFFu Olympus cellSens se přečte při nahrání a hodnota zadaná při exportu platí pro snímky bez ní',
         microtubules:
-          'Microtubule Metrics + Channel Totals — délka a intenzita po kanálech, jeden řádek na snímek, vlákno a kanál',
+          'Microtubule Metrics + Channel Totals + Track Growth — délka, intenzita po kanálech a u videí změna od předchozího pozorování téže mikrotubuly (px/snímek a µm/min), jeden řádek na snímek, vlákno a kanál; Track Growth dává každé sledované mikrotubule rychlost růstu, přímku proloženou její délkou v čase (µm/min, s R² a robustním odhadem)',
         microcapsule:
           'Microcapsule Metrics + Summary — jeden řádek na celou kapsli; kapsle useknuté okrajem se vynechávají',
         neurite:
@@ -2208,6 +2465,9 @@ export default {
       exportNote: 'Neúspěch dílčí fáze export nezruší.',
       exportNoteText:
         'Volitelné fáze skončí jen varováním a zbytek balíčku se vytvoří. U intenzit mikrotubulů se navíc omezený běh zapíše přímo do balíčku, do metrics_status.json a do záhlaví průvodce metrikami — než se na list spolehnete, podívejte se tam.',
+      flatFieldNote: 'Intenzity opravené na nerovnoměrné osvětlení',
+      flatFieldNoteText:
+        'Pokud bylo video nahráno s referenčním snímkem fluorescenčního roztoku, jsou signalMinusBackground v listu Microtubule Metrics a intensity_minus_background v listech trajektorií a úseků kymografu vyděleny změřeným osvětlením. Sloupec flatFieldProfile (v listech kymografu flat_field_profile) uvádí použitý profil a tam, kde se nic neopravovalo, je prázdný. Surové hodnoty pásu a pozadí se nemění nikdy.',
     },
 
     // Automatizované eseje
@@ -2220,22 +2480,30 @@ export default {
         step1: 'Otevřete Automatizované eseje v nabídce pod svým profilem',
         step2:
           'Přetáhněte složku se soubory .nd2 na stránku, nebo použijte tlačítko pro výběr složky',
+        channels:
+          'Pokud má složka otázky ke svým kanálům, okno se na ně zeptá hned po nahrání; dokud neodpovíte, nic se nespustí. Složka bez otázek se spustí hned. Když server kanály zatím přečíst nedokáže, karta úlohy to uvede a běh se spustí sám, nebo karta nabídne otázky, jakmile to půjde',
         step3:
           'Vyčkejte — úlohy běží po jedné a seznam se sám obnovuje, dokud něco běží',
         step4:
-          'Stáhněte ZIP, nebo tlačítkem Spustit znovu zpracujte tytéž soubory bez opětovného nahrávání',
+          'Stáhněte ZIP, nebo tlačítkem Spustit znovu zpracujte tytéž soubory bez opětovného nahrávání. Spustit znovu nejdřív složku načte s odpověďmi, které úloha už má; když se nic dalšího neptá, běh se hned spustí, jinak se zeptá na kartě úlohy, a pokud dřívější odpovědi už nesedí, řekne proč',
       },
       results: 'Co dostanete zpět',
       resultsList: {
-        csv: 'results.csv — jeden řádek na mikrotubulus s délkou, intenzitou podél něj a jeho pozadím. Je-li fluorescenční kanál krátká časová série, má každý mikrotubulus jeden řádek na snímek (sloupec tirf_frame)',
+        csv: 'results.csv — jeden řádek na mikrotubulus hlavního kanálu s délkou, intenzitou podél něj a jeho pozadím. Je-li fluorescenční kanál krátká časová série, má každý mikrotubulus jeden řádek na snímek (sloupec tirf_frame). Sloupce 34–36 uvádějí kanál, ze kterého se četla intenzita, jeho kanál roztoku a soubor tohoto kanálu',
         failures:
           'failures.csv — každá jamka či pozice, kterou nešlo zpracovat, a proč. Zapisuje se vždy, i když je prázdný',
         focus:
           'focus_qc.csv — jeden řádek na pozici se skóre rozostření pro segmentovaný a měřený kanál. Stejný verdikt nese i results.csv u každého vlákna',
         overlays:
-          'Dva překryvné obrázky na pozici: jeden kontroluje segmentaci proti jejímu vlastnímu vstupu, druhý měřený pás proti signálu',
+          'Překryvné obrázky pro každou pozici: jeden kontroluje segmentaci proti jejímu vlastnímu vstupu a pro každý měřený kanál jeden kontroluje měřený pás proti signálu',
         annotations:
           'Soubor JSON pro každou pozici s vytrasovanými osami vláken a jejich délkami',
+        perChannel:
+          'results_<KEY>.csv — další tabulka pro každý další měřený kanál, např. results_TIRF_640.csv pro TIRF 640, se stejnými řádky ve stejném pořadí jako results.csv. Každý kanál se čte podél týchž vytrasovaných vláken a bere kanál roztoku své vlastní vlnové délky; jeho skóre rozostření jsou ve focus_qc_<KEY>.csv',
+        wells:
+          'wells.csv — jeden řádek na každé nahrání jamky: její soubory, pozice a snímky, kanál, který jí chybí, a proč se neměřila, pokud se neměřila',
+        runSettings:
+          'run_settings.json — co o běhu rozhodlo: role každého kanálu a kdo ji určil, která tabulka obsahuje který kanál, a všechna upozornění zobrazená na kartě',
       },
       focusNote:
         'Příznak rozostření je pouze informativní — nic se nezahazuje.',
@@ -2243,10 +2511,17 @@ export default {
         'Měří, jakou část snímku zabírá struktura zřetelně nad šumem, takže hustě pokryté pole může projít i rozostřené; chybuje směrem k zachování dat, ne k jejich zahození. Prahy byly odvozeny z jediného snímání, takže jiná expozice či kamera se ve sloupci reason ohlásí jako out_of_calibration — to je poznámka o prahu, ne o vašem snímku.',
       channelNote: 'Segmentuje se IRM, měří se fluorescence.',
       channelNoteText:
-        'Model byl trénován na IRM, takže vlákna se trasují tam a fluorescenční kanál se čte jen podél těchto tras. Jamka bez kanálu IRM se ohlásí jako chyba, místo aby se segmentovala z něčeho jiného. Jamka může být jeden soubor se všemi třemi kanály, nebo jeden soubor na kanál — ty se spárují podle označení jamky v názvech souborů.',
+        'Model byl trénován na IRM, takže vlákna se trasují tam a každý fluorescenční kanál se čte podél těchto tras. K čemu kanál slouží, se určí z jeho názvu, ověřeného proti optické konfiguraci a světelné cestě mikroskopu; pořadí kanálů ani souborů nerozhoduje. Když to všechno nerozhodne, stránka se hned po nahrání zeptá, dřív než se cokoli spustí: na roli kanálu (název jako New, nebo TIRF 488 nahraný světelnou cestou IRM), na to, který kanál patří do results.csv, který kanál roztoku patří k měřenému kanálu, který záznam jamky nahrané dvakrát platí a zda se má změřit jamka, které nějaký kanál chybí. Má-li běh vlastní výchozí volbu (nejnižší vlnovou délku pro results.csv, žádný kanál roztoku), je předvybraná a označená jako návrh. Odpovědi se uloží k úloze a každé další spuštění je použije, dokud je složka přijímá; Odpovědět později nechá úlohu čekat. Jamku bez kanálu IRM nebo bez hlavního kanálu lze jen vynechat, protože z ní nejde nic změřit: stránka nabídne jen to a karta běhu vyjmenuje každou jamku, kterou odpověď vynechala. Běh, na který se nikdo neptal (například když volby při nahrání kanály pojmenovaly), takovou jamku ohlásí jako nezměřenou, místo aby ji segmentoval z něčeho jiného. Jamka může být jeden soubor se všemi kanály, nebo jeden soubor na kanál — ty se spárují podle označení jamky v názvech souborů.',
+      mainChannelNote:
+        'Je-li fluorescenčních kanálů víc, zvolíte, který bude v results.csv.',
+      mainChannelNoteText:
+        'Měří se každý fluorescenční kanál, každý do vlastní tabulky. results.csv, tabulka, kterou čtou dosavadní skripty, obsahuje kanál, který zvolíte po nahrání; předvybraná je nejnižší vlnová délka (TIRF 488 před TIRF 640) a karta běhu uvádí, který kanál to je. Kanál roztoku jiné vlnové délky dostane měřený kanál jen vaší odpovědí: když složka kanály roztoku má, ale žádný jeho vlnové délky, stránka se zeptá, který k němu patří, s návrhem „žádný“. Bez něj zůstane jeho sloupec roztoku prázdný a karta to uvádí.',
       retentionNote: 'Nahrané soubory se uklidí, výsledky ne.',
       retentionNoteText:
-        'Vstupní soubory se smažou, jakmile běh čistě doběhne, a při potížích se drží týden — což je právě ten běh, který budete chtít zopakovat. Výsledek zůstává, dokud úlohu nesmažete.',
+        'Vstupní soubory zůstávají 30 dní po každém běhu, takže lze každý běh zopakovat bez nového nahrávání. Běh je drží, dokud ho nesmažete, když v něm zůstal nahraný kanál nezměřený, když se zastavil kvůli kanálu bez role, nebo když nezměřil některou jamku, ať už z jakéhokoli důvodu. Výsledek zůstává, dokud úlohu nesmažete. Úloha, která čeká na odpovědi ke kanálům, drží soubory stejných 30 dní, počítáno od nahrání nebo poslední odpovědi; když zůstane bez odpovědi, vyprší a složku je třeba nahrát znovu.',
+      flatFieldNote: 'Nerovnoměrné osvětlení se ve výchozím stavu opravuje.',
+      flatFieldNoteText:
+        'Pole TIRF je na okrajích tmavší, a proto běh změří osvětlení z vlastního kanálu roztoku a vydělí jím signal_minus_background a net_mean_intensity; sloupec flat_field_profile uvádí použitý profil a všechny ostatní sloupce zůstávají surové. Kanál bez použitelného kanálu roztoku zůstane neopravený a karta běhu to uvede. Když na stránce nahrávání vypnete Opravit nerovnoměrné osvětlení, dostanete prosté rozdíly; Spustit znovu volbu zachová.',
     },
 
     // Segmenter
@@ -2392,7 +2667,7 @@ export default {
         lostEdits: {
           symptom: 'Úpravy zmizely',
           cause:
-            'Opětovná segmentace nahradí segmentaci snímku a kliknutí v drobečkové navigaci odejde dřív, než uložení na pozadí nutně doběhne. Před odchodem stiskněte Ctrl+S.',
+            'Přechod na jiný snímek nebo obrázek neukládá a opětovná segmentace nahradí segmentaci snímku. Než přejdete dál, stiskněte Ctrl+S. Pokud bylo uložení odmítnuto, protože se snímek na serveru změnil, načtěte snímek znovu a úpravu zopakujte.',
         },
       },
       helpNote: 'Pořád nic?',
@@ -2677,6 +2952,9 @@ export default {
     disconnected: 'Odpojeno od aktualizací v reálném čase',
   },
   contextMenu: {
+    propagateToImages: 'Propagovat do dalších obrázků…',
+    propagateSelectedToImages:
+      'Propagovat vybrané ({{count}}) do dalších obrázků…',
     propagateSelectedTracks: 'Propagovat vybrané mikrotubuly ({{count}})',
     confirmPropagateSelected: 'Propagovat vybrané mikrotubuly ({{count}})?',
     propagateSelectedDescription:
@@ -2889,6 +3167,50 @@ export default {
       loading: 'Načítání...',
     },
   },
+  filopodiaTracks: {
+    title: 'Tracky',
+    resetHint: 'Obnovit výchozí zobrazení tracků',
+    trails: 'Stopy',
+    tail: 'Snímků zpět',
+    head: 'Snímků dopředu',
+    width: 'Šířka stopy',
+    hideEnded: 'Skrýt stopy ukončených tracků',
+    anchor: 'Sledovat',
+    anchorTip: 'Špičku',
+    anchorMiddle: 'Střed',
+    numbers: 'Čísla tracků',
+    fill: 'Výplň obrysu',
+    colorBy: 'Barvit podle',
+    colorTrack: 'Tracku',
+    colorLength: 'Délky',
+    colorDuration: 'Trvání',
+    frames: '{{count}} sn.',
+    minFrames: 'Nejkratší track (snímky)',
+    onlySelected: 'Jen vybraný track',
+    loadFailed: 'Tracky se nepodařilo načíst.',
+    refreshFailed:
+      'Tracky se nepodařilo znovu načíst. Zobrazuje se jejich poslední známý stav.',
+    empty:
+      'Zatím žádné tracky. Objeví se, až budou segmentované všechny snímky a doběhne trackování videa.',
+    sort: 'Řadit podle',
+    sortNumber: 'Čísla',
+    sortStart: 'Prvního snímku',
+    sortDuration: 'Trvání',
+    sortLength: 'Průměrné délky',
+    rowHint:
+      '{{id}}, snímky {{from}}–{{to}}. Kliknutím ho vyberete, kliknutím do časové osy přejdete na daný snímek.',
+    untracked: 'Obrysů bez tracku v tomto videu: {{count}}.',
+    selected: 'Track {{number}}',
+    goFirst: 'Přejít na jeho první snímek',
+    goLast: 'Přejít na jeho poslední snímek',
+    deselect: 'Zrušit výběr',
+    detailFrames: 'Snímky',
+    detailMissing: 'Chybějící snímky',
+    detailLength: 'Průměrná délka (min–max)',
+    detailNow: 'Délka na tomto snímku',
+    estimate:
+      'Délky jsou odhad z uložených obrysů pro prohlížení. Pro měření použijte export.',
+  },
   microtubule: {
     instancePanel: 'Instance mikrotubulů',
     instance: 'Mikrotubulus',
@@ -2985,25 +3307,15 @@ export default {
     kymograph: {
       title: 'Kymograf',
       sourceChannel: 'Zdrojový kanál',
-      tracked: '🔗 Sledováno napříč snímky',
-      untracked: '⚠ Statická čára (bez sledování)',
       computing: 'Počítám kymograf…',
       downloadPng: 'PNG',
-      downloadCsv: 'CSV',
       showKymograph: 'Zobrazit kymograf',
       axisTime: 'Čas (snímky)',
       axisAlong: 'Podél mikrotubule (px) →',
       zoomIn: 'Přiblížit',
       zoomOut: 'Oddálit',
       fit: 'Přizpůsobit',
-      zoomHint: 'táhni pro posun · kolečko pro zoom',
       empty: 'Kymograf nelze spočítat.',
-      velocityAnalysis: 'Analýza rychlosti',
-      velocityHint:
-        'Najde pohybující se částice a jejich rychlosti. Znovu čte každý snímek, takže čekání zhruba zdvojnásobí.',
-      velocityIdle:
-        'Analýza rychlosti je vypnutá — bez ní se kymograf načte rychleji.',
-      analyseVelocities: 'Spustit analýzu rychlosti',
       velocityComputing: 'Analyzuji rychlosti…',
       widthLabel: 'Šířka intenzity',
       widthHint:
@@ -3033,6 +3345,12 @@ export default {
         right: 'Dosahuje pravého konce (pokračuje za mikrotubuli)',
         both: 'Dosahuje obou konců',
         none: 'Zůstává v rámci mikrotubule',
+      },
+      timeEdge: {
+        first: 'Dosahuje prvního snímku (mohla začít už před záznamem)',
+        last: 'Dosahuje posledního snímku (může pokračovat i po konci záznamu)',
+        both: 'Dosahuje prvního i posledního snímku',
+        none: 'Začíná i končí během záznamu',
       },
       noBlobs: 'Nedetekovány žádné pohyblivé částice',
       velocityFailed: 'Detekce rychlosti selhala.',
@@ -3117,9 +3435,15 @@ export default {
   automatedEssays: {
     rerun: 'Spustit znovu',
     rerunHint:
-      'Spustí tuto složku znovu ze souborů, které už jsou na serveru — není potřeba nic nahrávat.',
+      'Spustí tuto složku znovu ze souborů, které už jsou na serveru — není potřeba nic nahrávat. Nahrané soubory zůstávají 30 dní po běhu a také tak dlouho, dokud není změřený některý nahraný kanál nebo některá jamka, nebo některý kanál nemá roli.',
     rerunStarted: 'Běh byl znovu zařazen do fronty.',
     rerunFailed: 'Běh se nepodařilo spustit znovu.',
+    rerunNotMeasurable:
+      'Tuto složku nelze změřit, a tak se nic nespustilo; důvod je uvedený na její kartě.',
+    rerunUnavailable:
+      'Analytická služba teď složku nedokázala načíst, takže se nic nespustilo a běh zůstal beze změny. Zkuste to později.',
+    rerunInputGone:
+      'Nahrané soubory už nejsou uložené, takže tuto složku nelze spustit znovu. Pro změření ji nahrajte znovu.',
     rerunConfirm:
       'Spustit tuto složku znovu? Použijí se soubory, které už jsou na serveru.',
     rerunConfirmReplace:
@@ -3135,6 +3459,9 @@ export default {
     filesSelected: 'Vybráno {{count}} souborů .nd2',
     clear: 'Vymazat',
     uploadAndProcess: 'Nahrát a zpracovat',
+    flatField: 'Opravit nerovnoměrné osvětlení (flat field)',
+    flatFieldHint:
+      'Ze snímků roztoku daného kanálu změří, jak silně je osvětlené každé místo zorného pole, a intenzity po odečtení pozadí tímto profilem vydělí. Mikrotubulus v rohu pak má stejnou hodnotu jako ve středu. Surové sloupce intenzit zůstávají beze změny; kanál bez snímků roztoku se neopravuje.',
     uploading: 'Nahrávání… {{percent}} %',
     jobStarted: 'Nahrávání dokončeno — zpracování zahájeno',
     uploadFailed: 'Nahrávání selhalo',
@@ -3151,15 +3478,447 @@ export default {
       'Společné GPU bylo po celou dobu čekání obsazené, takže běh proběhl na CPU a trval déle. Nic není rozbité, není třeba to hlásit.',
     download: 'Stáhnout',
     delete: 'Smazat',
+    deleteConfirm: 'Smazat tento běh i jeho nahraná data? Nejde to vrátit.',
+    deleteConfirmKept:
+      'Běh nezměřil některý nahraný kanál nebo jamku a tato data jsou jejich jediná kopie.',
+    deleteConfirmZip:
+      'Smaže se i archiv s výsledky; pokud ho chcete zachovat, nejdřív si ho stáhněte.',
     deleteFailed: 'Úlohu se nepodařilo smazat',
     noNd2Found: 'V dané složce nebyly nalezeny žádné záznamy .nd2',
     someIgnored:
       'Použije se {{kept}} z {{total}} souborů (zpracují se jen .nd2)',
+    tooManyFiles:
+      'Vybráno {{count}} souborů, ale najednou lze nahrát nejvýše {{max}}. Nahrajte složku po částech.',
+    answerChannels: 'Odpovědět',
+    awaitingChannels:
+      'Složka potřebuje odpovědi na otázky ke svým kanálům, než se dá změřit. Dokud neodpovíte, nic se nespustí.',
+    stoppedForChannels:
+      'Běh se zastavil, protože složka potřebuje odpovědi na otázky ke svým kanálům. Po odpovědi se spustí; nahrané soubory jsou stále uložené.',
+    channelsAsked:
+      'Nahrávání dokončeno — odpovězte na otázky ke kanálům složky a běh se spustí.',
+    notMeasurable:
+      'Nahrávání dokončeno, ale tuto složku nejde změřit; proč, uvádí její karta.',
+    channelsPending:
+      'Nahráno — server zatím nedokázal přečíst kanály složky. Zkouší to dál a pak běh spustí sám, nebo se vás zeptá na kartě úlohy.',
+    awaitingChannelsPending:
+      'Čeká se, až server přečte kanály složky. Běh se pak spustí sám, nebo se vás zeptá tady.',
+    channelsChanged:
+      'Otázky k této složce se od jejího posledního běhu změnily (analýza byla aktualizována). Odpovězte na nové otázky a složka poběží znovu; dokud neodpovíte, nic se nespustí.',
+    rerunChannelsAsked:
+      'Nic se nespustilo: složka se teď ptá na své kanály. Odpovězte a poběží znovu.',
+    notice: {
+      unmeasured:
+        'Kanál {{channel}} je nahraný, ale neměřil se. Surová data zůstanou, dokud běh nesmažete.',
+      noSolution:
+        'Ke kanálu {{channel}} není signál v roztoku, sloupec je prázdný, takže jeho intenzity nejde opravit na nerovnoměrné osvětlení.',
+      focusUncalibrated:
+        '{{channel}}: kontrola ostrosti není pro tento kanál kalibrovaná, jen skóre.',
+      saturated: '{{channel}}: {{p}} % pixelů pod mikrotubuly je přesvícených.',
+      noMicrotubules: 'Jamky bez mikrotubulů ({{count}}): {{wells}}.',
+      layoutRefused:
+        'Kanály bez role ({{count}}): {{channels}}. Než se složka dá změřit, musí roli dostat. Nic se neměřilo, surová data zůstávají.',
+      mainChannel:
+        'results.csv obsahuje {{channel}} ({{rule}}). Každý další měřený kanál má vlastní tabulku.',
+      wellsNotMeasured:
+        'Neměřeno, {{reason}}: {{wells}}. Surová data zůstanou, dokud běh nesmažete.',
+      flatField:
+        '{{channel}}: intenzity jsou opravené na nerovnoměrné osvětlení podle {{solution}} (počet snímků: {{count}}, rohy mají {{corner}} % jasu středu, profil {{profile}}).',
+      flatNotApplied:
+        '{{channel}}: intenzity nejsou opravené na nerovnoměrné osvětlení, {{reason}}.',
+      wellsSkipped:
+        'Jamky vynechané podle vaší odpovědi ({{count}}): {{wells}}.',
+      answerNoLongerApplies:
+        'Dřívější odpověď se nepoužila, protože se na ni složka už neptá: {{reason}}.',
+    },
+    noticeRule: {
+      lowestWavelength: 'nejnižší vlnová délka, bez dotazu',
+      answer: 'vaše volba',
+      memory: 'zapamatováno z dřívější složky',
+      onlyMeasurable: 'jediný měřený kanál, který měřené jamky mají',
+    },
+    wellReason: {
+      recordedTwice: 'nahráno dvakrát a nikdo nevybral, který záznam platí',
+      missingPart: 'chybí {{channels}}, které ostatní jamky mají',
+      filesDoNotFit:
+        'soubory nejdou složit do jednoho záznamu nebo mají jiné pozice či jinou velikost snímku',
+      untimed:
+        'nahráno vícekrát a soubory nejdou spárovat podle času pořízení (použitelný čas chybí v {{files}})',
+      framesDiffer: 'měřené kanály mají různý počet snímků',
+      unreadable: 'soubor nejde přečíst, nebo soubory neukazují stejná místa',
+      segmentationFailed: 'segmentace selhala na všech pozicích',
+      other: 'z jiného důvodu',
+    },
+    flatReason: {
+      noSolution: 'chybí kanál roztoku',
+      weakSolution:
+        'snímky roztoku jsou na spolehlivý profil příliš tmavé: malá chyba offsetu kamery by ho zkreslila',
+      badFit: 'ze snímků roztoku nevyšel použitelný profil osvětlení',
+      notSmooth: 'snímky roztoku nejsou hladké (bublina, okraj nebo nečistota)',
+      saturated: 'snímky roztoku jsou saturované (přeexponované)',
+      offsetMismatch: 'snímky roztoku byly pořízeny s jiným nastavením kamery',
+      otherLine:
+        'kanál roztoku, který k němu byl zvolen, nenese v názvu stejnou laserovou linku',
+      other: 'snímky roztoku nešlo použít',
+    },
+    answerReason: {
+      roleByRule:
+        'role kanálu {{target}}, odpověď „{{answer}}“; roli teď určují pravidla',
+      oneMainChannel:
+        'hlavní kanál, odpověď „{{answer}}“; jediný měřený kanál, který měřené jamky mají, je teď {{main}}',
+      partnerByRule:
+        'kanál roztoku ke kanálu {{target}}, odpověď „{{answer}}“; pravidla k němu teď přiřazují {{solution}}',
+      noPartner:
+        'kanál roztoku ke kanálu {{target}}, odpověď „{{answer}}“; podle pravidel teď žádný nemá',
+      notMeasured:
+        'kanál roztoku ke kanálu {{target}}, odpověď „{{answer}}“; {{target}} se už neměří',
+      wellComplete:
+        'jamka {{target}}, odpověď „{{answer}}“; už jí nechybí žádný kanál, který běh čte, takže se nevynechává',
+      wellRefused:
+        'jamka {{target}}, odpověď „{{answer}}“; jamku nelze změřit (viz řádek o neměřených jamkách)',
+      notAsked: '{{question}} {{target}}, odpověď „{{answer}}“',
+    },
+    channels: {
+      title: 'Kanály složky {{name}}',
+      titleUnnamed: 'Kanály nahrané složky',
+      intro:
+        'Odpovězte na otázky ke kanálům složky. Běh se spustí, jakmile nezbude nic k zodpovězení; do té doby se nic neměří.',
+      nextRound:
+        'Vaše odpovědi vyřešily předchozí otázky; tyto z nich vyplývají.',
+      loading: 'Čte se složka…',
+      colChannel: 'Kanál',
+      colRole: 'Role',
+      roleOpen: 'čeká na odpověď',
+      role: {
+        trace: 'trasování (hledají se na něm mikrotubuly)',
+        measure: 'měření (intenzita pod mikrotubuly)',
+        solution: 'roztok (signál v roztoku)',
+        skip: 'vynechat (nepoužije se)',
+      },
+      by: {
+        rule: 'podle názvu',
+        user: 'vaše odpověď',
+        memory: 'zapamatováno',
+        default: 'výchozí',
+      },
+      reason: {
+        unknown: 'z názvu není poznat, co to je',
+        two_roles: 'název uvádí víc než jednu roli',
+        conflict_config: 'název a optická konfigurace si odporují',
+        conflict_light: 'název a světelná cesta si odporují',
+        conflict_wavelength: 'název a excitační vlnová délka si odporují',
+        two_trace: 'na trasovací kanál vypadá víc než jeden kanál',
+        no_trace: 'žádný kanál nebyl rozpoznán jako trasovací',
+        twice_in_file:
+          'je v jednom souboru nahraný dvakrát, takže ho lze jen vynechat',
+        only_refused_wells:
+          'mají ho jen jamky, jejichž soubory nejdou přečíst nebo složit do jednoho záznamu, takže ho žádná měřená jamka nemá a lze ho jen vynechat',
+        other: 'jeho role není jasná',
+      },
+      q1: 'Co je {{name}}?',
+      q2: 'Který kanál patří do results.csv? Každý další měřený kanál dostane vlastní tabulku.',
+      q3: 'Který kanál roztoku patří ke kanálu {{channel}}?',
+      q3None: 'žádný (sloupec roztoku zůstane prázdný)',
+      q5: 'Jamka {{well}} je nahraná víckrát. Který záznam platí?',
+      q5Recording: 'záznam {{n}}',
+      q5Both: 'oba',
+      q5Detail: '{{time}} · pozice: {{positions}} · {{files}}',
+      timeUnknown: 'čas nezaznamenán',
+      q6: 'Jamce {{well}} chybí {{channels}}.',
+      q6Measure: 'změřit, co má',
+      q6Skip: 'jamku neměřit',
+      q6TraceMissing:
+        'Jamka nemá kanál, na kterém se hledají mikrotubuly, takže ji lze jen vynechat.',
+      q6MainMissing:
+        'Jamka nemá {{channel}}, hlavní kanál (ten v results.csv), takže ji lze jen vynechat.',
+      allWells: 'Všech {{count}} jamek:',
+      suggested: {
+        lowestWavelength: 'návrh: nejnižší vlnová délka',
+        noSolution: 'návrh: bez kanálu roztoku',
+        other: 'návrh',
+      },
+      submit: 'Odeslat odpovědi',
+      later: 'Odpovědět později',
+      started: 'Odpovědi uloženy — běh se spustil.',
+      invalid: 'Tyto odpovědi ke složce nesedí:',
+      failed: 'Odpovědi se nepodařilo uložit. Zkuste to znovu.',
+      unavailable:
+        'Složku teď nejde přečíst. Zkuste to později; úloha dál čeká.',
+      inputGone:
+        'Nahrané soubory už nejsou uložené, takže na otázky nejde odpovědět.',
+      changed:
+        'Úloha se mezitím změnila. Zavřete toto okno a otevřete ho znovu.',
+      questionsChanged:
+        'Otázky k této složce se od chvíle, kdy byly položeny, změnily (analýza byla aktualizována). Odpovězte prosím na nové:',
+      nothingToAsk:
+        'Běh se zastavil kvůli otázkám ke kanálům, ale složka po novém načtení žádné neklade. Spusťte ho znovu: běh složku načte nanovo.',
+      answersIgnored:
+        'Analytická služba převzala běh bez vašich odpovědí (je starší než otázky ke kanálům), proto je úloha označená jako neúspěšná. Spusťte ji znovu, až bude služba aktualizovaná.',
+      startedNoQuestions:
+        'Server přečetl kanály složky: není potřeba nic odpovídat a běh se spustil.',
+    },
+    error: {
+      emptyOutput:
+        'Běh skončil, aniž by v results.csv bylo cokoli změřeno, takže se nic nezabalilo. Spusťte ho znovu — nahrané soubory jsou stále uložené.',
+      channelsExpired:
+        'Na otázky ke kanálům této složky nikdo neodpověděl dřív, než vypršely její nahrané soubory, a ty byly smazány. Chcete-li ji změřit, nahrajte složku znovu.',
+      channelsUnread:
+        'Server nedokázal 6 hodin přečíst kanály této složky, takže se nic nespustilo. Zkuste to znovu tlačítkem Spustit znovu; nahrané soubory jsou stále uložené.',
+      answersIgnored:
+        'Analytická služba převzala tento běh bez vašich odpovědí ke kanálům (je starší než otázky), takže se jeho výsledek nepoužije. Spusťte ho znovu, až bude služba aktualizovaná.',
+    },
     status: {
       queued: 'Ve frontě',
       running: 'Zpracovává se',
       completed: 'Dokončeno',
       failed: 'Selhalo',
+      awaiting_channels: 'Čeká na odpovědi',
+      readingChannels: 'Čte kanály',
+    },
+  },
+  kymographEditor: {
+    openFromVideoEditor: 'Kymografy',
+    viewer: {
+      panHint:
+        'Kolečkem přiblížíte · posunete tažením prázdného místa (nástroj Vybrat) nebo prostředním tlačítkem',
+    },
+    source: {
+      auto: 'Automaticky',
+      edited: 'Upraveno',
+      manual: 'Ručně',
+    },
+    overlay: {
+      trajectoryTitle: 'Trajektorie {{n}} ({{source}})',
+      changedFrame: 'Mikrotubulus se na tomto snímku změnil',
+      extendFromEnd: 'Kliknutím trajektorii od tohoto konce prodloužíte',
+    },
+    metrics: {
+      title: 'Metriky',
+      colSource: 'Zdroj',
+      pending: 'Aktualizuji…',
+      unmeasured: 'Nezměřeno: na současných snímcích leží méně než 2 body.',
+      empty: 'Na tomto kymografu nejsou žádné trajektorie.',
+    },
+    trackList: {
+      empty:
+        'Toto video nemá žádné sledované mikrotubuly. Nesledovaný zobrazíte příkazem „Zobrazit kymograf“ na polylajnu ve video editoru.',
+      edited: 'Upraveno',
+      needsReview: 'Ke kontrole',
+      frames: 'Snímky {{first}}–{{last}}',
+      untracked: 'Nesledovaný polylajn · snímek {{frame}}',
+      untrackedNoFrame: 'Nesledovaný polylajn',
+      orphansTitle: 'Osiřelé úpravy',
+      orphansHint:
+        'Tyto uložené trajektorie ztratily svůj mikrotubulus, když bylo video znovu sledováno. Připojte je k otevřenému mikrotubulu, nebo je smažte. Neexportují se.',
+      orphanSummary:
+        '{{channel}} · trajektorie: {{count}} · od snímku {{frame}}',
+      orphanSummaryFrameDeleted:
+        '{{channel}} · trajektorie: {{count}} · od smazaného snímku',
+      attachHere: 'Připojit k {{label}}',
+      attachBlocked:
+        '{{label}} už má uložené trajektorie na kanálu {{channel}}',
+      attachDirty: 'Nejdřív své změny uložte, nebo je vraťte zpět',
+      attachPending:
+        'Video se stále segmentuje nebo sleduje. Tyto trajektorie se ke svému mikrotubulu mohou vrátit samy. Připojit je půjde, až to skončí; pak tuto stránku znovu načtěte.',
+      delete: 'Smazat',
+      confirmDeleteTitle: 'Smazat tyto osiřelé trajektorie?',
+      confirmDeleteBody:
+        'Budou odstraněny pro všechny v tomto projektu. Tuto akci nelze vrátit.',
+    },
+    unsaved: {
+      title: 'Uložit změny trajektorií?',
+      description:
+        'Trajektorie na tomto kymografu mají neuložené změny. Pokud budete pokračovat bez uložení, přijdete o ně.',
+      saveAndContinue: 'Uložit a pokračovat',
+      discard: 'Zahodit změny',
+    },
+    conflict: {
+      title: 'Tyto trajektorie změnil někdo jiný',
+      body: 'Jiný uživatel uložil tento kymograf poté, co jste ho otevřeli. Znovu načtěte stránku, abyste viděli jeho verzi; vaše neuložené změny zde budou zahozeny.',
+      geometryTitle: 'Mikrotubulus se ve videu změnil',
+      geometryBody:
+        'Mikrotubulus se ve videu změnil poté, co byl tento kymograf načten. Znovu načtěte aktuální kymograf; vaše neuložené změny zde budou zahozeny.',
+      keepEditing: 'Pokračovat v úpravách',
+      reload: 'Znovu načíst',
+      leftBehind:
+        'Poslední změnu trajektorií, kterou jste provedli před opuštěním toho kymografu, se nepodařilo uložit.',
+      existsTitle: 'Tento mikrotubulus už má uložené trajektorie',
+      existsBody:
+        'Připojte osiřelé trajektorie k mikrotubulu, který na tomto kanálu žádné nemá, nebo nejprve jednu ze sad smažte.',
+      orphanTitle: 'Tyto osiřelé trajektorie se změnily',
+      orphanBody:
+        'Někdo je po načtení tohoto seznamu změnil nebo smazal, nebo se vrátily ke svému mikrotubulu. Načtěte seznam znovu, abyste je viděli v aktuální podobě; kymograf otevřený zde si své změny ponechá.',
+      orphanHoldsTrack:
+        'Dřívější úpravy tohoto mikrotubulu na tomto kanálu jsou v seznamu Osiřelé úpravy. Připojte je sem (nejdřív vraťte své změny zpět), nebo je smažte, a zkuste to znovu. Vaše neuložené změny zůstávají.',
+      orphanedMeanwhile:
+        'Nepřijato: těmto trajektoriím už ve videu neodpovídá žádný mikrotubulus, proto byly přesunuty do seznamu Osiřelé úpravy. Tam je připojte k mikrotubulu, nebo je smažte.',
+    },
+    shortcuts: {
+      categories: {
+        tools: 'Nástroje',
+        edit: 'Úpravy',
+        view: 'Zobrazení',
+        navigation: 'Navigace',
+      },
+      select: 'Vybrat trajektorie a vrcholy',
+      draw: 'Nakreslit trajektorii: kliknutím přidáte body, dvojklikem nebo Enterem ji dokončíte. Začnete-li na konci vybrané trajektorie, prodloužíte ji',
+      split:
+        'Rozdělit: klikněte na trajektorii a pak na dva body úsečky přes ni',
+      merge: 'Sloučit: klikněte na bod jedné trajektorie, potom na jinou',
+      deleteTrajectory: 'Smazat vybranou trajektorii',
+      deleteVertex: 'Smazat vrchol',
+      insertVertex: 'Vložit vrchol do vybrané trajektorie',
+      undo: 'Zpět',
+      redo: 'Znovu',
+      save: 'Uložit',
+      prevTrack: 'Předchozí mikrotubulus',
+      nextTrack: 'Další mikrotubulus',
+      finishDraft: 'Dokončit kreslenou trajektorii nebo prodloužení',
+      cancel: 'Zrušit kreslení nebo slučování',
+      rightClickVertex: 'Pravé kliknutí na vrchol',
+      shiftClickSegment: 'Shift+kliknutí na úsek',
+      deleteTool: 'Nástroj Smazat: kliknutím na trajektorii ji smažete',
+      cycleTools: 'Další nástroj',
+      cycleToolsBack: 'Předchozí nástroj',
+      zoomIn: 'Přiblížit',
+      zoomOut: 'Oddálit',
+      fit: 'Přizpůsobit',
+      toggleTrajectories: 'Zobrazit nebo skrýt trajektorie',
+      help: 'Zobrazit klávesové zkratky',
+      footerNote:
+        'Tyto zkratky fungují v editoru kymografu, pokud zrovna nepíšete do pole ani nevybíráte z otevřeného seznamu.',
+    },
+    rail: {
+      select: 'Výběr',
+      draw: 'Kreslit trajektorii',
+      split: 'Rozdělit',
+      merge: 'Spojit',
+      delete: 'Smazat trajektorii',
+    },
+    sidebar: {
+      trajectories: 'Trajektorie',
+    },
+    trajectories: {
+      hide: 'Skrýt trajektorie',
+      show: 'Zobrazit trajektorie',
+      hiddenNote:
+        'Trajektorie jsou skryté. Zobrazíte je klávesou {{key}} nebo ikonou oka; zobrazí se i při výběru nástroje. Do té doby nefungují Delete, Zpět ani Znovu.',
+      historyHidden: 'Zpět a Znovu fungují, až trajektorie zobrazíte',
+    },
+    display: {
+      autoHint:
+        'Nastaví Min a Max podle tohoto kymografu, jako Auto v ImageJ. Další stisk saturuje víc.',
+      windowUnavailable:
+        'Min a Max potřebují surové intenzity kymografu, které tento server zatím neposílá. Jas a Kontrast fungují dál.',
+      windowFailed:
+        'Surové intenzity tohoto kymografu se nepodařilo načíst, Min a Max proto nejsou k dispozici. Jas a Kontrast fungují dál.',
+    },
+    modeInstructions: {
+      select: {
+        select:
+          'Kliknutím trajektorii vyberete; tažením jejích bodů je posunete',
+        vertices:
+          'Shift+kliknutím na vybranou trajektorii přidáte bod; pravým kliknutím bod smažete',
+      },
+      draw: {
+        start: 'Kliknutím umístíte první bod',
+        extend:
+          'Nebo klikněte na konec vybrané trajektorie a prodlužte ji odtud',
+        next: 'Kliknutím přidáváte body',
+        finish: 'Dvojklik nebo Enter kreslení dokončí; Esc ho zruší',
+      },
+      split: {
+        select: '1. Klikněte na trajektorii a vyberte ji',
+        first: '2. Klikněte, kde úsečka řezu začíná',
+        second:
+          '3. Klikněte, kde končí: trajektorie se rozdělí tam, kde ji úsečka protne',
+        cancel: 'Esc vrací o krok zpět',
+      },
+      merge: {
+        first: '1. Klikněte na bod jedné trajektorie',
+        second:
+          '2. Klikněte na bod druhé: dřívější zůstane do svého bodu, pozdější od svého bodu',
+        cancel: 'Esc zruší',
+      },
+      delete: {
+        click: 'Kliknutím na trajektorii ji smažete',
+        undo: 'Ctrl+Z ji vrátí',
+      },
+    },
+    statusBar: {
+      trajectories: 'Trajektorie:',
+      points: 'Body:',
+      selected: 'Vybraná:',
+      hidden: 'Trajektorie skryté',
+    },
+    header: {
+      backToProject: 'Zpět na projekt',
+      videoEditor: 'Video editor',
+      previousTrack: 'Předchozí mikrotubulus',
+      nextTrack: 'Další mikrotubulus',
+      previous: 'Předchozí',
+      next: 'Další',
+      position: 'Mikrotubulus {{current}} z {{total}}',
+      goToTrack: 'Přejít na mikrotubulus (1–{{total}})',
+      saved: 'Uloženo',
+      unsaved: 'Neuložené změny',
+      saving: 'Ukládám…',
+      readOnly: 'Jen pro čtení: nesledovaný polylajn',
+      save: 'Uložit',
+      undo: 'Zpět',
+      redo: 'Znovu',
+      revert: 'Vrátit na automatické',
+      revertTitle: 'Vrátit na automatickou detekci?',
+      revertBody:
+        'Tím se smažou uložené trajektorie tohoto mikrotubulu na tomto kanálu pro všechny v projektu a zahodí se zde neuložené změny. Kymograf se vrátí k automatické detekci.',
+      redetect: 'Znovu detekovat',
+      redetectTitle: 'Nahradit trajektorie novou automatickou detekcí?',
+      redetectBody:
+        'Nahradí se všechny trajektorie na tomto kymografu. Vrátit to můžete pomocí Ctrl+Z.',
+      redetecting: 'Detekuji…',
+      detection: 'Detekce',
+      minIntensityRedetect: 'Uplatní se při „Znovu detekovat“.',
+      tools: 'Nástroje trajektorií',
+      downloadMatrix: 'CSV intenzit',
+      downloadTracksMeasuring:
+        'K dispozici, jakmile budou trajektorie znovu změřeny',
+    },
+    page: {
+      loading: 'Načítám mikrotubuly…',
+      loadFailed: 'Mikrotubuly tohoto videa se nepodařilo načíst.',
+      trackGone:
+        'Tento mikrotubulus už ve videu není (video bylo znovu sledováno).',
+      saved: 'Trajektorie uloženy',
+      saveFailed: 'Uložení se nezdařilo. Vaše změny tu zůstávají.',
+      transientBanner:
+        'Tento polylajn není sledován napříč snímky. Jeho kymograf si můžete prohlédnout, ale jeho trajektorie nelze uložit.',
+      pointsDropped:
+        'Body na smazaných snímcích byly z trajektorií odstraněny (počet snímků: {{count}}).',
+    },
+    review: {
+      banner:
+        'Snímky změněné od uložení těchto trajektorií: {{count}}. Zkontrolujte je a pak zvolte Přijmout. Uložením se také označí jako zkontrolované.',
+      accept: 'Přijmout',
+      acceptDisabled: 'Nejdřív své změny uložte, nebo je vraťte zpět',
+      acceptWaitsForImage: 'Počkejte, až se obrázek kymografu aktualizuje',
+      accepted: 'Označeno jako zkontrolované',
+    },
+    refusal: {
+      min_vertices: 'Trajektorie potřebuje alespoň 2 body.',
+      not_increasing: 'Každý bod musí být časově později než předchozí.',
+      not_earlier:
+        'Při prodlužování začátku trajektorie musí být každý bod časově dříve než předchozí.',
+      duplicate_row: 'Na tomto snímku už bod je.',
+      outside_span: 'Klikněte se Shiftem mezi dva body vybrané trajektorie.',
+      too_many_points:
+        'Tato trajektorie už má nejvyšší povolený počet bodů ({{max}}).',
+      too_many_trajectories:
+        'Tento kymograf už má nejvyšší povolený počet trajektorií ({{max}}).',
+      same_time_index: 'Dva body na stejném snímku nelze spojit.',
+      endpoint: 'Trajektorii nelze rozdělit na jejím konci.',
+      no_crossing:
+        'Úsečka vybranou trajektorii neprotíná. Klikněte na dva body na opačných stranách trajektorie.',
+      not_found: 'Tato trajektorie už neexistuje.',
+      piece_dropped: 'Část kratší než 2 body byla odstraněna.',
     },
   },
   segmenter: {
@@ -3277,6 +4036,52 @@ export default {
       delete: 'Smazat polygon',
     },
   },
+  kymographProject: {
+    view: { label: 'Zobrazit', frames: 'Snímky', kymographs: 'Kymografy' },
+    channel: 'Kanál',
+    loading: 'Načítání kymografů…',
+    section: {
+      frames: 'Snímky: {{count}}',
+      microtubules: 'Mikrotubuly: {{count}}',
+      microtubulesUnknown: 'Mikrotubuly: –',
+      edited: 'Upraveno: {{count}}',
+      needsReview: 'Ke kontrole: {{count}}',
+      channelMissing:
+        'Toto video nemá kanál {{channel}}; zobrazuje se {{fallback}}.',
+      empty: 'Toto video nemá žádné sledované mikrotubuly.',
+      loadFailed: 'Mikrotubuly tohoto videa se nepodařilo načíst.',
+      retry: 'Zkusit znovu',
+      showMore: 'Zobrazit další ({{count}})',
+    },
+    card: {
+      open: 'Otevřít {{label}} v editoru kymografu',
+      pending: 'Vykresluje se…',
+      unavailable: 'Bez náhledu',
+      edited: 'Upraveno',
+      needsReview: 'Ke kontrole',
+    },
+  },
+  videoTracking: {
+    panelTitle: 'Sledování napříč snímky',
+    state: {
+      pending: 'Čeká',
+      running: 'Probíhá',
+      failed: 'Selhalo',
+    },
+    exportsWait:
+      'Export těchto videí počká, až jejich sledování skončí, aby obsahoval ID stop (a rychlosti růstu mikrotubulů).',
+    failedHint:
+      'Video, jehož sledování selhalo, nemá ID stop (ani rychlosti růstu mikrotubulů). Nová segmentace kteréhokoli jeho snímku spustí sledování znovu.',
+    doneToast: 'Sledování videa {{name}} skončilo',
+    failedToast: 'Sledování videa {{name}} selhalo: video nemá ID stop',
+    exportWaitStatus: 'Čeká se na dokončení sledování: {{videos}}…',
+    exportNoticeRunning:
+      'Sledování ještě neskončilo: {{videos}}. Export na ně počká, aby obsahoval ID stop (a rychlosti růstu mikrotubulů).',
+    exportNoticeFailed:
+      'Sledování selhalo: {{videos}}. Export pro ně nebude obsahovat ID stop (ani rychlosti růstu mikrotubulů).',
+    exportFailedToast:
+      'Exportováno bez ID stop, protože sledování selhalo: {{videos}}',
+  },
   admin: {
     navLabel: 'Administrace',
     usersTitle: 'Registrovaní uživatelé',
@@ -3292,6 +4097,7 @@ export default {
     cannotImpersonateAdmin: 'Za jiného administrátora se přihlásit nelze.',
     impersonateFailed: 'Přihlášení za tohoto uživatele se nezdařilo.',
     loadUsersFailed: 'Seznam uživatelů se nepodařilo načíst.',
+    moduleToggleFailed: 'Přístup k modulu se nepodařilo změnit.',
     noUsersFound: 'Hledání neodpovídá žádný uživatel.',
     pageOf: 'Stránka {{page}} z {{total}}',
     nextPage: 'Další',

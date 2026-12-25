@@ -6,6 +6,7 @@ import WebSocketManager, {
 import { io } from 'socket.io-client';
 import { webSocketEventEmitter } from '@/lib/websocketEvents';
 import { apiClient } from '@/lib/api';
+import { KYMO_SOCKET_EVENTS } from '@/types/kymograph';
 
 // Mock socket.io-client
 vi.mock('socket.io-client', () => ({
@@ -279,6 +280,107 @@ describe('WebSocketManager', () => {
       ]) {
         serverHandler('imagePreviewsUpdated')(bad);
       }
+
+      expect(listener).not.toHaveBeenCalled();
+    });
+
+    it('forwards videoTrackingState to video-tracking-state listeners', () => {
+      const listener = vi.fn();
+      wsManager.on('video-tracking-state', listener);
+
+      for (const state of ['pending', 'running', 'failed', 'done']) {
+        serverHandler('videoTrackingState')({
+          projectId: 'p1',
+          containerId: 'c1',
+          name: 'film.nd2',
+          state,
+          at: '2026-12-19T08:00:00.000Z',
+        });
+      }
+
+      expect(listener.mock.calls.map(c => c[0].state)).toEqual([
+        'pending',
+        'running',
+        'failed',
+        'done',
+      ]);
+    });
+
+    it('drops a malformed videoTrackingState instead of forwarding it', () => {
+      const listener = vi.fn();
+      wsManager.on('video-tracking-state', listener);
+      const good = {
+        projectId: 'p1',
+        containerId: 'c1',
+        name: 'film.nd2',
+        state: 'done',
+      };
+
+      for (const bad of [
+        null,
+        {},
+        { ...good, projectId: 1 },
+        { ...good, containerId: undefined },
+        { ...good, name: null },
+        { ...good, state: 'finished' },
+      ]) {
+        serverHandler('videoTrackingState')(bad);
+      }
+
+      expect(listener).not.toHaveBeenCalled();
+    });
+
+    it('forwards kymographPreviewsUpdated to kymograph-previews-updated listeners', () => {
+      const listener = vi.fn();
+      wsManager.on('kymograph-previews-updated', listener);
+      const message = {
+        projectId: 'p1',
+        containerId: 'c1',
+        channel: 'GFP',
+        previews: [
+          {
+            trackId: 'track_a',
+            previewUrl:
+              '/api/kymographs/previews/c1/track_a/GFP?v=0123456789abcdef',
+          },
+        ],
+      };
+
+      // The name on the wire, pinned on this side as well.
+      expect(KYMO_SOCKET_EVENTS.previewsUpdated).toBe(
+        'kymographPreviewsUpdated'
+      );
+      serverHandler(KYMO_SOCKET_EVENTS.previewsUpdated)(message);
+
+      expect(listener).toHaveBeenCalledTimes(1);
+      expect(listener).toHaveBeenCalledWith(message);
+    });
+
+    it.each([
+      ['null', null],
+      ['an empty object', {}],
+      ['no previews', { projectId: 'p1', containerId: 'c1', channel: 'GFP' }],
+      [
+        'previews that are not a list',
+        { projectId: 'p1', containerId: 'c1', channel: 'GFP', previews: {} },
+      ],
+      [
+        'a projectId that is not a string',
+        { projectId: 1, containerId: 'c1', channel: 'GFP', previews: [] },
+      ],
+      [
+        'a containerId that is not a string',
+        { projectId: 'p1', containerId: 1, channel: 'GFP', previews: [] },
+      ],
+      [
+        'a channel that is not a string',
+        { projectId: 'p1', containerId: 'c1', channel: 2, previews: [] },
+      ],
+    ])('drops a kymographPreviewsUpdated with %s', (_name, bad) => {
+      const listener = vi.fn();
+      wsManager.on('kymograph-previews-updated', listener);
+
+      serverHandler(KYMO_SOCKET_EVENTS.previewsUpdated)(bad);
 
       expect(listener).not.toHaveBeenCalled();
     });

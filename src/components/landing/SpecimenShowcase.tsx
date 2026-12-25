@@ -98,11 +98,11 @@ function SpecimenShowcase() {
   );
 
   return (
-    <div className="grid gap-8 lg:grid-cols-[minmax(0,40rem)_minmax(0,1fr)] lg:gap-10">
+    <div className="grid gap-8 lg:contents">
       <style>{SHOWCASE_CSS}</style>
 
       <figure
-        className={`m-0 w-full max-w-[40rem] ${hasSwitched ? 'specimen-frame' : ''}`}
+        className={`m-0 w-full min-w-0 max-w-[40rem] ${hasSwitched ? 'specimen-frame' : ''}`}
         id={`${baseId}-panel`}
         role="tabpanel"
         tabIndex={0}
@@ -140,7 +140,7 @@ function SpecimenShowcase() {
         </figcaption>
       </figure>
 
-      <div>
+      <div className="min-w-0 lg:col-span-2 xl:col-span-1">
         <p
           id={`${baseId}-tablist-label`}
           className="mb-3 font-mono text-[11px] uppercase tracking-[0.14em] text-gray-500 dark:text-gray-400"
@@ -152,7 +152,7 @@ function SpecimenShowcase() {
           aria-orientation="vertical"
           aria-labelledby={`${baseId}-tablist-label`}
           onKeyDown={handleKeyDown}
-          className="flex flex-col gap-1"
+          className="flex flex-col gap-1 sm:grid sm:grid-cols-2 lg:grid-cols-3 xl:flex"
         >
           {SPECIMENS.map(specimen => {
             const isActive = specimen.id === active.id;
@@ -193,7 +193,7 @@ function SpecimenShowcase() {
                 </span>
                 <span className="min-w-0">
                   <span
-                    className={`block truncate text-sm font-medium ${
+                    className={`block truncate text-sm font-medium xl:whitespace-normal ${
                       isActive
                         ? 'text-gray-900 dark:text-gray-50'
                         : 'text-gray-700 dark:text-gray-300'

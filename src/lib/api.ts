@@ -11,6 +11,14 @@ import {
 } from '@/types';
 import { logger } from '@/lib/logger';
 import config from '@/lib/config';
+import {
+  isVideoTrackingState,
+  type VideoTrackingEntry,
+} from '@/types/videoTracking';
+import {
+  parseFilopodiaTrackOverview,
+  type FilopodiaTrackOverview,
+} from '@/types/filopodiaTracks';
 import { TIMEOUTS, FILE_LIMITS, videoUploadTimeoutMs } from '@/lib/constants';
 import { retryWithBackoff, RETRY_CONFIGS } from '@/lib/retryUtils';
 import {
@@ -138,7 +146,13 @@ export interface SegmentationRequest {
 }
 
 import type { PolygonPartClass } from '@/lib/segmentation';
-import type { EssayJob, EssayJobOptions } from '@/types/essays';
+import type {
+  ChannelAnswer,
+  ChannelInspection,
+  EssayJob,
+  EssayJobOptions,
+} from '@/types/essays';
+import type { FlatFieldUploadOutcome } from '@/lib/flatField';
 
 /** One microtubule type-label in a project's palette (SSOT for name + colour).
  *  A polyline references it by `id` via its `mtType` field. */
@@ -182,6 +196,64 @@ export interface SegmentationPolygon {
   /** Which soma this neurite belongs to, as the `id` of that soma's polygon.
    *  Neurite projects only; registered in OPTIONAL_POLYGON_FIELDS. */
   somaId?: string;
+  /** A microtubule copied here from another image: the `instanceId` of what it is
+   *  a copy of. The server writes it; a save only has to carry it back. */
+  copyOf?: string;
+  /** MEDUSA (filopodia): index of the growth cone this filopodium was found
+   *  in, within its frame. Registered in OPTIONAL_POLYGON_FIELDS. */
+  coneIndex?: number;
+  /** MEDUSA (filopodia): a tiling seam cut this outline during inference. */
+  seamCut?: boolean;
+}
+
+/** What a propagate to other images can do to one of them (see the server's
+ *  `PropagateTargetResult`). */
+const PROPAGATE_OUTCOMES = [
+  'changed',
+  'unchanged',
+  'original',
+  'segmented',
+  'size_differs',
+  'missing',
+  'busy',
+  'unreadable',
+  'conflict',
+  'failed',
+] as const;
+
+export interface PropagateTargetResult {
+  targetId: string;
+  outcome: (typeof PROPAGATE_OUTCOMES)[number];
+  /** The rows that hold the microtubules now, written or already: the picture
+   *  itself, or the frames of a video. */
+  imageIds: string[];
+  /** Frames of a video left alone (another size, or unreadable). */
+  skippedFrames: number;
+  /** Microtubules left alone, because this is where they come from. */
+  skippedOriginals: number;
+}
+
+const isCount = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isInteger(value) && value >= 0;
+
+/** What a track op did to the frame the editor shows: the server version it
+ *  read and the one it wrote (ISO strings). The editor adopts `after` as its
+ *  save precondition only when `before` is the version it holds. */
+export interface WatchedFrameVersion {
+  imageId: string;
+  before: string;
+  after: string;
+}
+
+/** A well-formed `watchedFrame` from a response, or undefined. */
+function readWatchedFrame(raw: unknown): WatchedFrameVersion | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const w = raw as Record<string, unknown>;
+  return typeof w.imageId === 'string' &&
+    typeof w.before === 'string' &&
+    typeof w.after === 'string'
+    ? { imageId: w.imageId, before: w.before, after: w.after }
+    : undefined;
 }
 
 export interface SegmentationResultData {
@@ -202,6 +274,9 @@ export interface SegmentationResultData {
    *  "every frame of the container" would be a claim about rows it never
    *  touched. Absent on every other response. */
   staticShare?: { frameIds: string[] };
+  /** The sibling frames a propagated rename / reclassify / track delete
+   *  rewrote; their cached copies are stale (see the editor's onSave). */
+  propagated?: { frameIds: string[] };
 }
 
 export interface SegmentationResult {
@@ -247,6 +322,18 @@ export interface QueueItem {
   startedAt?: string;
   completedAt?: string;
   error?: string;
+}
+
+/** `GET /users/dashboard-stats`: the dashboard's four totals. */
+export interface DashboardStats {
+  /** Owned projects plus accepted shares: the dashboard's project list. */
+  projectCount: number;
+  /** Gallery rows (images and video frames, never a video container). */
+  imageCount: number;
+  /** Of those, segmentation status `completed` or `segmented`. */
+  processedImageCount: number;
+  /** Of those, created at or after the `since` the caller sent. */
+  uploadedSinceCount: number;
 }
 
 export interface QueueStats {
@@ -998,17 +1085,19 @@ class ApiClient {
 
   /**
    * Creates a new project
-   * @param {string} name - Project name
-   * @param {string} [description] - Optional project description
+   * @param {string} data.name - Project name
+   * @param {string} [data.description] - Optional project description
+   * @param {ProjectType} data.type - Required: the server answers 400 without
+   *   it rather than defaulting to `spheroid` (see `createProjectSchema`)
    * @returns {Promise<Project>} The created project object
    * @throws {Error} If project creation fails or user is not authenticated
    * @example
-   * const project = await apiClient.createProject('Cell Analysis', 'Research project for cell segmentation');
+   * const project = await apiClient.createProject({ name: 'Cell Analysis', type: 'spheroid' });
    */
   async createProject(data: {
     name: string;
     description?: string;
-    type?: import('@/types').ProjectType;
+    type: import('@/types').ProjectType;
   }): Promise<Project> {
     // Convert 'name' to 'title' to match backend validation schema
     const requestData = {
@@ -1452,7 +1541,11 @@ class ApiClient {
     file: File,
     onProgress?: (progressPercent: number) => void,
     registerChannels?: boolean,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    /** Fluorescent-solution reference files for flat-field correction (the
+     *  upload dialog's option, MT projects only). Sent with every video of the
+     *  batch; the server keeps only the profile it fits from them. */
+    flatFieldReferences?: File[]
   ): Promise<
     | {
         storedAs?: undefined;
@@ -1465,6 +1558,9 @@ class ApiClient {
           displayColor?: string;
           isSegmentationSource: boolean;
         }>;
+        /** Per correctable channel: corrected (with the profile's label) or
+         *  why not. Present only when references were sent. */
+        flatField?: FlatFieldUploadOutcome;
       }
     | { storedAs: 'image'; imageId: string }
   > {
@@ -1483,6 +1579,15 @@ class ApiClient {
     if (registerChannels) {
       formData.append('registerChannels', 'true');
     }
+    // Flat-field references ride in the same request (multer field
+    // `flatFieldReference`). The flag is what asks for the correction; the
+    // server corrects nothing on references alone.
+    if (flatFieldReferences?.length) {
+      formData.append('flatField', 'true');
+      for (const ref of flatFieldReferences) {
+        formData.append('flatFieldReference', ref);
+      }
+    }
 
     const response = await this.instance.post(
       `/projects/${projectId}/videos`,
@@ -1492,8 +1597,12 @@ class ApiClient {
         // Transfer + server-side extraction must both fit in this one request.
         // Scale the timeout to the file size (a fixed 20-min cap was timing out
         // multi-GB ND2 uploads mid-transfer); small clips still get a 20-min
-        // floor, huge files up to a 4-hour ceiling.
-        timeout: videoUploadTimeoutMs(payload.size),
+        // floor, huge files up to a 4-hour ceiling. The references travel in
+        // the same request, so their bytes count too.
+        timeout: videoUploadTimeoutMs(
+          payload.size +
+            (flatFieldReferences ?? []).reduce((n, f) => n + f.size, 0)
+        ),
         // Lets the "Cancel" button actually abort the in-flight upload. Without
         // this the video POST is a single blocking request the loop can't
         // interrupt (it only guards BETWEEN files), so Cancel was a no-op.
@@ -1990,7 +2099,14 @@ class ApiClient {
     imageId: string,
     polygons: SegmentationPolygon[],
     imageWidth?: number,
-    imageHeight?: number
+    imageHeight?: number,
+    options: {
+      signal?: AbortSignal;
+      /** The save precondition: the server `updatedAt` this edit is based on,
+       *  or `null` for "I loaded no segmentation". Omitted = no precondition.
+       *  A mismatch is refused with 409 `SEGMENTATION_STALE`. */
+      expectedUpdatedAt?: string | null;
+    } = {}
   ): Promise<SegmentationResultData> {
     const payload: any = { polygons };
 
@@ -2007,10 +2123,20 @@ class ApiClient {
       payload.imageHeight = imageHeight;
     }
 
-    const response = await this.instance.put(
-      `/segmentation/images/${imageId}/results`,
-      payload
-    );
+    if (options.expectedUpdatedAt !== undefined) {
+      payload.expectedUpdatedAt = options.expectedUpdatedAt;
+    }
+
+    const response = options.signal
+      ? await this.instance.put(
+          `/segmentation/images/${imageId}/results`,
+          payload,
+          { signal: options.signal }
+        )
+      : await this.instance.put(
+          `/segmentation/images/${imageId}/results`,
+          payload
+        );
     const data = this.extractData(response);
 
     // Return the full segmentation result data
@@ -2029,6 +2155,7 @@ class ApiClient {
         // channel's frames; leaving it undefined otherwise is what lets the
         // caller test it as a plain truthiness check.
         ...(data.staticShare ? { staticShare: data.staticShare } : {}),
+        ...(data.propagated ? { propagated: data.propagated } : {}),
       };
       return result;
     }
@@ -2179,18 +2306,86 @@ class ApiClient {
   }
 
   /**
+   * Copy microtubules into OTHER images of the project (pictures, or videos:
+   * every frame), for files that are not frames of one video. Each says what its
+   * copies are copies of, so the same request sent twice changes its own copies
+   * instead of adding a second set. `emptyTargetIds` are the targets the caller believes
+   * hold no segmentation: one that does by now is left alone.
+   *
+   * Exactly one well-formed result per target, or an error: the caller tells the
+   * user which images took them, and a missing entry would read as "all of them".
+   */
+  async propagateTracksToImages(
+    imageId: string,
+    targetIds: string[],
+    polylines: Array<{
+      /** What its copies are copies of. */
+      key: string;
+      name?: string | null;
+      mtType?: string | null;
+      points: Array<{ x: number; y: number }>;
+    }>,
+    emptyTargetIds: string[] = []
+  ): Promise<PropagateTargetResult[]> {
+    const response = await this.instance.post(
+      `/segmentation/images/${imageId}/tracks/propagate-to-images`,
+      { targetIds, polylines, emptyTargetIds }
+    );
+    const mismatch = () =>
+      new Error('Propagate reply does not match the request');
+    const targets = this.extractData(response)?.targets;
+    // As the server sees them: each once, whatever the letter case.
+    const expected = new Set(targetIds.map(id => id.toLowerCase()));
+    if (!Array.isArray(targets) || targets.length !== expected.size) {
+      throw mismatch();
+    }
+    return targets.map(target => {
+      // (`delete`: an id answered twice leaves another one without an answer.)
+      if (
+        !expected.delete(target?.targetId) ||
+        !PROPAGATE_OUTCOMES.includes(target.outcome) ||
+        !Array.isArray(target.imageIds) ||
+        !target.imageIds.every((id: unknown) => typeof id === 'string') ||
+        !isCount(target.skippedFrames) ||
+        !isCount(target.skippedOriginals) ||
+        // Without a row there is nothing it could be true of.
+        (['changed', 'unchanged'].includes(target.outcome) &&
+          target.imageIds.length === 0)
+      ) {
+        throw mismatch();
+      }
+      return {
+        targetId: target.targetId,
+        outcome: target.outcome,
+        imageIds: target.imageIds,
+        skippedFrames: target.skippedFrames,
+        skippedOriginals: target.skippedOriginals,
+      };
+    });
+  }
+
+  /**
    * Delete a whole microtubule track: remove every polyline carrying `trackId`
    * from all frames of the video. Returns how many frames were affected.
    */
   async deleteTrack(
     videoId: string,
-    trackId: string
-  ): Promise<{ framesAffected: number }> {
+    trackId: string,
+    /** The frame the editor shows; the response reports its version move. */
+    watchImageId?: string
+  ): Promise<{ framesAffected: number; watchedFrame?: WatchedFrameVersion }> {
+    const watch = watchImageId
+      ? `?watch=${encodeURIComponent(watchImageId)}`
+      : '';
     const response = await this.instance.delete(
-      `/segmentation/videos/${videoId}/tracks/${encodeURIComponent(trackId)}`
+      `/segmentation/videos/${videoId}/tracks/${encodeURIComponent(trackId)}${watch}`
     );
     const data = this.extractData(response);
-    return { framesAffected: Number(data?.framesAffected ?? 0) };
+    const watchedFrame = readWatchedFrame(data?.watchedFrame);
+    return {
+      framesAffected: Number(data?.framesAffected ?? 0),
+      ...(watchedFrame ? { watchedFrame } : {}),
+    };
   }
 
   /**
@@ -2207,12 +2402,16 @@ class ApiClient {
   async deleteTrackFromFrame(
     imageId: string,
     trackId: string
-  ): Promise<{ removed: number }> {
+  ): Promise<{ removed: number; watchedFrame?: WatchedFrameVersion }> {
     const response = await this.instance.delete(
       `/segmentation/images/${imageId}/tracks/${encodeURIComponent(trackId)}`
     );
     const data = this.extractData(response);
-    return { removed: Number(data?.removed ?? 0) };
+    const watchedFrame = readWatchedFrame(data?.watchedFrame);
+    return {
+      removed: Number(data?.removed ?? 0),
+      ...(watchedFrame ? { watchedFrame } : {}),
+    };
   }
 
   /**
@@ -2245,11 +2444,16 @@ class ApiClient {
   async setTrackType(
     videoId: string,
     trackIds: string[],
-    mtType: string | null
-  ): Promise<{ framesAffected: number | null }> {
+    mtType: string | null,
+    /** The frame the editor shows; the response reports its version move. */
+    watchImageId?: string
+  ): Promise<{
+    framesAffected: number | null;
+    watchedFrame?: WatchedFrameVersion;
+  }> {
     const response = await this.instance.patch(
       `/segmentation/videos/${videoId}/tracks/type`,
-      { trackIds, mtType }
+      watchImageId ? { trackIds, mtType, watchImageId } : { trackIds, mtType }
     );
     const data = this.extractData(response);
     // NULL, not 0, when the response carries no usable count. The caller reads
@@ -2258,10 +2462,43 @@ class ApiClient {
     // moment the response shape changed, and a non-numeric value coerced to NaN
     // would silently disable the check instead (NaN === 0 is false).
     const raw = (data as { framesAffected?: unknown } | null)?.framesAffected;
+    const watchedFrame = readWatchedFrame(
+      (data as { watchedFrame?: unknown } | null)?.watchedFrame
+    );
     return {
       framesAffected:
         typeof raw === 'number' && Number.isFinite(raw) ? raw : null,
+      ...(watchedFrame ? { watchedFrame } : {}),
     };
+  }
+
+  /** Every tracked filopodium of a MEDUSA video, one short row per frame
+   *  (`GET /segmentation/videos/:id/filopodia-tracks`). */
+  async getFilopodiaTracks(
+    containerId: string
+  ): Promise<FilopodiaTrackOverview> {
+    const response = await this.instance.get(
+      `/segmentation/videos/${containerId}/filopodia-tracks`
+    );
+    return parseFilopodiaTrackOverview(containerId, this.extractData(response));
+  }
+
+  /** The project's videos that still owe cross-frame tracking, or whose
+   *  tracking failed (`GET /projects/:id/video-tracking`). Rows that are not
+   *  well formed are left out. */
+  async getVideoTracking(projectId: string): Promise<VideoTrackingEntry[]> {
+    const response = await this.instance.get(
+      `/projects/${projectId}/video-tracking`
+    );
+    const data = this.extractData(response);
+    const videos: unknown[] = Array.isArray(data?.videos) ? data.videos : [];
+    return videos.filter(
+      (v): v is VideoTrackingEntry =>
+        !!v &&
+        typeof (v as VideoTrackingEntry).containerId === 'string' &&
+        typeof (v as VideoTrackingEntry).name === 'string' &&
+        isVideoTrackingState((v as VideoTrackingEntry).state)
+    );
   }
 
   /** Read the project's microtubule type-label palette. */
@@ -2389,6 +2626,20 @@ class ApiClient {
                     typeof poly.complete === 'boolean'
                       ? poly.complete
                       : undefined,
+                  // MEDUSA (filopodia) per-polygon fields; enumerative mapper,
+                  // so each must be listed (failure pattern 2).
+                  trackId:
+                    typeof poly.trackId === 'string' && poly.trackId
+                      ? poly.trackId
+                      : undefined,
+                  coneIndex:
+                    typeof poly.coneIndex === 'number'
+                      ? poly.coneIndex
+                      : undefined,
+                  seamCut:
+                    typeof poly.seamCut === 'boolean'
+                      ? poly.seamCut
+                      : undefined,
                 };
               })
               .filter(Boolean)
@@ -2480,6 +2731,28 @@ class ApiClient {
     await this.instance.patch(`/images/${imageId}/channels`, { channels });
   }
 
+  /** The signed-in user's Display panel record for an image (a frame's id
+   *  addresses its video container's record). `settings` is returned as
+   *  received: the caller sanitises it before restoring anything. */
+  async getDisplaySettings(
+    imageId: string,
+    signal?: AbortSignal
+  ): Promise<{ settings: unknown; updatedAt: string | null }> {
+    const response = await this.instance.get(
+      `/images/${imageId}/display-settings`,
+      { signal }
+    );
+    return this.extractData(response);
+  }
+
+  /** Absolute URL of the record. Writes (PUT, and DELETE for Reset) are not
+   *  made through axios: they are `keepalive` fetches, which axios cannot make,
+   *  so a write in flight survives the page unloading
+   *  (`DisplaySettingsPersistence`). */
+  displaySettingsUrl(imageId: string): string {
+    return `${this.baseURL}/images/${imageId}/display-settings`;
+  }
+
   async changePassword(data: {
     currentPassword: string;
     newPassword: string;
@@ -2488,14 +2761,37 @@ class ApiClient {
     return this.extractData(response);
   }
 
-  async getUserStorageStats(): Promise<{
+  async getUserStorageStats(config?: { signal?: AbortSignal }): Promise<{
     totalStorageBytes: number;
     totalStorageMB: number;
     totalStorageGB: number;
     totalImages: number;
     averageImageSizeMB: number;
   }> {
-    const response = await this.instance.get('/auth/storage-stats');
+    const response = await this.instance.get('/auth/storage-stats', {
+      signal: config?.signal,
+    });
+    return this.extractData(response);
+  }
+
+  /**
+   * The dashboard's totals in ONE request (`GET /users/dashboard-stats`).
+   * `since` is the start of "today" in the browser's time zone: the server
+   * counts uploads from that instant because it cannot know the zone.
+   *
+   * It replaced a walk over every project's images that sent one request per
+   * project at once; nginx's per-address limit answered most of them with
+   * 503 for a user with many projects (361 projects: 1 715 rejections in one
+   * minute, 2026-12-03).
+   */
+  async getDashboardStats(
+    since: Date,
+    config?: { signal?: AbortSignal }
+  ): Promise<DashboardStats> {
+    const response = await this.instance.get('/users/dashboard-stats', {
+      params: { since: since.toISOString() },
+      signal: config?.signal,
+    });
     return this.extractData(response);
   }
 
@@ -2513,6 +2809,19 @@ class ApiClient {
     search?: string;
   }): Promise<AdminUserListResult> {
     const response = await this.instance.get('/admin/users', { params });
+    return this.extractData(response);
+  }
+
+  /** Grant (`enabled`) or revoke a restricted module for a user. Admin-only. */
+  async setUserModule(
+    userId: string,
+    moduleName: string,
+    enabled: boolean
+  ): Promise<{ userId: string; modules: string[] }> {
+    const url = `/admin/users/${encodeURIComponent(userId)}/modules/${encodeURIComponent(moduleName)}`;
+    const response = enabled
+      ? await this.instance.post(url)
+      : await this.instance.delete(url);
     return this.extractData(response);
   }
 
@@ -2721,6 +3030,11 @@ class ApiClient {
    * Upload a folder of .nd2 well recordings and start a batch job. The session
    * cookie rides along automatically (withCredentials). No client timeout — a
    * folder can be tens of GB; nginx owns the ceiling.
+   *
+   * `status` says what became of it: `queued`, `awaiting_channels` (the
+   * folder's channel questions must be answered first) or `failed` (no answer
+   * could make the folder measurable). Absent from a backend that predates
+   * the questions, which always queues.
    */
   async uploadEssays(
     files: File[],
@@ -2729,7 +3043,14 @@ class ApiClient {
       options?: EssayJobOptions;
       onUploadProgress?: (percent: number) => void;
     }
-  ): Promise<{ jobId: string }> {
+  ): Promise<{
+    jobId: string;
+    /** queued | awaiting_channels | failed, or the job's status as another
+     *  request left it; absent from an older server. */
+    status?: string;
+    /** Waits for the worker to read its channels: nothing to ask yet. */
+    channelsPending?: boolean;
+  }> {
     const formData = new FormData();
     for (const f of files) {
       // NFC-normalize the name so accented well ids survive the round-trip.
@@ -2750,7 +3071,11 @@ class ApiClient {
         }
       },
     });
-    return response.data as { jobId: string };
+    return response.data as {
+      jobId: string;
+      status?: string;
+      channelsPending?: boolean;
+    };
   }
 
   async listEssayJobs(): Promise<EssayJob[]> {
@@ -2767,9 +3092,58 @@ class ApiClient {
     await this.instance.delete(`/essays/jobs/${jobId}`);
   }
 
-  /** Run a finished job again from the files already on the server. */
-  async rerunEssayJob(jobId: string): Promise<void> {
-    await this.instance.post(`/essays/jobs/${jobId}/rerun`);
+  /** Run a finished job again from the files already on the server. The
+   *  folder is read first, with the answers the job has, which reads every
+   *  file header: no client timeout, nginx and the worker own the ceiling.
+   *  `awaiting_channels`: the folder asks questions now, nothing started.
+   *  A worker that cannot read it now is a 503, the job unchanged. */
+  async rerunEssayJob(jobId: string): Promise<{ status?: string }> {
+    const response = await this.instance.post(
+      `/essays/jobs/${jobId}/rerun`,
+      undefined,
+      { timeout: 0 }
+    );
+    return { status: response.data?.status };
+  }
+
+  /** The channel questions a job waits on, with the folder's channels. The
+   *  first read of a stopped run reads every file header: no client timeout,
+   *  nginx and the worker own the ceiling. `started`: the job waited for the
+   *  worker to read its channels, they asked nothing, and its run started. */
+  async getEssayChannels(
+    jobId: string
+  ): Promise<{ inspection: ChannelInspection; started: boolean }> {
+    const response = await this.instance.get(`/essays/jobs/${jobId}/channels`, {
+      timeout: 0,
+    });
+    return {
+      inspection: response.data.inspection as ChannelInspection,
+      started: response.data.started === true,
+    };
+  }
+
+  /**
+   * Answer them. `queued`: the run started. `awaiting_channels`: the answers
+   * raised the next round, which `inspection` holds. A 400 with code
+   * ESSAYS_ANSWERS_INVALID lists what does not fit in `details.problems`, and
+   * carries `details.inspection` when the folder asks other questions now
+   * than the ones answered (asked before a worker update).
+   */
+  async answerEssayChannels(
+    jobId: string,
+    answers: ChannelAnswer[]
+  ): Promise<
+    | { status: 'queued' }
+    | { status: 'awaiting_channels'; inspection: ChannelInspection }
+  > {
+    const response = await this.instance.post(
+      `/essays/jobs/${jobId}/channels`,
+      { answers },
+      { timeout: 0 }
+    );
+    return response.data as
+      | { status: 'queued' }
+      | { status: 'awaiting_channels'; inspection: ChannelInspection };
   }
 
   async getEssayDownloadToken(

@@ -141,7 +141,7 @@ vi.mock('../export/formatConverter', async () => {
 
 vi.mock('../export/mtMetricsExporter', () => ({
   computeMTMetrics: vi.fn().mockResolvedValue({ rows: [], skipped: [] }),
-  computeMTGeometry: vi.fn().mockReturnValue([]),
+  computeMTGeometryWithTracks: vi.fn().mockReturnValue({ rows: [], trackGrowth: [] }),
   writeMTMetrics: vi.fn().mockResolvedValue(undefined),
 }));
 
@@ -222,7 +222,7 @@ import {
 import { VisualizationGenerator } from '../visualization/visualizationGenerator';
 import {
   computeMTMetrics,
-  computeMTGeometry,
+  computeMTGeometryWithTracks,
   writeMTMetrics,
 } from '../export/mtMetricsExporter';
 import {
@@ -306,7 +306,7 @@ function resetMtMocks(): void {
     rows: [],
     skipped: [],
   });
-  vi.mocked(computeMTGeometry).mockReset().mockReturnValue([]);
+  vi.mocked(computeMTGeometryWithTracks).mockReset().mockReturnValue({ rows: [], trackGrowth: [] });
   vi.mocked(writeMTMetrics).mockReset().mockResolvedValue(undefined);
 }
 
@@ -1615,7 +1615,7 @@ describe('ExportService — generateMicrotubuleMetrics', () => {
 
     expect(computeMTMetrics).toHaveBeenCalledOnce();
     expect(vi.mocked(computeMTMetrics).mock.calls[0][2].channels).toEqual([]);
-    expect(computeMTGeometry).not.toHaveBeenCalled();
+    expect(computeMTGeometryWithTracks).not.toHaveBeenCalled();
     expect(writeMTMetrics).toHaveBeenCalledOnce();
     const job = getJobs(service).get('mt-job');
     expect(
@@ -1624,16 +1624,16 @@ describe('ExportService — generateMicrotubuleMetrics', () => {
   });
 
   it('falls back to geometry-only (and still writes) when intensity yields no rows', async () => {
-    vi.mocked(computeMTGeometry).mockReturnValueOnce([geometryRow()]);
+    vi.mocked(computeMTGeometryWithTracks).mockReturnValueOnce({ rows: [geometryRow()], trackGrowth: [] });
     await callGenerateMT(service, [makeImage()], { metricsFormats: ['csv'] });
 
-    expect(computeMTGeometry).toHaveBeenCalledOnce();
+    expect(computeMTGeometryWithTracks).toHaveBeenCalledOnce();
     expect(writeMTMetrics).toHaveBeenCalledOnce();
   });
 
   it('falls back to geometry-only and warns when computeMTMetrics throws', async () => {
     vi.mocked(computeMTMetrics).mockRejectedValueOnce(new Error('ML down'));
-    vi.mocked(computeMTGeometry).mockReturnValueOnce([geometryRow({ lengthPx: 10 })]);
+    vi.mocked(computeMTGeometryWithTracks).mockReturnValueOnce({ rows: [geometryRow({ lengthPx: 10 })], trackGrowth: [] });
     seedProcessingJob(service, 'mt-err');
 
     await callGenerateMT(
@@ -1646,7 +1646,7 @@ describe('ExportService — generateMicrotubuleMetrics', () => {
       'mt-err'
     );
 
-    expect(computeMTGeometry).toHaveBeenCalledOnce();
+    expect(computeMTGeometryWithTracks).toHaveBeenCalledOnce();
     expect(writeMTMetrics).toHaveBeenCalledOnce();
     expect(
       getJobs(service).get('mt-err')?.warnings?.some(w => w.includes('could not be computed'))
@@ -1654,7 +1654,7 @@ describe('ExportService — generateMicrotubuleMetrics', () => {
   });
 
   it('writes no metrics file and warns when no polylines exist', async () => {
-    vi.mocked(computeMTGeometry).mockReturnValueOnce([]);
+    vi.mocked(computeMTGeometryWithTracks).mockReturnValueOnce({ rows: [], trackGrowth: [] });
     seedProcessingJob(service, 'mt-empty');
 
     await callGenerateMT(service, [makeImage()], { metricsFormats: ['csv'] }, 'mt-empty');
@@ -1668,7 +1668,7 @@ describe('ExportService — generateMicrotubuleMetrics', () => {
   });
 
   it('defaults to csv format (with the per-channel totals summary) when metricsFormats is absent', async () => {
-    vi.mocked(computeMTGeometry).mockReturnValueOnce([geometryRow({ lengthPx: 5 })]);
+    vi.mocked(computeMTGeometryWithTracks).mockReturnValueOnce({ rows: [geometryRow({ lengthPx: 5 })], trackGrowth: [] });
     await callGenerateMT(service, [makeImage()], {});
 
     expect(writeMTMetrics).toHaveBeenCalledWith(
@@ -1680,8 +1680,57 @@ describe('ExportService — generateMicrotubuleMetrics', () => {
       // channel list on a fixture with no fluorescent pair, which is exactly
       // the "sheet keeps its previous shape" guarantee.
       expect.any(Map),
+      expect.any(Array),
+      // The per-track growth table (metrics_tracks.*), 2026-12-19.
       expect.any(Array)
     );
+  });
+
+  it('hands the per-track growth table of the intensity path to the writer', async () => {
+    const track = {
+      video: 'v.nd2',
+      trackId: 't1',
+      observations: 3,
+      firstFrameIndex: 0,
+      lastFrameIndex: 2,
+      timeSpanS: 6,
+      growthSlopeUmPerMin: 0.5,
+      growthSlopeR2: 0.9,
+      growthTheilSenUmPerMin: 0.5,
+      growthSlopePxPerFrame: 0.1,
+      timeBasis: 'nominal' as const,
+      pixelSizeUm: 0.07,
+    };
+    vi.mocked(computeMTMetrics).mockResolvedValueOnce({
+      rows: [geometryRow({ channel: 'ch0', sumIntensity: 1000, label: 'MT1' })],
+      skipped: [],
+      trackGrowth: [track],
+    });
+    await callGenerateMT(service, [makeImage()], { metricsFormats: ['csv'] });
+    expect(vi.mocked(writeMTMetrics).mock.calls[0][6]).toEqual([track]);
+  });
+
+  it('hands the per-track growth table of the geometry-only path to the writer', async () => {
+    const track = {
+      video: 'v.nd2',
+      trackId: 't2',
+      observations: 1,
+      firstFrameIndex: 4,
+      lastFrameIndex: 4,
+      timeSpanS: 0,
+      growthSlopeUmPerMin: null,
+      growthSlopeR2: null,
+      growthTheilSenUmPerMin: null,
+      growthSlopePxPerFrame: null,
+      timeBasis: null,
+      pixelSizeUm: null,
+    };
+    vi.mocked(computeMTGeometryWithTracks).mockReturnValueOnce({
+      rows: [geometryRow()],
+      trackGrowth: [track],
+    });
+    await callGenerateMT(service, [makeImage()], { metricsFormats: ['csv'] });
+    expect(vi.mocked(writeMTMetrics).mock.calls[0][6]).toEqual([track]);
   });
 
   it('throws "Export cancelled by user" when the job is cancelled', async () => {

@@ -9,9 +9,14 @@ import {
 import { Polygon, type EditablePartClass } from '@/lib/segmentation';
 import PolygonVertices from './PolygonVertices';
 import PolygonContextMenu from '../context-menu/PolygonContextMenu';
-import { VertexDragState, EditMode } from '@/pages/segmentation/types';
+import {
+  VertexDragState,
+  EditMode,
+  isStrokeToolMode,
+} from '@/pages/segmentation/types';
 import { isMicrotubuleProject, type ProjectType } from '@/types';
 import type { MTTypeLabel } from '@/lib/api';
+import type { MtTypeChoice } from '../../utils/mtTypeTargets';
 import {
   colorFromInstanceId,
   darkenHex,
@@ -19,6 +24,7 @@ import {
   NEUTRAL_COLOR,
 } from '@/pages/segmentation/utils/instanceColors';
 import { isMembranePolygon, MEMBRANE_COLOR } from '@/lib/microcapsuleMembrane';
+import { SCRIBBLE_PENDING_OPACITY } from '../../utils/scribbleErase';
 import {
   POLYLINE_HIT_BAND_MULTIPLIER,
   STROKE_MULTIPLIER,
@@ -37,6 +43,9 @@ interface CanvasPolygonProps {
   viewportBounds?: { x: number; y: number; width: number; height: number };
   hideVertices?: boolean;
   isHovered?: boolean;
+  /** Touched by the delete tool's held scribble: drawn faded, deleted on
+   *  release (`useScribbleErase`). */
+  isPendingDelete?: boolean;
   isUndoRedoInProgress?: boolean;
   /** Colour neurites by the SOMA they belong to instead of by class. Neurite
    *  projects only; see `somaAssignmentColor` for why the two colourings
@@ -66,6 +75,8 @@ interface CanvasPolygonProps {
   multiSelectCount?: number;
   /** Propagate all multi-selected microtubules to the following frames. */
   onPropagateSelected?: () => void;
+  /** Propagate this microtubule, or the multi-selection, to other images. */
+  onPropagateToImages?: (polygonId: string) => void;
   /** Bulk delete of the multi-selection (whole track / current frame) and
    *  whether any of it is tracked. Forwarded straight to the context menu. */
   onDeleteSelected?: () => void;
@@ -83,6 +94,8 @@ interface CanvasPolygonProps {
   availableInstanceIds?: string[];
   /** Propagate this microtubule into all following frames (MT only). */
   onPropagateTrack?: (polygonId: string) => void;
+  /** Open the kymograph editor for this polyline (MT videos only). */
+  onShowKymograph?: (polygonId: string) => void;
   /** Total frames in the video — shown in the "delete whole track" dialog. */
   videoFrameCount?: number;
   onDeleteVertex?: (polygonId: string, vertexIndex: number) => void;
@@ -95,6 +108,12 @@ interface CanvasPolygonProps {
    *  'semantic' = the assigned type-label's colour. Non-MT projects pass
    *  'instance' (the default). */
   colorMode?: 'instance' | 'semantic';
+  /** MEDUSA track view: the outline's colour while colour stands for a
+   *  magnitude (length, duration) instead of the track. */
+  trackColor?: string;
+  /** MEDUSA track view: opacity of the fill, %. When given, the fill takes the
+   *  outline's colour. */
+  fillPercent?: number;
   /** Resolved by-label colour for this polyline; used only in semantic mode. */
   semanticColor?: string;
   /** Microtubule type-label palette — drives the "Set type" context submenu. */
@@ -102,7 +121,7 @@ interface CanvasPolygonProps {
   /** This polyline's current type-label id (check-marks the active label). */
   currentMtType?: string;
   /** Assign (or clear, with null) the microtubule type for this polyline. */
-  onChangeMtType?: (polygonId: string, mtType: string | null) => void;
+  onChangeMtType?: (polygonId: string, mtType: MtTypeChoice) => void;
   /** Create a new type label (name + colour) and return it for immediate assign. */
   onCreateMtLabel?: (
     name: string,
@@ -137,6 +156,7 @@ const CanvasPolygon = React.memo(
     viewportBounds,
     hideVertices = false,
     isHovered = false,
+    isPendingDelete = false,
     isUndoRedoInProgress = false,
     colorBySoma = false,
     somaLabels,
@@ -147,6 +167,7 @@ const CanvasPolygon = React.memo(
     isMultiSelected = false,
     multiSelectCount = 0,
     onPropagateSelected,
+    onPropagateToImages,
     onDeleteSelected,
     onDeleteSelectedFromFrame,
     selectedHasTrack,
@@ -158,6 +179,7 @@ const CanvasPolygon = React.memo(
     onChangeInstanceId,
     availableInstanceIds,
     onPropagateTrack,
+    onShowKymograph,
     videoFrameCount,
     onDeleteVertex,
     onDuplicateVertex,
@@ -165,6 +187,8 @@ const CanvasPolygon = React.memo(
     editMode,
     projectType,
     colorMode = 'instance',
+    trackColor,
+    fillPercent,
     semanticColor,
     mtTypeLabels,
     currentMtType,
@@ -370,12 +394,23 @@ const CanvasPolygon = React.memo(
           selected: isEffectivelySelected,
         });
       }
+      // MEDUSA: a closed filopodium the cross-frame tracker linked keeps its
+      // track's colour on every frame, like a microtubule in instance mode.
+      // Stroke only; the fill still comes from the external/internal class.
+      if (projectType === 'filopodia' && !isInternal && polygon.trackId) {
+        if (trackColor) return trackColor;
+        return colorFromInstanceId(polygon.trackId, {
+          selected: isEffectivelySelected,
+        });
+      }
       if (isInternal) {
         return isEffectivelySelected ? '#0b84da' : '#0ea5e9';
       } else {
         return isEffectivelySelected ? '#e11d48' : '#ef4444';
       }
     }, [
+      projectType,
+      trackColor,
       isMembrane,
       isPolyline,
       polygon.id,
@@ -399,9 +434,14 @@ const CanvasPolygon = React.memo(
       semanticColor,
     ]);
 
+    // Hover comes from the 24 px hit band, the delete scribble's hit test is
+    // 6 px: in delete mode a glow would promise a hit the click does not
+    // make. There the press itself is the feedback — it fades what it takes.
+    const showHover = isHovered && !isStrokeToolMode(editMode);
+
     // Compute hover-dependent stroke width multiplier
     const hoverStrokeMultiplier = isPolyline
-      ? isHovered
+      ? showHover
         ? STROKE_MULTIPLIER.polylineHovered
         : STROKE_MULTIPLIER.polyline
       : isSomaHighlighted
@@ -410,7 +450,7 @@ const CanvasPolygon = React.memo(
           // entry. Bigger than the 2.5 a hovered polyline gets, because a
           // closed shape starts from 1 rather than 1.5.
           STROKE_MULTIPLIER.somaHighlighted
-        : isHovered
+        : showHover
           ? STROKE_MULTIPLIER.polygonHovered
           : STROKE_MULTIPLIER.polygon;
     // A CSS declaration, not the `stroke-width` attribute: `var()` is not
@@ -433,7 +473,7 @@ const CanvasPolygon = React.memo(
     // prop, not through this component — see there for why it is not a CSS
     // class like the selection glow (WebKit paints none on an SVG child).
     const pathFilter =
-      isPolyline && isHovered && !isEffectivelySelected
+      isPolyline && showHover && !isEffectivelySelected
         ? 'url(#blue-glow)'
         : undefined;
 
@@ -456,6 +496,9 @@ const CanvasPolygon = React.memo(
         : undefined;
     const pathStyle: React.CSSProperties = {
       ...coreStyle,
+      ...(fillPercent !== undefined && !isPolyline && !isInternal
+        ? { fill: pathColor, fillOpacity: fillPercent / 100 }
+        : undefined),
       ...(isSomaHighlighted ? SOMA_HIGHLIGHT_STYLE : undefined),
       strokeWidth: strokeWidthCss,
     };
@@ -513,6 +556,15 @@ const CanvasPolygon = React.memo(
       (e: React.MouseEvent) => {
         e.stopPropagation();
         if (!onSelectPolygon) return;
+        // Delete mode acts on the PRESS: it starts a scribble that deletes
+        // what it touched on release (`useScribbleErase`). The click that
+        // follows must not act a second time — through `usePolygonSelection`
+        // it would delete again, and for a tracked microtubule reopen the
+        // scope dialog for this shape alone, replacing the one question the
+        // scribble asked about all of them. A Shift+click must not start a
+        // multi-selection the tool has no use for either. The eraser is the
+        // same kind of tool: its press already erased.
+        if (isStrokeToolMode(editMode)) return;
         // Only pass the `additive` arg on a Shift+click so a plain click stays a
         // single-argument call (keeps the single-selection call sites + their
         // tests unchanged).
@@ -522,7 +574,7 @@ const CanvasPolygon = React.memo(
           onSelectPolygon(id);
         }
       },
-      [onSelectPolygon, id]
+      [onSelectPolygon, id, editMode]
     );
 
     const handleDelete = useCallback(
@@ -542,7 +594,7 @@ const CanvasPolygon = React.memo(
       [onEditPolygon, id]
     );
     const handleChangeMtType = useCallback(
-      (mtType: string | null) => onChangeMtType?.(id, mtType),
+      (mtType: MtTypeChoice) => onChangeMtType?.(id, mtType),
       [onChangeMtType, id]
     );
     const handleChangePartClass = useCallback(
@@ -556,6 +608,14 @@ const CanvasPolygon = React.memo(
     const handlePropagate = useCallback(
       () => onPropagateTrack?.(id),
       [onPropagateTrack, id]
+    );
+    const handleShowKymograph = useCallback(
+      () => onShowKymograph?.(id),
+      [onShowKymograph, id]
+    );
+    const handlePropagateToImages = useCallback(
+      () => onPropagateToImages?.(id),
+      [onPropagateToImages, id]
     );
     const handleMouseEnter = useCallback(() => onHover?.(id), [onHover, id]);
     const handleMouseLeave = useCallback(() => onHover?.(null), [onHover]);
@@ -577,11 +637,15 @@ const CanvasPolygon = React.memo(
       (e: React.MouseEvent) => {
         if (canvasOwnsDoubleClick) return; // let it bubble to CanvasContainer
         e.stopPropagation();
+        // Two quick presses in delete mode are two strokes — typically a
+        // second try after a click that missed — not "edit this shape".
+        // The same for the eraser.
+        if (isStrokeToolMode(editMode)) return;
         if (onEditPolygon) {
           onEditPolygon(id);
         }
       },
-      [onEditPolygon, id, canvasOwnsDoubleClick]
+      [onEditPolygon, id, canvasOwnsDoubleClick, editMode]
     );
 
     const handleKeyDown = useCallback(
@@ -627,7 +691,15 @@ const CanvasPolygon = React.memo(
         onPropagate={
           isPolyline && onPropagateTrack ? handlePropagate : undefined
         }
+        onShowKymograph={
+          isPolyline && onShowKymograph ? handleShowKymograph : undefined
+        }
         onPropagateSelected={isPolyline ? onPropagateSelected : undefined}
+        onPropagateToImages={
+          isPolyline && onPropagateToImages
+            ? handlePropagateToImages
+            : undefined
+        }
         onDeleteSelected={isPolyline ? onDeleteSelected : undefined}
         onDeleteSelectedFromFrame={
           isPolyline ? onDeleteSelectedFromFrame : undefined
@@ -655,7 +727,11 @@ const CanvasPolygon = React.memo(
           onKeyDown={handleKeyDown}
           onMouseEnter={isPolyline ? handleMouseEnter : undefined}
           onMouseLeave={isPolyline ? handleMouseLeave : undefined}
-          style={{ outline: 'none' }}
+          style={
+            isPendingDelete
+              ? { outline: 'none', opacity: SCRIBBLE_PENDING_OPACITY }
+              : { outline: 'none' }
+          }
         >
           {/* Polyline hit-area: invisible thick stroke layered UNDER the
               visible path. Polylines are 1-D — the visible stroke is only
@@ -707,7 +783,12 @@ const CanvasPolygon = React.memo(
               // i.e. nowhere a user looks.
               editMode === EditMode.MoveShape
                 ? 'cursor-move'
-                : 'cursor-pointer',
+                : // The delete tool and the eraser draw a stroke over
+                  // shapes; a pointer over each one would read as "click to
+                  // act".
+                  isStrokeToolMode(editMode)
+                  ? 'cursor-crosshair'
+                  : 'cursor-pointer',
               isPolyline
                 ? 'polyline-path'
                 : polygon.partClass === 'core'
@@ -908,12 +989,17 @@ const CanvasPolygon = React.memo(
       prevProps.colorBySoma === nextProps.colorBySoma &&
       prevProps.colorMode === nextProps.colorMode &&
       prevProps.semanticColor === nextProps.semanticColor &&
+      prevProps.trackColor === nextProps.trackColor &&
+      prevProps.fillPercent === nextProps.fillPercent &&
       prevProps.currentMtType === nextProps.currentMtType &&
       prevProps.mtTypeLabels === nextProps.mtTypeLabels &&
       prevProps.onChangeMtType === nextProps.onChangeMtType &&
       prevProps.onCreateMtLabel === nextProps.onCreateMtLabel &&
       prevProps.isSelected === nextProps.isSelected &&
       prevProps.isHovered === nextProps.isHovered &&
+      // The delete scribble's fade. Without it the memo keeps a shape at full
+      // opacity while the stroke says it is about to go (CLAUDE.md #5).
+      prevProps.isPendingDelete === nextProps.isPendingDelete &&
       prevProps.isUndoRedoInProgress === nextProps.isUndoRedoInProgress &&
       // No `zoom` term: the component has no zoom prop. Sizes follow the
       // zoom through CSS (see `utils/overlayScale.ts`), which is what lets a
@@ -935,10 +1021,12 @@ const CanvasPolygon = React.memo(
       prevProps.onChangeInstanceId === nextProps.onChangeInstanceId &&
       prevProps.availableInstanceIds === nextProps.availableInstanceIds &&
       prevProps.onPropagateTrack === nextProps.onPropagateTrack &&
+      prevProps.onShowKymograph === nextProps.onShowKymograph &&
       prevProps.videoFrameCount === nextProps.videoFrameCount &&
       prevProps.isMultiSelected === nextProps.isMultiSelected &&
       prevProps.multiSelectCount === nextProps.multiSelectCount &&
       prevProps.onPropagateSelected === nextProps.onPropagateSelected &&
+      prevProps.onPropagateToImages === nextProps.onPropagateToImages &&
       prevProps.onDeleteSelected === nextProps.onDeleteSelected &&
       prevProps.onDeleteSelectedFromFrame ===
         nextProps.onDeleteSelectedFromFrame &&

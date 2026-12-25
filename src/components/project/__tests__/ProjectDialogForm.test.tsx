@@ -23,8 +23,13 @@ vi.mock('@/hooks/useProjectForm', () => ({
     setProjectName: vi.fn(),
     projectDescription: '',
     setProjectDescription: vi.fn(),
+    projectType: null,
+    setProjectType: vi.fn(),
+    projectTypeError: false,
+    projectTypeRef: { current: null },
     isCreating: false,
     handleCreateProject: mockHandleCreateProject,
+    handleNameInvalid: vi.fn(),
   })),
 }));
 
@@ -82,8 +87,13 @@ describe('ProjectDialogForm', () => {
       setProjectName: vi.fn(),
       projectDescription: '',
       setProjectDescription: vi.fn(),
+      projectType: null,
+      setProjectType: vi.fn(),
+      projectTypeError: false,
+      projectTypeRef: { current: null },
       isCreating: false,
       handleCreateProject: handleCreate,
+      handleNameInvalid: vi.fn(),
     });
 
     render(<ProjectDialogForm onClose={vi.fn()} />);
@@ -101,8 +111,13 @@ describe('ProjectDialogForm', () => {
       setProjectName: vi.fn(),
       projectDescription: '',
       setProjectDescription: vi.fn(),
+      projectType: null,
+      setProjectType: vi.fn(),
+      projectTypeError: false,
+      projectTypeRef: { current: null },
       isCreating: true,
       handleCreateProject: vi.fn(),
+      handleNameInvalid: vi.fn(),
     });
 
     render(<ProjectDialogForm onClose={vi.fn()} />);

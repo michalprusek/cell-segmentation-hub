@@ -45,6 +45,8 @@ interface RenderOptions {
   selectedPolygonId?: string | null;
   polygons?: ReturnType<typeof createMockPolygon>[];
   hoveredJoinTarget?: { polygonId: string; endpoint: 'head' | 'tail' } | null;
+  scribblePoints?: Array<{ x: number; y: number }>;
+  eraserRadius?: number;
 }
 
 const renderLayer = (opts: RenderOptions = {}) =>
@@ -58,7 +60,9 @@ const renderLayer = (opts: RenderOptions = {}) =>
         interactionState={opts.interactionState ?? makeInteraction()}
         selectedPolygonId={opts.selectedPolygonId ?? null}
         polygons={opts.polygons ?? []}
+        scribblePoints={opts.scribblePoints}
         hoveredJoinTarget={opts.hoveredJoinTarget ?? null}
+        eraserRadius={opts.eraserRadius}
       />
     </svg>
   );
@@ -759,5 +763,96 @@ describe('screen-pixel sizes', () => {
       });
       expect(seen).toEqual(expected);
     });
+  });
+});
+
+describe('CanvasTemporaryGeometryLayer — delete-tool scribble trail', () => {
+  it('draws the scribble trail', () => {
+    const { container } = renderLayer({
+      editMode: EditMode.DeletePolygon,
+      scribblePoints: [
+        { x: 1, y: 2 },
+        { x: 3, y: 4 },
+        { x: 5, y: 6 },
+      ],
+    });
+    const trail = container.querySelector('[data-testid="scribble-trail"]');
+    expect(trail).not.toBeNull();
+    expect(trail!.getAttribute('points')).toBe('1,2 3,4 5,6');
+    // The trail must never swallow the pointer: the stroke is still being
+    // drawn underneath it.
+    expect(trail!.getAttribute('pointer-events')).toBe('none');
+  });
+
+  it('draws nothing without a scribble', () => {
+    const { container } = renderLayer({ editMode: EditMode.DeletePolygon });
+    expect(
+      container.querySelector('[data-testid="scribble-trail"]')
+    ).toBeNull();
+  });
+
+  it('draws a one-point scribble (a click) as a dot-length stroke', () => {
+    const { container } = renderLayer({
+      editMode: EditMode.DeletePolygon,
+      scribblePoints: [{ x: 7, y: 8 }],
+    });
+    // A single-point polyline is invisible; repeating the point with round
+    // caps renders the dot the click's hit test used.
+    expect(
+      container
+        .querySelector('[data-testid="scribble-trail"]')!
+        .getAttribute('points')
+    ).toBe('7,8 7,8');
+  });
+});
+
+describe('CanvasTemporaryGeometryLayer — microtubule eraser cursor', () => {
+  const circles = (container: HTMLElement) =>
+    Array.from(
+      container.querySelectorAll('[data-testid="eraser-cursor"] circle')
+    );
+
+  it('draws the erased disc around the cursor, in IMAGE pixels', () => {
+    const { container } = renderLayer({
+      editMode: EditMode.ErasePolyline,
+      cursorPosition: { x: 30, y: 40 },
+      eraserRadius: 12,
+      // At zoom 4 a screen-pixel radius would read 3; the disc stays 12.
+      transform: makeTransform({ zoom: 4 }),
+    });
+    const rings = circles(container);
+    expect(rings).toHaveLength(2);
+    for (const ring of rings) {
+      expect(ring.getAttribute('cx')).toBe('30');
+      expect(ring.getAttribute('cy')).toBe('40');
+      expect(ring.getAttribute('r')).toBe('12');
+    }
+    // It must never take the pointer from the canvas underneath.
+    expect(
+      container
+        .querySelector('[data-testid="eraser-cursor"]')!
+        .getAttribute('pointer-events')
+    ).toBe('none');
+  });
+
+  it.each([EditMode.View, EditMode.DeletePolygon, EditMode.Slice])(
+    'draws nothing in %s',
+    editMode => {
+      const { container } = renderLayer({
+        editMode,
+        cursorPosition: { x: 30, y: 40 },
+        eraserRadius: 12,
+      });
+      expect(circles(container)).toHaveLength(0);
+    }
+  );
+
+  it('draws nothing while the pointer is off the canvas', () => {
+    const { container } = renderLayer({
+      editMode: EditMode.ErasePolyline,
+      cursorPosition: null,
+      eraserRadius: 12,
+    });
+    expect(circles(container)).toHaveLength(0);
   });
 });

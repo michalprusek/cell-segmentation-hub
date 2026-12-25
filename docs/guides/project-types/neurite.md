@@ -198,6 +198,11 @@ closed polygon and choose **Set as soma** or **Set as neurite**. That is how a
 soma the model missed is added — draw the polygon, then give it its class —
 and how a region filed under the wrong class is moved to the other.
 
+**Slice** keeps the class on both halves. The larger half of a sliced soma
+stays that soma, so the neurites assigned to it stay assigned; the other half
+is a new soma with none. Both halves of a sliced neurite stay assigned to the
+somas it had.
+
 > **A polygon with no class is not measured as a region.** A polygon you draw
 > by hand starts with none and is drawn in the ordinary external red. The
 > export keeps only polygons whose class is `neurite` or `soma` (`classOf` in

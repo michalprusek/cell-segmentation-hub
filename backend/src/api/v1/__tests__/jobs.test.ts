@@ -473,6 +473,9 @@ describe('the worker', () => {
       page: 0,
       maxPixels: JOB_MAX_PIXELS,
     });
+    // A job waits for the ML slot as long as it takes: nobody holds a
+    // connection open for it.
+    expect(segmentWithMl.mock.calls[0][0].maxSlotWaitMs).toBeUndefined();
     expect(segmentWithMl.mock.calls[0][0].image.equals(PNG(1))).toBe(true);
     expect(segmentWithMl.mock.calls[1][0].image.equals(PNG(2))).toBe(true);
 

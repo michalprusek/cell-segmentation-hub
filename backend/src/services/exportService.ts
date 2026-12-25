@@ -52,22 +52,36 @@ import {
 } from './export/exportFileOperations';
 import {
   computeMTMetrics,
-  computeMTGeometry,
+  computeMTGeometryWithTracks,
   writeMTMetrics,
+  plausibleVideoScale,
+  MT_MAX_VIDEO_UM_PER_PX,
   type MTMetricsRow,
   type MTChannelSummaryRow,
+  type MTTrackGrowthRow,
+  type MTVideoTiming,
 } from './export/mtMetricsExporter';
 import {
   computeNeuriteMetrics,
   writeNeuriteMetrics,
 } from './export/neuriteMetricsExporter';
 import { computeNeuriteIntensity } from './export/neuriteIntensityExporter';
+import { writeFilopodiaMetrics } from './export/filopodiaMetricsExporter';
 import {
   exportMicrotubuleKymographs,
   type MTKymographOptions,
 } from './export/mtKymographExporter';
 import { exportImageJRoiSets } from './export/imagejRoiEncoder';
 import { exportCvatAnnotations } from './export/cvatExporter';
+import {
+  EXPORT_TRACKING_MAX_WAIT_MS,
+  trackingStillOwedWarning,
+  VIDEO_TRACKING_STATUS_FILE,
+  videosOwingTracking,
+  videoTrackingStatus,
+  waitForExportTracking,
+  type TrackingWaitVideo,
+} from './export/trackingWait';
 
 const YOLO_WRITE_CONCURRENCY = 16;
 
@@ -97,6 +111,14 @@ export interface ExportOptions {
   includeDocumentation?: boolean;
   selectedImageIds?: string[];
   pixelToMicrometerScale?: number;
+  /**
+   * True when `pixelToMicrometerScale` is the export dialog's PREFILL (from the
+   * images' or the project's calibration), not a value the user typed. For
+   * microtubule metrics a prefilled scale only fills in for videos without a
+   * pixel size of their own; any other scale (typed, or sent by an API caller,
+   * where the flag is absent) replaces every video's (`videoPixelScale`).
+   */
+  pixelScalePrefilled?: boolean;
   /**
    * Microtubule-only export options. For ``microtubules`` projects the MT
    * metrics exporter owns the standard ``metrics.{csv,xlsx,json}`` files:
@@ -147,6 +169,15 @@ export interface ExportOptions {
      * bodies and 76 % of detected connections lose an endpoint without it.
      */
     classify?: boolean;
+  };
+  /**
+   * MEDUSA (`filopodia` projects) metrics: `filopodia_metrics/<video or
+   * image>/*.csv` from the ML `/api/v1/filopodia/metrics` route, one call per
+   * video container and per still. ON unless `enabled === false`; ignored for
+   * every other project type.
+   */
+  filopodiaMetrics?: {
+    enabled?: boolean;
   };
 }
 
@@ -222,6 +253,13 @@ export interface ExportJob {
    * warnings, not errors.
    */
   warnings?: string[];
+  /** While the job waits for the cross-frame tracking of videos it covers
+   *  (export/trackingWait.ts): those videos. Absent otherwise. Read by the
+   *  status poll as well as sent with `export:progress`. */
+  waitingForTracking?: TrackingWaitVideo[];
+  /** Covered videos whose tracking failed: exported without track ids and
+   *  growth rates for microtubules. Sent with `export:completed`. */
+  trackingFailed?: Array<{ containerId: string; name: string }>;
 }
 
 /** Thrown by `processExportJob`'s cancellation check to unwind the pipeline.
@@ -245,6 +283,8 @@ export class ExportService {
     return this.exportJobs.get(jobId)?.status === 'cancelled';
   }
   private exportJobs: Map<string, ExportJob>;
+  /** Aborted by `cancelJob`: wakes the job's wait for tracking at once. */
+  private trackingWaitAborts = new Map<string, AbortController>();
   private cleanupInterval: NodeJS.Timeout | null = null;
   private readonly JOB_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
   private readonly MAX_JOBS = 1000; // Maximum number of jobs to keep in memory
@@ -488,8 +528,54 @@ export class ExportService {
         );
       }
 
+      // A video whose tracking is still to come is waited for BEFORE its data
+      // is read: an export read earlier comes out without track ids or
+      // growth rates, and says nothing (export/trackingWait.ts).
+      // One ceiling for all the waits of this job (the first one and up to two
+      // more below): the job holds its user's single export slot meanwhile.
+      const trackingDeadline = Date.now() + EXPORT_TRACKING_MAX_WAIT_MS;
+      const settleTracking = async (): Promise<void> => {
+        const abort = new AbortController();
+        this.trackingWaitAborts.set(jobId, abort);
+        let outcome: Awaited<ReturnType<typeof waitForExportTracking>>;
+        try {
+          outcome = await waitForExportTracking({
+            projectId,
+            selectedImageIds: options.selectedImageIds,
+            deadline: trackingDeadline,
+            signal: abort.signal,
+            checkCancellation,
+            onWaiting: videos => {
+              job.waitingForTracking = videos;
+              this.updateJobProgress(jobId, 0, 'tracking', {
+                current: 0,
+                total: videos.length,
+                currentItem: videos.map(v => v.name).join(', '),
+              });
+            },
+          });
+        } finally {
+          this.trackingWaitAborts.delete(jobId);
+          // Also when the wait throws (cancelled, or the export failed): the
+          // job's status must not keep saying it waits.
+          delete job.waitingForTracking;
+        }
+        const { waited, failed } = outcome;
+        if (waited) {
+          // The wait is over and the reading starts: said at once, so that a
+          // page does not take a job lost from here on for one lost while it
+          // waited (it restarts only those by itself).
+          this.updateJobProgress(jobId, 0);
+        }
+        job.trackingFailed = failed.map(({ containerId, name }) => ({
+          containerId,
+          name,
+        }));
+      };
+      await settleTracking();
+
       // Get project data with optimized query - only select needed fields
-      const project = await prisma.project.findUnique({
+      const projectQuery = {
         where: { id: projectId },
         select: {
           id: true,
@@ -548,15 +634,60 @@ export class ExportService {
             },
           },
         },
-      });
+      } satisfies Prisma.ProjectFindUniqueArgs;
+      const readProject = (): Promise<Prisma.ProjectGetPayload<
+        typeof projectQuery
+      > | null> => prisma.project.findUnique(projectQuery);
+      let read = await readProject();
+      // Videos still owing tracking after the last read: exported as read.
+      let stillOwed: TrackingWaitVideo[] = [];
+      // A frame segmented between the wait and the read owes tracks again:
+      // wait for those and read again. Twice at most (the rest of the export
+      // reads from this snapshot); after that the export goes on, and says so.
+      for (let again = 0; ; again++) {
+        const owing = await videosOwingTracking(
+          projectId,
+          options.selectedImageIds
+        );
+        if (owing.length === 0) {
+          break;
+        }
+        if (again === 2) {
+          stillOwed = owing;
+          job.warnings = [
+            ...(job.warnings ?? []),
+            trackingStillOwedWarning(owing),
+          ];
+          break;
+        }
+        await settleTracking();
+        read = await readProject();
+      }
 
-      if (!project) {
+      if (!read) {
         throw new Error('Project not found');
       }
+      // A const, so that the callbacks below keep the narrowing.
+      const project = read;
 
       // Create temporary export directory
       const exportDir = path.join(process.env.EXPORT_DIR || './exports', jobId);
       await fs.mkdir(exportDir, { recursive: true });
+
+      // In the archive as well as in a toast: a toast at the end of a wait of
+      // up to two hours is easy to miss (why metrics/metrics_status.json
+      // exists). Written only when a covered video has no or incomplete
+      // track ids.
+      if ((job.trackingFailed?.length ?? 0) > 0 || stillOwed.length > 0) {
+        await fs.writeFile(
+          path.join(exportDir, VIDEO_TRACKING_STATUS_FILE),
+          JSON.stringify(
+            videoTrackingStatus(job.trackingFailed ?? [], stillOwed),
+            null,
+            2
+          )
+        );
+      }
 
       // Create folder structure
       await this.createFolderStructure(exportDir);
@@ -747,7 +878,20 @@ export class ExportService {
         mtIntensityStatusPromise = this.generateMicrotubuleMetrics(
           project.images as ImageWithSegmentation[],
           exportDir,
-          options,
+          // The project's pixel size stands in for a scale the caller did not
+          // send (an API export), as for every other project type. It is a
+          // fallback only: each video's own pixel size still wins, unless the
+          // user typed the scale (`videoPixelScale`).
+          {
+            ...options,
+            pixelToMicrometerScale:
+              options.pixelToMicrometerScale ?? project.pixelSizeUm ?? undefined,
+            // The project's value is a fallback, never an explicit choice.
+            pixelScalePrefilled:
+              options.pixelToMicrometerScale == null
+                ? true
+                : options.pixelScalePrefilled === true,
+          },
           jobId,
           mlRequestGate
         );
@@ -793,6 +937,24 @@ export class ExportService {
               'neurite-metrics'
             );
           })
+        );
+      }
+
+      // MEDUSA metrics (filopodia projects only). Not counted in `totalSteps`
+      // (countExportSteps is pinned by its tests), so it moves no progress
+      // band; it never rejects, so it cannot fail the ZIP either.
+      if (
+        project.type === 'filopodia' &&
+        project.images?.length &&
+        options.filopodiaMetrics?.enabled !== false
+      ) {
+        exportTasks.push(
+          this.generateFilopodiaMetrics(
+            project.images,
+            exportDir,
+            options.pixelToMicrometerScale ?? project.pixelSizeUm ?? null,
+            jobId
+          )
         );
       }
 
@@ -994,8 +1156,9 @@ export class ExportService {
       // Check for cancellation before creating ZIP
       checkCancellation();
 
-      // Create ZIP archive (no compression)
-      const zipPath = await createZipArchive(exportDir, project.title);
+      // Create ZIP archive (deflate level 6, see createZipArchive; zlib runs
+      // on the libuv pool, so it does not block the event loop)
+      const zipPath = await createZipArchive(exportDir, jobId);
 
       // Check for cancellation after ZIP creation
       checkCancellation();
@@ -1041,6 +1204,7 @@ export class ExportService {
       this.sendToUser(userId, 'export:completed', {
         jobId,
         warnings: job.warnings ?? [],
+        trackingFailed: job.trackingFailed ?? [],
       });
 
       // Clean up temporary directory
@@ -1243,8 +1407,12 @@ export class ExportService {
     let processedCount = 0;
     let skippedCount = 0;
 
-    // Use optimal concurrency based on system resources
-    // Typically 4-8 concurrent operations work well for I/O bound tasks
+    // How many renders are in flight at once. Rendering is CPU work, not
+    // I/O: the image decode and the drawing run on the event loop (each
+    // render yields between chunks), and the PNG encode runs on the libuv
+    // pool, at most PNG_ENCODE_CONCURRENCY at a time whatever this is
+    // (visualizationGenerator.ts). Above that, a higher value mostly adds
+    // decoded canvases held in memory while they wait for the encoder.
     const concurrency = Math.min(
       8,
       Math.max(4, Math.floor(images.length / 10))
@@ -1914,6 +2082,65 @@ export class ExportService {
   }
 
   /**
+   * Frame interval + channels JSON of each video container, for the MT growth
+   * columns on the geometry-only fallback (`computeMTGeometry` has no query of
+   * its own; the intensity path reads the same two fields itself).
+   *
+   * Never throws. This runs on the FALLBACK path, the one that exists so a
+   * microtubule export always ships its lengths: a failed lookup costs the
+   * µm/min column and the metadata copy check, logged, and nothing else.
+   */
+  private async containerGrowthTiming(
+    images: ImageWithSegmentation[]
+  ): Promise<Map<string, MTVideoTiming>> {
+    const parentIds = [
+      ...new Set(
+        images
+          .map(i => i.parentVideoId)
+          .filter((id): id is string => typeof id === 'string' && id !== '')
+      ),
+    ];
+    if (parentIds.length === 0) {
+      return new Map();
+    }
+    try {
+      const parents =
+        (await prisma.image.findMany({
+          where: { id: { in: parentIds } },
+          select: {
+            id: true,
+            frameIntervalMs: true,
+            frameTimesMs: true,
+            frameCount: true,
+            pixelSizeUm: true,
+            channels: true,
+            name: true,
+          },
+        })) ?? [];
+      return new Map(
+        parents.map(p => [
+          p.id,
+          {
+            frameIntervalMs: p.frameIntervalMs,
+            frameTimesMs: p.frameTimesMs,
+            frameCount: p.frameCount,
+            pixelSizeUm: p.pixelSizeUm,
+            channels: p.channels,
+            name: p.name,
+          },
+        ])
+      );
+    } catch (err) {
+      logger.warn(
+        'MT growth columns: video container lookup failed; growth in µm/min and per-video µm/px fall back',
+        'ExportService',
+        { error: err instanceof Error ? err.message : String(err) }
+      );
+      return new Map();
+    }
+  }
+
+  /**
    * Microtubule metrics exporter — owns the `metrics.{csv,xlsx,json}` files
    * for MT projects (the standard closed-polygon report is skipped upstream
    * because MT annotations are open polylines with no area).
@@ -2066,6 +2293,92 @@ export class ExportService {
     }
   }
 
+  /**
+   * MEDUSA metrics into `filopodia_metrics/`. `writeFilopodiaMetrics` never
+   * throws and writes a README into every unit it could not measure; this
+   * turns those units into `job.warnings`, the part the user sees.
+   */
+  private async generateFilopodiaMetrics(
+    images: Array<{
+      id: string;
+      name: string;
+      width: number | null;
+      height: number | null;
+      originalPath: string;
+      parentVideoId: string | null;
+      isVideoContainer: boolean;
+      frameIndex: number | null;
+      pixelSizeUm: number | null;
+      segmentation: {
+        polygons: string;
+        model?: string | null;
+        imageWidth?: number | null;
+        imageHeight?: number | null;
+      } | null;
+    }>,
+    exportDir: string,
+    projectPixelSizeUm: number | null,
+    jobId: string
+  ): Promise<void> {
+    const addWarning = (text: string): void => {
+      const job = this.exportJobs.get(jobId);
+      if (job) {
+        job.warnings = [...(job.warnings ?? []), text];
+      }
+    };
+    try {
+      const outcome = await writeFilopodiaMetrics(
+        images.map(img => ({
+          id: img.id,
+          name: img.name,
+          width: img.width,
+          height: img.height,
+          originalPath: img.originalPath,
+          parentVideoId: img.parentVideoId,
+          isVideoContainer: img.isVideoContainer,
+          frameIndex: img.frameIndex,
+          pixelSizeUm: img.pixelSizeUm,
+          segmentation: img.segmentation
+            ? {
+                polygons: img.segmentation.polygons,
+                model: img.segmentation.model ?? null,
+                imageWidth: img.segmentation.imageWidth ?? null,
+                imageHeight: img.segmentation.imageHeight ?? null,
+              }
+            : null,
+        })),
+        exportDir,
+        projectPixelSizeUm
+      );
+      if (outcome.noPixelSize.length) {
+        addWarning(
+          `Filopodia metrics need the pixel size; ${outcome.noPixelSize.length} video(s)/image(s) have none, so their folders in filopodia_metrics/ hold only a README. Set the pixel size and export again.`
+        );
+      }
+      if (outcome.failed.length) {
+        addWarning(
+          `Filopodia metrics could not be computed for ${outcome.failed.length} video(s)/image(s); see the README in their folders in filopodia_metrics/.`
+        );
+      }
+      logger.info('Filopodia metrics written', 'ExportService', {
+        written: outcome.written,
+        noPixelSize: outcome.noPixelSize.length,
+        failed: outcome.failed.slice(0, 10),
+      });
+    } catch (error) {
+      // writeFilopodiaMetrics catches its own failures; this guards a bug in
+      // it, which must not fail the rest of the export.
+      logger.error(
+        'Filopodia metrics failed',
+        error instanceof Error ? error : new Error(String(error)),
+        'ExportService'
+      );
+      addWarning(
+        'Filopodia metrics could not be computed for this export. Try the export again; if it keeps failing, report it.'
+      );
+    }
+  }
+
   private async generateMicrotubuleMetrics(
     images: ImageWithSegmentation[],
     exportDir: string,
@@ -2082,6 +2395,19 @@ export class ExportService {
       ? options.metricsFormats
       : (['csv'] as const);
     const scale = options.pixelToMicrometerScale ?? null;
+    // Typed in the dialog or sent by an API caller: it replaces each video's
+    // own pixel size. A prefill (or the project's value) only fills in.
+    const explicitScale = scale !== null && options.pixelScalePrefilled !== true;
+    if (!explicitScale && scale !== null && plausibleVideoScale(scale) === null) {
+      // A print resolution prefilled from a video's own calibration (see
+      // `videoPixelScale`): passed over, so say why the µm columns are blank.
+      logger.warn(
+        `MT metrics: fill-in scale ${scale} µm/px is above ${MT_MAX_VIDEO_UM_PER_PX} ` +
+          '(a print resolution); videos without a pixel size of their own stay in px',
+        'ExportService',
+        { projectId, scale }
+      );
+    }
     const frameInputs = images.map(i => ({
       id: i.id,
       name: i.name,
@@ -2119,6 +2445,7 @@ export class ExportService {
     // Whole-video per-channel totals (independent of the MTs) → second sheet /
     // companion file. Empty on the geometry-only fallback.
     let channelSummaries: MTChannelSummaryRow[] = [];
+    let trackGrowth: MTTrackGrowthRow[] = [];
     // Cross-channel competition columns. Both stay empty unless a container
     // carried two or more FLUORESCENT channels, so a single-label export
     // writes exactly the sheet it always did.
@@ -2141,11 +2468,13 @@ export class ExportService {
           marginMultiplier,
           channels,
           pixelToMicrometerScale: scale,
+          pixelScaleOverride: explicitScale,
         },
         mlGate
       );
       rows = mtResult.rows;
       channelSummaries = mtResult.channelSummaries ?? [];
+      trackGrowth = mtResult.trackGrowth ?? [];
       // `??` for the same reason as `channelSummaries` above: a partial return
       // must degrade to "no competition columns", never to `undefined` flowing
       // into the writers.
@@ -2184,7 +2513,15 @@ export class ExportService {
       for (const label of await getMtTypeLabels(projectId)) {
         mtTypeNameById.set(label.id, label.name);
       }
-      rows = computeMTGeometry(frameInputs, scale, mtTypeNameById);
+      const geometry = computeMTGeometryWithTracks(
+        frameInputs,
+        scale,
+        mtTypeNameById,
+        await this.containerGrowthTiming(images),
+        explicitScale
+      );
+      rows = geometry.rows;
+      trackGrowth = geometry.trackGrowth;
     }
 
     if (!rows.length) {
@@ -2210,7 +2547,8 @@ export class ExportService {
       formats,
       channelSummaries,
       competition,
-      fluorescentChannels
+      fluorescentChannels,
+      trackGrowth
     );
 
     // ALWAYS stamp the outcome directly beside metrics.* — durable and
@@ -2499,6 +2837,8 @@ export class ExportService {
       // Mark job as cancelled immediately
       job.status = 'cancelled';
       job.completedAt = new Date();
+      // A job waiting for tracking checks the cancellation when it wakes.
+      this.trackingWaitAborts.get(jobId)?.abort();
 
       void recordExportEvent({
         kind: 'project',

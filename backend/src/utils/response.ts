@@ -179,10 +179,13 @@ export const ResponseHelper = {
   conflict(
     res: Response,
     message = 'Konflikt dat',
-    context?: string
+    context?: string,
+    /** A machine code the client branches on (e.g. `SEGMENTATION_STALE`);
+     *  clients match on this, never on the message. */
+    code = 'CONFLICT'
   ): Response<ApiResponse> {
     const apiError: ApiError = {
-      code: 'CONFLICT',
+      code,
       message,
     };
 

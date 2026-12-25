@@ -159,6 +159,63 @@ describe('pythonExtractor', () => {
     });
   });
 
+  // ── Child environment ─────────────────────────────────────────────────────
+
+  describe('helper environment', () => {
+    // numpy's transparent-huge-page madvise made every frame of an ND2 extract
+    // compact memory synchronously on a fragmented host: 36 s per frame and a
+    // host-wide memory stall on 2026-12-04 (numbers in pythonHelperEnv.ts).
+    // The helper must never be spawned without the opt-out, whichever entry
+    // point reaches runHelper.
+    const entryPoints: Array<[string, () => Promise<unknown>]> = [
+      ['extractNd2', () => extractNd2('/data/file.nd2', '/dest', undefined, true)],
+      ['extractTiffStack', () => extractTiffStack('/a', '/b')],
+      ['classifyTiff', () => classifyTiff('/tmp/upload.tif')],
+      [
+        'correctDriftInContainer',
+        () => correctDriftInContainer('/dest/c1', ['IRM'], 'IRM'),
+      ],
+    ];
+
+    it.each(entryPoints)(
+      '%s spawns its helper with NUMPY_MADVISE_HUGEPAGE=0 and the backend env',
+      async (_name, call) => {
+        delete process.env.NUMPY_MADVISE_HUGEPAGE;
+        process.env.SPHEROSEG_TEST_PASSTHROUGH = 'kept';
+        const fake = makeFakeChild();
+        setupSpawn(fake);
+        resolveWith(fake, [JSON.stringify(makePythonResult())]);
+
+        try {
+          await call();
+        } finally {
+          delete process.env.SPHEROSEG_TEST_PASSTHROUGH;
+        }
+
+        const options = mockSpawn.mock.calls[0][2];
+        expect(options?.env?.NUMPY_MADVISE_HUGEPAGE).toBe('0');
+        // The opt-out is ADDED to the backend's environment, not a replacement
+        // for it: PATH and everything else the backend runs with must survive.
+        expect(options?.env?.SPHEROSEG_TEST_PASSTHROUGH).toBe('kept');
+      }
+    );
+
+    it('leaves an operator-set NUMPY_MADVISE_HUGEPAGE alone', async () => {
+      process.env.NUMPY_MADVISE_HUGEPAGE = '1';
+      const fake = makeFakeChild();
+      setupSpawn(fake);
+      resolveWith(fake, [JSON.stringify(makePythonResult())]);
+
+      try {
+        await extractNd2('/data/file.nd2', '/dest');
+      } finally {
+        delete process.env.NUMPY_MADVISE_HUGEPAGE;
+      }
+
+      expect(mockSpawn.mock.calls[0][2]?.env?.NUMPY_MADVISE_HUGEPAGE).toBe('1');
+    });
+  });
+
   describe('classifyTiff', () => {
     it('runs the extractor in --classify mode on the source alone, and returns its verdict', async () => {
       const fake = makeFakeChild();
@@ -675,6 +732,25 @@ describe('pythonExtractor', () => {
       const r = await runExtraction(makePythonResult({ durationMs: 1200 }));
       expect(r.durationMs).toBe(1200);
     });
+
+    it('keeps the recorded frame times when there is one per frame', async () => {
+      const times = [0, 100, 200, 25_000, 25_100];
+      const r = await runExtraction(makePythonResult({ frameTimesMs: times }));
+      expect(r.frameTimesMs).toEqual(times);
+    });
+
+    it('drops frame times that cannot serve as a clock', async () => {
+      for (const frameTimesMs of [
+        undefined, // a helper older than the field
+        null,
+        [0, 100, 200, 300], // one short of frameCount 5
+        [0, 100, 100, 200, 300], // not increasing
+        [0, 100, 'x', 200, 300],
+      ]) {
+        const r = await runExtraction(makePythonResult({ frameTimesMs }));
+        expect(r.frameTimesMs).toBeNull();
+      }
+    });
   });
 
   // ── Multi-position ND2 (well-plate / multipoint) ──────────────────────────
@@ -741,6 +817,45 @@ describe('pythonExtractor', () => {
       expect(p0.result.frameCount).toBe(1);
       // Unnamed point → positionName null (caller falls back to ordinal).
       expect(p1.positionName).toBeNull();
+    });
+
+    it("keeps each position's own recorded frame times", async () => {
+      // The positions of one time loop are imaged one after another, so each
+      // has its own clock (offset, and here a pause only in position 1).
+      const fake = makeFakeChild();
+      setupSpawn(fake);
+      const position = (index: number, frameTimesMs: unknown): object => ({
+        index,
+        name: null,
+        stageXUm: 0,
+        stageYUm: 0,
+        framesSubdir: `pos_000${index}`,
+        originalFile: 'original.tif',
+        frameCount: 3,
+        durationMs: null,
+        frameIntervalMs: 5000,
+        frameTimesMs,
+        pixelSizeUm: 0.072,
+        width: 64,
+        height: 64,
+        channels: [{ name: 'IRM', displayName: 'IRM', wavelengthNm: 525 }],
+      });
+      resolveWith(fake, [
+        JSON.stringify({
+          positions: [
+            position(0, [0, 5000, 10000]),
+            position(1, [800, 5800, 30800]),
+            position(2, [0, 5000]), // one short: no clock for this one
+          ],
+        }),
+      ]);
+      const outcome = await extractNd2('/well.nd2', '/dest');
+      if (outcome.kind !== 'multi') throw new Error('expected multi');
+      expect(outcome.positions.map(p => p.result.frameTimesMs)).toEqual([
+        [0, 5000, 10000],
+        [800, 5800, 30800],
+        null,
+      ]);
     });
   });
 });

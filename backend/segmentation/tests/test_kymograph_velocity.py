@@ -31,6 +31,7 @@ if str(SEG_ROOT) not in sys.path:
     sys.path.insert(0, str(SEG_ROOT))
 
 from api.kymograph_velocity import (  # noqa: E402
+    TIME_EDGE_TOL_ROWS,
     _subpixel_peak,
     detect_tracks,
     edge_touch,
@@ -38,6 +39,8 @@ from api.kymograph_velocity import (  # noqa: E402
     flag_bright_outliers,
     kymograph_polarity,
     net_velocity_threshold,
+    time_edge_touch,
+    track_kinematics,
     tracks_intensity,
 )
 
@@ -120,6 +123,59 @@ def test_edge_touch_tol_boundary_inclusive():
     # Right boundary is n_samples-1-tol == 57.
     assert edge_touch([[0, 30], [1, 57.0]], L) == "right"  # max == 57
     assert edge_touch([[0, 30], [1, 56.99]], L) == "none"
+
+
+# ── time_edge_touch ───────────────────────────────────────────────────────
+#
+# Rows are the kymograph's own rows (frames sorted by frame), so these tests
+# speak in rows; the CPU suite (segmentation_cpu_tests/test_kymograph_time_edge.py)
+# drives the endpoint with frames numbered from 100 to show that frame 100 is row 0.
+
+
+def test_time_edge_touch_first_row():
+    assert time_edge_touch([[0, 10.0], [8, 14.0], [20, 18.0]], 60) == "first"
+
+
+def test_time_edge_touch_last_row():
+    assert time_edge_touch([[30, 10.0], [45, 14.0], [59, 18.0]], 60) == "last"
+
+
+def test_time_edge_touch_both_rows():
+    assert time_edge_touch([[0, 10.0], [30, 14.0], [59, 18.0]], 60) == "both"
+
+
+def test_time_edge_touch_neither_row():
+    assert time_edge_touch([[20, 10.0], [30, 14.0], [40, 18.0]], 60) == "none"
+
+
+def test_time_edge_touch_empty_or_no_rows():
+    assert time_edge_touch([], 60) == "none"
+    assert time_edge_touch([[0, 1.0], [1, 2.0]], 0) == "none"
+
+
+def test_time_edge_touch_ignores_the_position_axis():
+    """A trajectory along the left end, mid-recording, is NOT a time edge."""
+    assert time_edge_touch([[20, 0.0], [40, 0.0]], 60) == "none"
+
+
+def test_time_edge_touch_tolerance_boundary_inclusive():
+    # Default tol = TIME_EDGE_TOL_ROWS: a row exactly at it is ON the edge.
+    tol, n = TIME_EDGE_TOL_ROWS, 60
+    assert time_edge_touch([[tol, 1.0], [30, 2.0]], n) == "first"
+    assert time_edge_touch([[tol + 1, 1.0], [30, 2.0]], n) == "none"
+    assert time_edge_touch([[20, 1.0], [n - 1 - tol, 2.0]], n) == "last"
+    assert time_edge_touch([[20, 1.0], [n - 2 - tol, 2.0]], n) == "none"
+
+
+def test_time_edge_touch_explicit_zero_tolerance():
+    assert time_edge_touch([[1, 1.0], [30, 2.0]], 60, tol=0) == "none"
+    assert time_edge_touch([[0, 1.0], [59, 2.0]], 60, tol=0) == "both"
+
+
+def test_time_edge_touch_short_kymograph_is_both():
+    """On a kymograph shorter than the two tolerance zones every row is in one."""
+    n = 2 * TIME_EDGE_TOL_ROWS
+    assert time_edge_touch([[TIME_EDGE_TOL_ROWS, 1.0], [n - 1, 2.0]], n) == "both"
 
 
 # ── net_velocity_threshold (the µm/s -> column/frame cut-off) ───────────────
@@ -489,7 +545,7 @@ def stub_binet(monkeypatch):
 
 # Exactly what ``detect_tracks`` puts on a track dict. ``KymographTrack`` is
 # ``extra="forbid"``, so a key this set does not know about 500s the route; the
-# model's REMAINING fields (edge, the intensity trio, bright) are filled in
+# model's REMAINING fields (edge, time_edge, the intensity trio, bright) are filled in
 # later by ``_finish_kymograph`` and are deliberately absent here.
 #
 # ``phases`` joined the set when segment_phases landed and this file was not
@@ -512,6 +568,25 @@ def test_detect_tracks_emits_exactly_the_wire_keys(stub_binet):
     assert tracks, "stubbed trackness map produced no trajectory"
     for tr in tracks:
         assert set(tr.keys()) == WIRE_KEYS
+
+
+def test_a_streak_over_the_whole_recording_is_flagged_at_both_time_edges(stub_binet):
+    """The detector stops short of the border rows; the tolerance must cover it.
+
+    The streak runs from the first frame to the last one (+1 col/frame from
+    column 6 over 48 rows of 64 columns never leaves the kymograph), so its run
+    is censored at both ends. KymoButler thins and then prunes every skeleton
+    end 3 times, so the trajectory it reports starts and ends a few rows inside
+    (3 to 5, measured; see ``TIME_EDGE_TOL_ROWS``). With a tolerance of 0 or 1
+    this would read "none", which is the miss the flag exists to prevent.
+    """
+    tracks = detect_tracks(_noisy_kymo(streaks=((6, 1.0),), F=48, X=64), device="cpu")
+    assert tracks, "stubbed trackness map produced no trajectory"
+    longest = max(tracks, key=lambda tr: len(tr["points"]))
+    rows = [p[0] for p in longest["points"]]
+    # The premise: the detector really does stop short of both border rows.
+    assert rows[0] > 0 and rows[-1] < 47, rows
+    assert time_edge_touch(longest["points"], 48) == "both"
 
 
 def test_detect_tracks_recovers_the_streak_velocity_and_orientation(stub_binet):
@@ -575,6 +650,46 @@ def test_detect_tracks_snr_is_positive_for_a_dark_trajectory(stub_binet):
     assert tr["snr"] > 2.0
 
 
+def test_detect_tracks_snr_is_track_kinematics_on_its_own_points(stub_binet):
+    """A saved but unedited auto trajectory must reproduce its own numbers."""
+    kymo = _noisy_kymo(streaks=((6, 1.0),), F=48, X=64)
+    tracks = detect_tracks(kymo, device="cpu")
+    assert tracks
+    assert (
+        track_kinematics(
+            kymo, [t["points"] for t in tracks], polarity=kymograph_polarity(kymo)
+        )
+        == tracks
+    )
+
+
+def test_detect_tracks_hands_every_option_to_its_two_halves(monkeypatch):
+    """A keyword lost between the two halves would silently run the default."""
+    from api import kymograph_velocity as kv
+
+    seen = {}
+
+    def _points(kymo, **kw):
+        seen["points"] = kw
+        return [[[0, 1.0], [9, 2.0]]], -1.0
+
+    def _kinematics(kymo, point_lists, **kw):
+        seen["kinematics"] = (point_lists, kw)
+        return []
+
+    monkeypatch.setattr(kv, "detect_track_points", _points)
+    monkeypatch.setattr(kv, "track_kinematics", _kinematics)
+    options = dict(
+        mode="unidirectional", device="cuda", min_size=4, min_frames=6, weights="stock"
+    )
+    assert detect_tracks(np.zeros((9, 9)), pause_thresh=0.3, **options) == []
+    assert seen["points"] == options
+    assert seen["kinematics"] == (
+        [[[0, 1.0], [9, 2.0]]],
+        {"polarity": -1.0, "pause_thresh": 0.3},
+    )
+
+
 def test_detect_tracks_flat_field_has_no_trajectories(monkeypatch):
     """No trackness anywhere -> no tracks, and no exception on the empty path."""
     kb = pytest.importorskip("kymobutler")
@@ -596,6 +711,192 @@ def test_detect_tracks_flat_field_has_no_trajectories(monkeypatch):
         }
     )
     assert detect_tracks(np.full((40, 60), 100.0, dtype=np.float32)) == []
+
+
+# ── out-of-image samples and BiNet weight variants (2026-11-18) ───────────
+
+
+def _border_zeroed(kymo: np.ndarray, cols: int = 1, frac: float = 0.1) -> np.ndarray:
+    """What /kymograph samples for a microtubule touching the frame edge after
+    upload registration: exact zeros in a border column, in the late rows only."""
+    out = kymo.copy()
+    out[len(out) - max(1, int(frac * len(out))):, :cols] = 0.0
+    return out
+
+
+def test_zero_filled_border_does_not_invert_a_bright_kymograph(stub_binet):
+    """Regression, found on real data: one zero-filled border column in 10 % of
+    the rows made ``preprocess_array`` read a bright-on-dark kymograph as
+    inverted (15 of 17 clean kymographs flipped; 4 of 50 real ones with
+    out-of-image columns returned 0 of 63 annotated trajectories). The detector
+    and the metric polarity must both stay +1, and the SNR positive.
+
+    ``is_negated`` counts pixels above vs below 0.5 after a min-max stretch, so a
+    zero becomes the minimum and lifts the background above 0.5 whenever the
+    signal is smaller than the background level itself — the normal case for
+    TIRF on a camera offset (real data: background ~110 counts, streaks +10 to
+    +90). ``amp=200`` on this fixture's ~330 background is that regime."""
+    from api.kymograph_velocity import kymograph_polarity
+    from kymobutler import preprocess_array
+
+    clean = _noisy_kymo(streaks=((6, 1.0),), F=48, X=64, amp=200.0)
+    assert preprocess_array(clean)[2] is False
+    padded = _border_zeroed(clean)
+    assert preprocess_array(padded)[2] is True, "fixture must reproduce the flip"
+
+    assert kymograph_polarity(padded) == 1.0
+    tracks = detect_tracks(padded, device="cpu")
+    assert tracks
+    assert max(tracks, key=lambda t: len(t["points"]))["snr"] > 2.0
+
+
+def test_fill_out_of_image_touches_only_zero_samples():
+    from api.kymograph_velocity import fill_out_of_image
+
+    clean = _noisy_kymo(streaks=((6, 1.0),), F=48, X=64)
+    assert not (clean == 0).any()
+    assert fill_out_of_image(clean) is clean  # nothing to fill: the same array
+
+    padded = _border_zeroed(clean, cols=3, frac=0.5)
+    filled = fill_out_of_image(padded)
+    assert not (filled == 0).any()
+    np.testing.assert_array_equal(filled[padded != 0], padded[padded != 0])
+    assert (padded == 0).any(), "the caller's matrix (read by SNR) is not modified"
+
+
+def test_zero_valued_dark_trajectory_is_kept_on_a_bright_background():
+    """An 8-bit dark-on-bright kymograph whose trajectory reaches exactly 0 must
+    keep it: there a zero may BE the signal, so nothing is filled."""
+    from api.kymograph_velocity import fill_out_of_image, kymograph_polarity
+
+    # Like the production 640 nm channel whose raw median sits at 247 of 255:
+    # background near saturation, a dark streak with a blurred profile whose
+    # core rounds to exactly 0.
+    rng = np.random.default_rng(3)
+    kymo = np.clip(rng.normal(245.0, 6.0, size=(48, 64)), 0, 255)
+    cols = np.arange(64)
+    for f in range(48):
+        kymo[f] *= 1.0 - np.exp(-0.5 * ((cols - (6 + f)) / 1.1) ** 2)
+        kymo[f, 6 + f] = 0.0
+    kymo = np.round(kymo).astype(np.float32)
+    out = fill_out_of_image(kymo)
+    assert out is kymo
+    assert kymograph_polarity(kymo) == -1.0
+
+
+def test_unidirectional_is_not_blocked_by_a_bad_weights_default(monkeypatch):
+    """UniNet has no variants, so a mistyped KYMOBUTLER_DEFAULT_WEIGHTS must not
+    stop the unidirectional path before it reaches its own model load."""
+    kb = pytest.importorskip("kymobutler")
+
+    def _load(*a, **k):
+        raise RuntimeError("reached load_models")
+
+    monkeypatch.setattr(kb, "DEFAULT_BINET_WEIGHTS", "Finetuned")
+    monkeypatch.setattr(kb, "load_models", _load)
+    with pytest.raises(RuntimeError, match="reached load_models"):
+        detect_tracks(_noisy_kymo(F=48, X=64), device="cpu", mode="unidirectional")
+
+
+def test_bidirectional_routes_the_requested_binet_weights(monkeypatch):
+    kb = pytest.importorskip("kymobutler")
+    seen = []
+
+    def _load(keys, model_dir=None, device="cpu", **kw):
+        seen.append(kw.get("binet_weights", "stock"))
+        return {"binet": _StubBiNet(), "decnet": None}
+
+    monkeypatch.setattr(kb, "load_models", _load)
+    monkeypatch.setattr(kb, "DEFAULT_BINET_WEIGHTS", "stock")
+    kymo = _noisy_kymo(streaks=((6, 1.0),), F=48, X=64)
+    detect_tracks(kymo, device="cpu")
+    detect_tracks(kymo, device="cpu", weights="finetuned")
+    monkeypatch.setattr(kb, "DEFAULT_BINET_WEIGHTS", "finetuned")
+    detect_tracks(kymo, device="cpu")
+    assert seen == ["stock", "finetuned", "finetuned"]
+
+
+def test_bidirectional_length_filter_follows_the_weight_variant(monkeypatch):
+    """stock keeps upstream's 10/10; finetuned defaults to 3/3; an explicit value wins."""
+    kb = pytest.importorskip("kymobutler")
+    seen = []
+    real = kb.track_bidirectional
+
+    def _spy(*a, **k):
+        seen.append((k["min_size"], k["min_frames"]))
+        return real(*a, **k)
+
+    monkeypatch.setattr(
+        kb, "load_models",
+        lambda keys, model_dir=None, device="cpu", **kw: {"binet": _StubBiNet(), "decnet": None},
+    )
+    monkeypatch.setattr(kb, "track_bidirectional", _spy)
+    kymo = _noisy_kymo(streaks=((6, 1.0),), F=48, X=64)
+    detect_tracks(kymo, device="cpu", weights="stock")
+    detect_tracks(kymo, device="cpu", weights="finetuned")
+    detect_tracks(kymo, device="cpu", weights="finetuned", min_size=7, min_frames=8)
+    assert seen == [(10, 10), (3, 3), (7, 8)]
+
+
+def test_every_binet_variant_is_requestable_and_complete():
+    """A variant in BINET_WEIGHTS but not in the request Literal 422s at the
+    route; one without a SHA256 loads unchecked; one without a length filter
+    raises KeyError in detect_tracks. A rename must move all four."""
+    pytest.importorskip("kymobutler")
+    from typing import get_args
+
+    from api.tracker_kymograph import KymographRequest
+    from kymobutler import config as kb
+
+    ann = KymographRequest.model_fields["kymobutler_weights"].annotation
+    literal = {a for arg in get_args(ann) for a in get_args(arg)}
+    assert literal == set(kb.BINET_WEIGHTS)
+    assert set(kb.BINET_WEIGHTS_SHA256) == set(kb.BINET_WEIGHTS) - {"stock"}
+    assert set(kb.BIDIRECTIONAL_MIN_SIZE_FRAMES) == set(kb.BINET_WEIGHTS)
+
+
+def test_the_answer_version_is_named_by_the_real_kymobutler(monkeypatch):
+    """The CPU suite puts a stand-in ``kymobutler`` into ``sys.modules``; this
+    asks the vendored package itself. The stand-in had ``BINET_WEIGHTS_SHA256``
+    and the package did not export it, so the deployed ML answered
+    ``answer_version: null`` and Node would have kept no kymograph at all."""
+    pytest.importorskip("kymobutler")
+    import api.tracker_kymograph as tk
+    from api.kymograph_velocity import resolve_binet_weights
+    from kymobutler import config as kb
+
+    monkeypatch.setattr(tk, "_answer_version", None)
+    version = tk.kymograph_answer_version()
+    assert version is not None
+    name = resolve_binet_weights(None)
+    sha = kb.BINET_WEIGHTS_SHA256.get(name, "upstream")
+    assert version.startswith(f"{tk.KYMOGRAPH_ANSWER_REVISION}+{name}:{sha}+")
+    for lib in tk.KYMOGRAPH_LIBRARIES:
+        assert f"{lib}=" in version
+    assert "=absent" not in version
+    assert tk.kymograph_version().answer_version == version
+
+
+def test_unknown_binet_weights_raise_instead_of_falling_back(monkeypatch):
+    kb = pytest.importorskip("kymobutler")
+    from api.kymograph_velocity import resolve_binet_weights
+
+    with pytest.raises(ValueError):
+        resolve_binet_weights("fine-tuned")
+    monkeypatch.setattr(kb, "DEFAULT_BINET_WEIGHTS", "Finetuned")  # a typo in .env.production
+    with pytest.raises(ValueError):
+        detect_tracks(_noisy_kymo(F=48, X=64), device="cpu")
+
+
+def test_variant_file_with_wrong_sha256_is_refused(tmp_path):
+    """A wrong or truncated staged file must fail at load, not segment silently."""
+    from kymobutler.models.weights import load_models
+
+    (tmp_path / "bidirectional_seg_finetuned.onnx").write_bytes(b"not the fine-tuned graph")
+    with pytest.raises(ValueError, match="sha256"):
+        load_models(("binet",), model_dir=tmp_path, binet_weights="finetuned")
+    with pytest.raises(ValueError, match="unknown"):
+        load_models(("binet",), model_dir=tmp_path, binet_weights="nope")
 
 
 def test_detect_tracks_rejects_a_degenerate_kymograph():

@@ -30,7 +30,7 @@ export const useProjectImageActions = ({
     imagesRef.current = images;
   }, [images]);
 
-  // Delete an image - removed confirmation dialog
+  // Deletes at once. The page asks first (`ConfirmDeleteDialog`).
   const handleDeleteImage = async (imageId: string) => {
     if (!projectId) return;
 

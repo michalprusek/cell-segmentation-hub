@@ -20,6 +20,7 @@ import apiClient from '@/lib/api';
 import { getErrorMessage } from '@/types';
 import { useLanguage } from '@/contexts/useLanguage';
 import { ShareDialog } from '@/components/project/ShareDialog';
+import ConfirmDeleteDialog from '@/components/project/ConfirmDeleteDialog';
 
 interface ProjectActionsProps {
   projectId: string;
@@ -51,25 +52,23 @@ const ProjectActions = ({
   const [loading, setLoading] = useState(false);
   const [shareDialogOpen, setShareDialogOpen] = useState(false);
   const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
 
   // Notify parent when dialog state changes
   useEffect(() => {
     onDialogStateChange?.(shareDialogOpen);
   }, [shareDialogOpen, onDialogStateChange]);
 
-  const handleDeleteProject = async (e: React.MouseEvent) => {
-    e.stopPropagation();
-    e.preventDefault();
-
+  const handleDeleteProject = async () => {
     setLoading(true);
-
-    // Optimistically remove the project from UI immediately
-    onProjectUpdate?.(projectId, 'delete');
 
     try {
       // Delete project using API
       await apiClient.deleteProject(projectId);
 
+      // Only now, not before the request: the card takes the dialog with it,
+      // and the second click of a double click would land on what is below.
+      onProjectUpdate?.(projectId, 'delete');
       toast.success(t('toast.project.deleted'));
 
       // Still emit the event for other components that might need it
@@ -83,7 +82,7 @@ const ProjectActions = ({
         getErrorMessage(error, t) || t('errors.operations.deleteProject');
       toast.error(errorMessage);
 
-      // On error, trigger a full refetch to restore correct state
+      // The request may have reached the server all the same: ask it.
       const refetchEvent = new CustomEvent('project-refetch-needed', {
         detail: { reason: 'delete-failed', projectId },
       });
@@ -190,7 +189,8 @@ const ProjectActions = ({
                   className="text-red-600"
                   onClick={e => {
                     e.stopPropagation();
-                    handleDeleteProject(e);
+                    setDropdownOpen(false);
+                    setConfirmDeleteOpen(true);
                   }}
                   disabled={loading}
                 >
@@ -214,6 +214,17 @@ const ProjectActions = ({
             )}
           </DropdownMenuContent>
         </DropdownMenu>
+        <ConfirmDeleteDialog
+          open={confirmDeleteOpen}
+          onOpenChange={setConfirmDeleteOpen}
+          title={String(t('projects.deleteProjectDialog.title'))}
+          description={String(
+            t('projects.deleteProjectDialog.description', {
+              name: projectTitle,
+            })
+          )}
+          onConfirm={handleDeleteProject}
+        />
       </div>
 
       <ShareDialog

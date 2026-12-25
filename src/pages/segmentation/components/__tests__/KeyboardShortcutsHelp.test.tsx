@@ -1,8 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, within, waitFor } from '@testing-library/react';
+import { fireEvent, screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { render } from '@/test/utils/test-utils';
-import KeyboardShortcutsHelp from '@/pages/segmentation/components/KeyboardShortcutsHelp';
+import KeyboardShortcutsHelp, {
+  type ShortcutCategory,
+} from '@/pages/segmentation/components/KeyboardShortcutsHelp';
 
 // framer-motion works in JSDOM but AnimatePresence needs time;
 // mock to passthrough to avoid timeout issues with exit animations
@@ -190,6 +192,40 @@ describe('KeyboardShortcutsHelp', () => {
     expect(onToggle).toHaveBeenCalledWith(false);
   });
 
+  it('keeps keys from the editor underneath while it is open, and only then', () => {
+    const editor = vi.fn();
+    window.addEventListener('keydown', editor);
+    try {
+      const { rerender } = render(<KeyboardShortcutsHelp isOpen={true} />);
+      for (const key of ['Delete', 'Backspace', 'Tab', 'Enter', 'Escape', 'd'])
+        fireEvent.keyDown(document.activeElement!, { key });
+      expect(editor).not.toHaveBeenCalled();
+
+      rerender(<KeyboardShortcutsHelp isOpen={false} />);
+      fireEvent.keyDown(document.body, { key: 'Delete' });
+      expect(editor).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener('keydown', editor);
+    }
+  });
+
+  it('keeps Tab inside the sheet, away from the editor behind it', async () => {
+    const user = userEvent.setup();
+    render(
+      <>
+        <button>editor before</button>
+        <KeyboardShortcutsHelp isOpen={true} />
+        <button>editor after</button>
+      </>
+    );
+    const close = within(screen.getByRole('dialog')).getByRole('button');
+    expect(close).toHaveFocus();
+    await user.tab();
+    expect(close).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(close).toHaveFocus();
+  });
+
   // ── className prop ────────────────────────────────────────────────────────
 
   it('applies a custom className to the wrapper', () => {
@@ -197,6 +233,53 @@ describe('KeyboardShortcutsHelp', () => {
       <KeyboardShortcutsHelp className="my-custom-class" />
     );
     expect(container.firstChild).toHaveClass('my-custom-class');
+  });
+
+  // ── Another editor's list ─────────────────────────────────────────────────
+
+  describe("another editor's shortcuts", () => {
+    const categories: ShortcutCategory[] = [
+      {
+        title: 'Tools',
+        shortcuts: [{ key: 'V', description: 'Select trajectories' }],
+      },
+      {
+        title: 'Navigation',
+        shortcuts: [
+          {
+            key: '← / PgUp',
+            description: 'Previous microtubule',
+            condition: 'Not while drawing',
+          },
+        ],
+      },
+    ];
+
+    it('lists the given categories and footer instead of its own', () => {
+      render(
+        <KeyboardShortcutsHelp
+          isOpen={true}
+          categories={categories}
+          footerNote="Kymograph editor only."
+        />
+      );
+      expect(screen.getByText('Tools')).toBeInTheDocument();
+      expect(screen.getByText('Select trajectories')).toBeInTheDocument();
+      expect(screen.getByText('← / PgUp')).toBeInTheDocument();
+      expect(screen.getByText('Not while drawing')).toBeInTheDocument();
+      expect(screen.getByText('Kymograph editor only.')).toBeInTheDocument();
+      expect(screen.queryByText('Slice mode')).not.toBeInTheDocument();
+      expect(screen.queryByText('Edit Modes')).not.toBeInTheDocument();
+      expect(
+        screen.queryByText(/shortcuts work within the segmentation editor/i)
+      ).not.toBeInTheDocument();
+    });
+
+    it('lists its own without them', () => {
+      render(<KeyboardShortcutsHelp isOpen={true} />);
+      expect(screen.getByText('Slice mode')).toBeInTheDocument();
+      expect(screen.queryByText('Select trajectories')).not.toBeInTheDocument();
+    });
   });
 
   // ── Create-shortcut gating ────────────────────────────────────────────────
@@ -226,5 +309,25 @@ describe('KeyboardShortcutsHelp', () => {
       expect(keyRow('N')).toHaveLength(1);
       expect(keyRow('P')).toHaveLength(1);
     });
+
+    // The eraser and its radius keys exist in microtubule projects only.
+    it('lists the eraser keys in a microtubule project', () => {
+      render(
+        <KeyboardShortcutsHelp isOpen={true} projectType="microtubules" />
+      );
+      expect(keyRow('X')).toHaveLength(1);
+      expect(keyRow('[ / ]')).toHaveLength(1);
+    });
+
+    it.each(['spheroid', 'sperm', undefined])(
+      'does not list them in a %s project',
+      projectType => {
+        render(
+          <KeyboardShortcutsHelp isOpen={true} projectType={projectType} />
+        );
+        expect(keyRow('X')).toHaveLength(0);
+        expect(keyRow('[ / ]')).toHaveLength(0);
+      }
+    );
   });
 });

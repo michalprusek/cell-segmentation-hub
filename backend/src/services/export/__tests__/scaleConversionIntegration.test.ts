@@ -23,6 +23,15 @@ vi.mock('../../sharingService', () => ({
   hasProjectAccess: () => Promise.resolve({ hasAccess: true }),
 }));
 
+// The export job's wait for video tracking reads `video_tracking`, which the
+// db mock below lacks: nothing to wait for keeps each job on the path it took
+// before the wait existed (its own tests: exportService.trackingWait.test.ts).
+vi.mock('../trackingWait', () => ({
+  waitForExportTracking: vi.fn().mockResolvedValue({ waited: false, failed: [] }),
+  videosOwingTracking: vi.fn().mockResolvedValue([]),
+  trackingStillOwedWarning: vi.fn(),
+}));
+
 vi.mock('../../../db', () => ({
   prisma: {
     project: {
@@ -131,6 +140,18 @@ describe('Scale Conversion Integration Tests', () => {
 
         // Verify the export options were properly stored with the scale
         expect(exportOptions.pixelToMicrometerScale).toBe(scale);
+
+        // One export at a time per user: let this job end before the next
+        // starts. It ended within the start's own microtasks until the job
+        // learned to wait for video tracking first; the test relied on that.
+        await vi.waitFor(async () => {
+          const job = await exportService.getJobStatus(
+            jobId,
+            mockProject.id,
+            'test-user'
+          );
+          expect(job?.status).not.toMatch(/pending|processing/);
+        });
       }
     });
 

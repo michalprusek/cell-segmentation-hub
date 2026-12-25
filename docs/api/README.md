@@ -89,13 +89,30 @@ password change and no account deletion: those are `POST
 /api/auth/change-password` and `DELETE /api/auth/profile`. (Both used to exist
 here as stubs that answered success and did nothing; removed 2026-10-07.)
 
-| Method | Path                       | Purpose                                 |
-| ------ | -------------------------- | --------------------------------------- |
-| GET    | `/api/users/profile`       | Profile                                 |
-| PUT    | `/api/users/profile`       | Update profile                          |
-| GET    | `/api/users/settings`      | Preferences (language, theme, consents) |
-| GET    | `/api/users/storage-stats` | Storage usage                           |
-| GET    | `/api/users/activity`      | Recent activity, `limit` + `offset`     |
+| Method | Path                         | Purpose                                        |
+| ------ | ---------------------------- | ---------------------------------------------- |
+| GET    | `/api/users/profile`         | Profile                                        |
+| PUT    | `/api/users/profile`         | Update profile                                 |
+| GET    | `/api/users/settings`        | Preferences (language, theme, consents)        |
+| GET    | `/api/users/storage-stats`   | Storage usage                                  |
+| GET    | `/api/users/activity`        | Recent activity, `limit` + `offset`            |
+| GET    | `/api/users/dashboard-stats` | Dashboard and profile totals, `since` required |
+
+`GET /api/users/dashboard-stats?since=<ISO 8601 instant>` answers
+`{ projectCount, imageCount, processedImageCount, uploadedSinceCount }` over the
+projects the project list shows (owned plus accepted shares). Images are
+gallery rows: standalone images and video frames, never a video container.
+Processed means status `completed` or `segmented`. `uploadedSinceCount` counts
+rows created at or after `since`; the dashboard sends the browser's local
+midnight, because the server cannot know the browser's time zone. A missing or
+malformed `since` (a date without a time included) answers 400.
+
+The dashboard's statistics strip and the profile page make this ONE request.
+Until 2026-12-03 they counted on the client by asking every project for its
+images, all projects at once: one dashboard visit by a user with 361 projects
+sent over 2 000 requests in a minute, and nginx's per-address limit (30 r/s,
+burst 80) answered 1 715 of them with 503, together with the user's own
+project page requests.
 
 > `Profile.preferredModel` and `Profile.modelThreshold` were **dropped** on
 > 2026-09-20. Nothing read them: the model is a property of the project
@@ -162,15 +179,16 @@ Three things about it differ from every other route on this page:
 
 ## Projects
 
-| Method | Path                         | Purpose                                                                                                                                                                                             |
-| ------ | ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| POST   | `/api/projects`              | Create a project (`title`, `description?`, `type`)                                                                                                                                                  |
-| GET    | `/api/projects`              | List the caller's projects; cached per user                                                                                                                                                         |
-| GET    | `/api/projects/:id`          | One project; accessible to the owner **and** accepted collaborators                                                                                                                                 |
-| PUT    | `/api/projects/:id`          | Update title / description / `type` / `segmentationModel` — **owner only**. A `type` change clears `segmentationModel` to NULL; an incompatible model is refused with 400 `MODEL_TYPE_INCOMPATIBLE` |
-| DELETE | `/api/projects/:id`          | Delete the project and everything in it — owner only                                                                                                                                                |
-| PATCH  | `/api/projects/:id/verified` | Set the "reviewed" flag — owner **or** accepted collaborator                                                                                                                                        |
-| GET    | `/api/projects/:id/stats`    | Image and segmentation counts                                                                                                                                                                       |
+| Method | Path                         | Purpose                                                                                                                                                                                                                                               |
+| ------ | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| POST   | `/api/projects`              | Create a project (`title`, `description?`, `type`). `type` is required — no default; 400 without it                                                                                                                                                   |
+| GET    | `/api/projects`              | List the caller's projects; cached per user                                                                                                                                                                                                           |
+| GET    | `/api/projects/:id`          | One project; accessible to the owner **and** accepted collaborators                                                                                                                                                                                   |
+| PUT    | `/api/projects/:id`          | Update title / description / `type` / `pixelSizeUm` / `segmentationModel` — **owner only**. A `type` change clears `segmentationModel` to NULL unless the same request names one; an incompatible model is refused with 400 `MODEL_TYPE_INCOMPATIBLE` |
+| DELETE | `/api/projects/:id`          | Delete the project and everything in it — owner only                                                                                                                                                                                                  |
+| PATCH  | `/api/projects/:id/verified` | Set the "reviewed" flag — owner **or** accepted collaborator                                                                                                                                                                                          |
+| GET    | `/api/projects/:id/stats`    | Image and segmentation counts                                                                                                                                                                                                                         |
+| GET    | `/api/projects/:id/video-tracking` | Videos that still owe cross-frame tracking or whose tracking failed: `{ videos: [{ containerId, name, state, updatedAt }] }`, `state` one of `pending`, `running`, `failed`. A video that owes nothing is absent. Owner **or** accepted collaborator |
 
 `type` must be one of `spheroid`, `spheroid_invasive`, `wound`, `sperm`,
 `microtubules`, `microcapsule`, `neurite`. See
@@ -220,6 +238,9 @@ Mounted twice, so the same handlers are reachable as
 | POST   | `/api/projects/:id/images/add-channel`           |  yes   | Add a channel to selected frames (microtubule projects)                                                                                                                |
 | PATCH  | `/api/projects/:id/images/reorder`               |  yes   | Set display order (time series)                                                                                                                                        |
 | PATCH  | `/api/images/:imageId/channels`                  |  yes   | Replace the container's channel list                                                                                                                                   |
+| GET    | `/api/images/:imageId/display-settings`          |  yes   | The signed-in user's Display panel for the image (a frame addresses its video's record)                                                                                |
+| PUT    | `/api/images/:imageId/display-settings`          |  yes   | Store it (strict payload, see below)                                                                                                                                   |
+| DELETE | `/api/images/:imageId/display-settings`          |  yes   | Forget it (the editor's Reset)                                                                                                                                         |
 | GET    | `/api/images/:imageId/video-frames`              |  yes   | Frames of a video container                                                                                                                                            |
 | GET    | `/api/images/:imageId/preview?v=`                |  yes   | The grid preview: image + segmentation, 512 px JPEG, versioned (see below)                                                                                             |
 | DELETE | `/api/projects/:projectId/images/:imageId`       |  yes   | Delete one image                                                                                                                                                       |
@@ -239,8 +260,40 @@ Mounted twice, so the same handlers are reachable as
 > never waits for one. Access is the project's (owner or accepted share), by
 > the session cookie an `<img>` sends.
 
+> **Flat-field references ride on the video upload.** A microtubule upload may
+> add `flatField=true` and up to 8 files in the field `flatFieldReference`
+> (`.nd2` / `.tif` / `.tiff`, 1 GB each; `backend/src/constants/flatField.ts`):
+> images of a fluorescent solution, matched to the video's fluorescent
+> channels by laser line (from the names, or the excitation an `.nd2` stores)
+> or, when neither side knows one, by emission wavelength. A wrong type is refused `400` before anything
+> is extracted; a file past 1 GB is stopped `400` while it streams, and its
+> partial copy removed. The flag without files corrects nothing; files without
+> the flag are neither checked nor used. The answer then carries
+> `flatField: { channels: [...] }`, one item per fluorescent channel:
+> `{channel, applied: true, id, label, referenceFile, referenceChannel,
+> nFields, cornerOverCentre, warning?}` or `{channel, applied: false, reason}`
+> (`noReference`, `ambiguous`, `otherLine`, `irmChannel`, `lineConflict`,
+> `unreadable`, `sizeMismatch`, `unsupportedData`, `noPlanes`,
+> `weakReference`, `notSmooth`, `saturated`, `offsetMismatch`, `badFit`,
+> `other`). `warning` is
+> `{code: "timeApart", hours}` when an ND2 reference was recorded more than
+> 12 h from the video. Building the profile never fails the upload. See [flat-field correction](../guides/videos-and-channels.md#flat-field-correction-uneven-illumination).
+
 > **Channel replacement is whole-array.** `PATCH /channels` replaces the list, so
 > send every channel back with all of its fields, not just the one you changed.
+
+> **Display settings are per user × image, and a video is one image.** A frame's
+> id addresses its container's record (`parentVideoId ?? id`). The payload is
+> `{ v: 1, brightness, contrast, activeWindowChannel, windows: { [channel]: { min, max } } }`:
+> brightness and contrast 0–200, at most 256 windows (the editor never offers more), `min`/`max` integers
+> 0–4294967295 with `min ≤ max`, channel names as everywhere else
+> (`/^[A-Za-z0-9_-]{1,64}$/`, no `Object.prototype` member), and `""` as the key
+> of the window of an image with no channel set. Unknown keys answer 400. GET
+> answers `{ settings, updatedAt }` (both null when nothing is stored) with
+> `Cache-Control: no-store`. No image, or no access to its project, answers 404.
+> While an admin impersonates the user, PUT and DELETE answer 204 and write
+> nothing. The editor sends PUT and DELETE as `keepalive` fetches (so a write in
+> flight survives the tab closing), not through the axios client.
 
 ---
 
@@ -253,10 +306,22 @@ Mounted twice, so the same handlers are reachable as
 | POST   | `/api/segmentation/batch`                           | Segment up to 50 images. Optional `channels: string[]` (1–8 names) = channels to merge; refused for a model that does not merge channels |
 | POST   | `/api/segmentation/batch/results`                   | Fetch results for up to 1000 images                                                                                                      |
 | POST   | `/api/segmentation/batch/delete`                    | Delete results for up to 10 000 images                                                                                                   |
+| GET    | `/api/segmentation/videos/:videoId/filopodia-tracks` | Every tracked filopodium of a MEDUSA video, one short row per frame (below) |
 | DELETE | `/api/segmentation/videos/:videoId/tracks/:trackId` | Delete a microtubule track from **every** frame                                                                                          |
 
 Track propagation and per-track type assignment are also served from this
 router; see [Microtubule projects](../guides/project-types/microtubules.md).
+
+`GET /api/segmentation/videos/:videoId/filopodia-tracks` answers
+`{ containerId, pixelSizeUm, frameIntervalMs, frames, tracks, untracked }` for
+the editor's track view. `frames` lists the `frameIndex` of every frame of the
+video, ascending. Each of `tracks` is `{ trackId, rows }`, one row per frame the
+filopodium was found on, ascending:
+`[frameIndex, centreX, centreY, tipX, tipY, lengthPx]`, in pixels of the frame.
+`pixelSizeUm` and `frameIntervalMs` are null when the video has none;
+`untracked` counts the outlines without a track. The rows are derived from the
+stored outlines on every call and are meant for display: the measured lengths
+are those of the export. A video of any other project type is a 400.
 
 `POST /api/segmentation/videos/:videoId/tracks/propagate` (body
 `{ fromFrameIndex, polyline }`) answers with `trackId` and four counts. A frame
@@ -284,6 +349,214 @@ which is why the editor chooses the id for an untracked microtubule itself;
 without one the server mints `mt_<8 hex>`. Coordinates must be finite JSON
 numbers (on both endpoints) — a numeric string is refused. The editor's "Propagate selected
 microtubules" uses the batch.
+
+`POST /api/segmentation/images/:imageId/tracks/propagate-to-images` (body
+`{ targetIds, polylines, emptyTargetIds? }`, 1–2000 targets and polylines) copies
+microtubules into other images of the same project. A target is a picture or a
+video CONTAINER, of which every frame is considered; a single frame, the source
+itself, its own video, or two polylines with the same key are refused with 400
+before anything is written. A polyline is `{ key, points, name?, mtType? }`: `key` (1–200
+characters) is what its copies are copies of, the `instanceId` of the original. It is
+stored on the copy as `copyOf`, beside ids of its own, and is how a repeated request
+finds it. A
+missing or null `name` or `mtType` is taken off an earlier copy. `emptyTargetIds`
+names the targets the caller believes hold no segmentation; one that holds anything
+but these copies by now is left alone. The answer is `{ targets }`, one entry per
+distinct target (ids in lower case), each written on its own:
+
+| Field              | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `targetId`         | The target this is about                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `outcome`          | `changed`; `unchanged` (it already held exactly these); `original` (the microtubules come from there, all of them); `segmented` (named as empty, and it is not); `size_differs` (not the source's width and height, or either unknown); `busy` (a segmentation is waiting or running, also one cancelled in the last 15 minutes while it ran); `unreadable` (stored polygons cannot be parsed); `missing` (not, or no longer, an image of the project); `conflict` (somebody else kept writing it); `failed`. Only `changed` wrote anything |
+| `imageIds`         | The rows that hold the copies now, written or already: the picture itself, or the frames of a video                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `skippedFrames`    | Frames of the target left alone because of their size or unreadable polygons                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `skippedOriginals` | Polylines left alone because the target holds the microtubule itself                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+
+Both forward endpoints write compare-and-set as well: a frame that moved since it
+was read has the propagate start over, three times at most, then 409
+`SEGMENTATION_STALE`.
+
+## Kymographs
+
+The [kymograph editor](../guides/project-types/microtubules.md#the-kymograph-editor)
+and the project page's Kymographs view. Two routers are mounted at
+`/api/kymographs` (`kymographRoutes.ts` and `kymographPreviewRoutes.ts`), both
+behind the session cookie; the wire types are `backend/src/types/kymograph.ts`,
+mirrored in `src/types/kymograph.ts`. Every route checks access to the video's
+project: owner or an accepted share. Errors carry a machine `code`; match on
+it, never on the message.
+
+| Method | Path                                                                                                       | Body                                                                                | 200 `data`                                                                                                                                                                                                                  |
+| ------ | ---------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/api/kymographs/projects/:projectId/videos`                                                               | —                                                                                   | `KymoVideoSummary[]`: every video of the project by name, with `frameCount`, `channels`, `hasTracks`, `trackCount` (null until the video's track index is built, 0 = no tracked microtubule) and the set counts per channel |
+| GET    | `/api/kymographs/videos/:containerId/tracks`                                                               | —                                                                                   | `KymoTracksResponse`: `frames` (kymograph row `i` is `frames[i]`), `channels`, calibration, `tracks` (label, frames, columns, the sets and a thumbnail per channel) and `orphans`                                           |
+| POST   | `/api/kymographs/videos/:containerId/tracks/:trackId/render`                                               | `KymoRenderRequest`                                                                 | `KymoRenderResponse`                                                                                                                                                                                                        |
+| PUT    | `/api/kymographs/videos/:containerId/tracks/:trackId/sets/:channel`                                        | `{ trajectories, expectedVersion, expectedSetId, detection, expectedGeometryHash }` | `KymoSetDto`                                                                                                                                                                                                                |
+| DELETE | `/api/kymographs/videos/:containerId/tracks/:trackId/sets/:channel?expectedVersion=N&expectedSetId=<uuid>` | —                                                                                   | none; the microtubule goes back to automatic detection                                                                                                                                                                      |
+| POST   | `/api/kymographs/videos/:containerId/tracks/:trackId/sets/:channel/accept`                                 | `{ expectedVersion, expectedSetId, expectedGeometryHash }`                          | `KymoSetDto` (`ok`, the current geometry is the new baseline)                                                                                                                                                               |
+| POST   | `/api/kymographs/sets/:setId/attach`                                                                       | `{ trackId, expectedVersion }`                                                      | `KymoSetDto` (`needs_review`, on the new track)                                                                                                                                                                             |
+| DELETE | `/api/kymographs/sets/:setId?expectedVersion=N`                                                            | —                                                                                   | none                                                                                                                                                                                                                        |
+| POST   | `/api/kymographs/videos/:containerId/previews`                                                             | `{ channel }`                                                                       | `{ queued, missing }`, 202 or 200 (below)                                                                                                                                                                                   |
+| GET    | `/api/kymographs/previews/:containerId/:trackId/:channel?v=<16 hex>`                                       | —                                                                                   | a PNG thumbnail, at most 256 px a side                                                                                                                                                                                      |
+
+A point is `[frameIndex, column]`: the absolute `Image.frameIndex`, never a
+kymograph row, and a sub-pixel column in `[0, nColumns - 1]`.
+
+`POST …/render?priority=background` asks for a render ahead of its being
+opened (the editor does, for the images of the microtubules beside the open
+one): on the ML it waits after every other render. Any other value is a 400.
+When the user opens such a microtubule before its answer is there, the editor
+drops that request and asks again without the parameter, once the selection
+settles: a request already on the ML is still finished, and the store lookup
+comes before the ML queue, so the second request then waits for it and
+computes again.
+
+**Render modes** (`POST …/render`, `mode`):
+
+- `image`: the picture only; `trajectories: []`, `trajectoriesOrigin: 'none'`.
+- `auto`: KymoButler's detections, measured; `trajectoriesOrigin: 'auto'` and
+  `detection` names the weights and settings used. A detected trajectory's id
+  (`a1`, `a2`, …) holds within that one response only.
+- `saved`: the saved set of (track, channel), measured as stored, with `set`
+  filled in (`'saved'`); without a set, an orphaned one included, exactly
+  `auto`.
+- `measure`: `trajectories` measured instead of detected (`'supplied'`), after
+  the same validation a save runs. `trajectories` is required in this mode and
+  refused (400) in the others.
+
+The other fields: `channelColor` `#RRGGBB` (else viridis), `lineWidth` 1–51,
+`lineReduce` `mean` | `max`, `intensityWidth` 1–50 (default 5),
+`minIntensityMinusBg` ≥ 0 (detection only), `includeImage` (default true),
+`includeCsv` (default false). The answer carries `pngBase64`, `csvBase64`,
+`rawPngBase64` and `rawRange`, `nColumns`, `frames` (`frames[row]` = the
+frameIndex of kymograph row `row`), the calibration, the trajectories with
+their metrics (null for one that could not be measured), the filter counts,
+`velocityError` and `geometryHash`.
+
+`rawPngBase64` is the sampled matrix itself, for a client that draws the
+kymograph with its own window and colours: a 16-bit single-channel grayscale
+PNG, one pixel row per kymograph row (frame) and one column per sample along
+the microtubule. Its 65 536 levels span `rawRange` = `[min, max]` of the
+samples: level `q = rint((sample - min) / (max - min) * 65535)` (round half to
+even), so a level is `min + q * (max - min) / 65535` in the frames' native
+units, to within half a level; every level is 0 when `max - min <= 1e-9`.
+(Until 2026-12-18 the levels were the samples rounded to whole counts, which
+lost the detail of a narrow range.) The kymograph editor keeps its Display
+window in counts, per video and channel, so that it means the same intensity
+on every microtubule: the histogram, Auto and the Min / Max fields read the
+levels turned back into whole counts (`levelsToCounts`,
+`src/pages/kymograph/lib/kymographDisplay.ts`), and the canvas is painted
+from the levels themselves through the window turned into levels over the
+kymograph's own `rawRange` (`paintKymograph`), so a narrow range keeps its
+shades. It refuses a PNG whose levels do not reach 0 and 65535. Both are
+filled in mode `image` when `includeImage` is not false, and null otherwise. A
+trajectory's metrics carry `edge` (`left` / `right` / `both` / `none`, the
+position axis) and `timeEdge` (`first` / `last` / `both` / `none`: it reaches
+the kymograph's first or last row, within 5 rows).
+
+**`geometryHash` and `expectedGeometryHash`.** Every render carries
+`geometryHash`, a hash of the microtubule's polyline on every row as the server
+read it before building the kymograph (40 hex). A PUT and an accept send it
+back as `expectedGeometryHash`, a REQUIRED key (null or 40 lowercase hex). One
+whose hash is not the current one, null included, answers 409
+`KYMOGRAPH_SET_VERSION_CONFLICT` with
+`details: { currentVersion: null, set: null, geometryChanged: true }` and writes
+nothing, so a set is never saved, nor a review confirmed, on geometry its
+author did not see. This holds for a create, an update and an accept alike:
+the version alone does not cover it, because a read bumps it only when the
+set's state changes, and a set that already needs review does not change when
+a frame it lists changes again. The check comes before the trajectories are
+validated against the current geometry.
+
+**Every write is compare-and-set.** PUT with `expectedVersion: null` creates the
+set, with a number replaces the set of that version; DELETE, accept and attach
+take the version they were built on. A version that is no longer current
+answers 409 with `details: { currentVersion, set, geometryChanged: false }`,
+the set as it is now, or null when there is none. Nothing is retried
+automatically. A save stores status `ok` and makes the current geometry the
+set's new baseline.
+
+The writes that name a set by (track, channel), a PUT, an accept and that
+DELETE, also send the `id` of the set they were built on: `expectedSetId`, a
+REQUIRED key of the PUT body (null with `expectedVersion: null`, the set's
+UUID otherwise) and of the accept body, and `?expectedSetId=` on the DELETE.
+The version alone does not tell two sets apart: a set deleted and made again
+on the same (video, `trackId`, channel) starts at version 1 again. A write
+whose set is no longer the one on that key answers the same 409 with the set
+that holds it now, and changes nothing. Attach and the DELETE by id name the
+set in their path already.
+
+**An orphan keeps its key.** An `orphaned` set keeps its `trackId`, and the
+key (video, `trackId`, channel) with it, also once that track is current
+again (its polylines restored). It is listed under `orphans`, not on the
+track, so a client sees no set there and creates; that create answers 409
+`KYMOGRAPH_SET_ORPHANED` with the orphan in `details.set`. The orphan is
+never replaced or deleted by it: attach it to the track or delete it, then
+save.
+
+| Status                               | When                                                                                                                                                                                                                                                                                                             |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 400 `VALIDATION_ERROR`               | A malformed id, track id, channel or body; `trajectories` outside mode `measure`; a channel the video does not have; a PUT, accept or by-track DELETE without the `expectedSetId` that goes with its `expectedVersion`                                                                                           |
+| 401                                  | Not signed in                                                                                                                                                                                                                                                                                                    |
+| 403 `FORBIDDEN`                      | No access to the video's project (the thumbnail GET answers 404 instead)                                                                                                                                                                                                                                         |
+| 404 `NOT_FOUND`                      | No such project, video or set; DELETE or accept of a (track, channel) that has no set                                                                                                                                                                                                                            |
+| 404 `KYMOGRAPH_TRACK_NOT_FOUND`      | The trackId is not a current track of the video: render, PUT, the target of an attach, an accept of a set that is not attached to a current track                                                                                                                                                                |
+| 409 `KYMOGRAPH_SET_VERSION_CONFLICT` | A stale `expectedVersion` or `expectedSetId`, a create when a set exists, or a PUT or accept on changed geometry (`geometryChanged: true`); `details: { currentVersion, set, geometryChanged }`                                                                                                                  |
+| 409 `KYMOGRAPH_SET_ORPHANED`         | A create whose (track, channel) an `orphaned` set still holds; `details.set` is that orphan, to attach or delete                                                                                                                                                                                                 |
+| 409 `KYMOGRAPH_SET_EXISTS`           | Attach: the target track already has a set on that channel; same `details`                                                                                                                                                                                                                                       |
+| 422 `KYMOGRAPH_TRAJECTORY_INVALID`   | PUT or render `measure`, `details: { trajectoryId, reason }`; reasons `not_an_array`, `too_many_trajectories` (over 500), `bad_id`, `duplicate_id`, `bad_source`, `too_few_points` (under 2), `too_many_points` (over 10 000), `bad_point`, `frame_not_in_video`, `frames_not_increasing`, `column_out_of_range` |
+| 422 `KYMOGRAPH_SET_ORPHANED`         | Accept of an orphaned set                                                                                                                                                                                                                                                                                        |
+| 422 `KYMOGRAPH_SET_NOT_ORPHANED`     | Attach of a set that is not `orphaned`                                                                                                                                                                                                                                                                           |
+| 499                                  | A render whose client left before its turn on the ML; never the answer for one the ML is already running (that one completes, and no answer is sent)                                                                                                                                                             |
+
+**Tracks, reconciled on read.** `GET …/tracks` reconciles the video's saved
+sets with the current geometry before it answers: a set whose microtubule
+changed becomes `needs_review`, one whose `trackId` was re-minted by a re-track
+moves to the matching track, and one that matches nothing becomes `orphaned`
+([database schema](../reference/database-schema.md)). `orphans` lists the
+orphaned sets of the video, and also
+sets that are not `orphaned` yet:
+while the video is being segmented or tracked, a set whose microtubule is gone
+for the moment keeps its own status and version there, and its attach answers
+422 `KYMOGRAPH_SET_NOT_ORPHANED` until a later read really orphans it.
+
+**Thumbnails.** `POST …/previews` with `{ channel }` asks for the channel's
+missing thumbnails to be rendered in the background and answers at once:
+
+- 202 `{ queued: true, missing }` when a job will render some;
+- 200 `{ queued: false, missing: 0 }` when every thumbnail is current;
+- 200 `{ queued: false, missing }` with `missing > 0` when every missing one
+  failed within the last 10 minutes (the failure back-off);
+- 400 for a channel the video does not declare.
+
+The web app (project page and editor) asks once for every missing version a
+track list names, so a version that appears later (a re-track, an edit in
+another tab) is asked for again; a request that arrives while its key's job
+runs makes that job run once more for the versions it did not plan.
+
+Jobs, one per (video, channel), run one at a time and behind the editor's
+renders on the ML. A job that rendered any thumbnail emits
+[`kymographPreviewsUpdated`](websocket.md#project-and-dashboard) to the project
+room once, when it ends. `GET …/previews/:containerId/:trackId/:channel` serves the file the URL in
+`tracks[].previews[channel].url` names by its version (renderer, geometry hash,
+channel, colour and the video's `updatedAt`):
+
+- that exact version: `Cache-Control: private, max-age=31536000, immutable` and `ETag: "<v>"`;
+- any other or no version: the current picture with `private, no-cache` and the
+  current `ETag`, so a revalidation answers 304;
+- no file yet: 404 with `Cache-Control: no-store`;
+- no access: 404 as well, not 403, so an id is never confirmed to someone who
+  cannot see it.
+
+**The transient route.** `POST /api/segmentation/kymograph`
+(`{ videoContainerId, polylineId, frameIndex, sourceChannel, … }`) serves only a
+transient, untracked polyline now; tracked microtubules are served by the
+routes above. Its answer carries `rowFrames` (the frameIndex of every kymograph
+row) and `trackId`, the track it was served for: null only for an untracked
+polyline, so a client can tell that the polyline has become tracked since (the
+editor then switches to `?track=`). Trajectories carry `id` and `source`, and
+points and phases are in frameIndex space. A request whose client left before
+its turn on the ML answers 499, like a render.
 
 ## Queue
 
@@ -326,6 +599,16 @@ microtubules" uses the batch.
 
 **One export at a time per user** — a second POST returns 429.
 
+**An export waits for tracking.** On microtubule and filopodia projects, an
+export that covers a video still owing cross-frame tracking waits for it before
+it reads any data (at most 2 hours, then the job fails). Meanwhile `/status`
+carries `waitingForTracking: [{ containerId, name, state }]` and
+`export:progress` carries `stage: 'tracking'`. A video whose tracking failed is
+exported without track IDs and listed in `trackingFailed: [{ containerId, name
+}]`, in `/status` and in the `export:completed` payload, and the archive then
+holds `video_tracking_status.json`. See
+[Videos still being tracked](../guides/export.md#videos-still-being-tracked).
+
 The two-step download exists because a browser download cannot carry an
 authorization header. See [Export](../guides/export.md).
 
@@ -350,15 +633,190 @@ before sign-in. See [Sharing](../guides/sharing-and-collaboration.md).
 
 ## Automated Essays
 
-| Method | Path                                     | Purpose                                                                           |
-| ------ | ---------------------------------------- | --------------------------------------------------------------------------------- |
-| POST   | `/api/essays/upload`                     | Upload a folder of `.nd2` (field `files`, max 512, 100 GB each) plus `folderName` |
-| GET    | `/api/essays/jobs`                       | The caller's jobs, newest first, capped at 100                                    |
-| GET    | `/api/essays/jobs/:jobId`                | One job, reconciled from the worker                                               |
-| POST   | `/api/essays/jobs/:jobId/download-token` | A 10-minute token                                                                 |
-| GET    | `/api/essays/jobs/:jobId/download`       | The result ZIP                                                                    |
-| POST   | `/api/essays/jobs/:jobId/rerun`          | Re-process the same inputs, replacing the result                                  |
-| DELETE | `/api/essays/jobs/:jobId`                | Delete the job, its files and its ZIP                                             |
+| Method | Path                                     | Purpose                                                                                                 |
+| ------ | ---------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| POST   | `/api/essays/upload`                     | Upload a folder of `.nd2` (field `files`, max 1152, 100 GB each) plus `folderName`                      |
+| GET    | `/api/essays/jobs`                       | The caller's jobs, newest first, capped at 100                                                          |
+| GET    | `/api/essays/jobs/:jobId`                | One job, reconciled from the worker                                                                     |
+| POST   | `/api/essays/jobs/:jobId/download-token` | A 10-minute token                                                                                       |
+| GET    | `/api/essays/jobs/:jobId/download`       | The result ZIP                                                                                          |
+| POST   | `/api/essays/jobs/:jobId/rerun`          | Re-process the same inputs with the stored options and channel answers, replacing the result            |
+| GET    | `/api/essays/jobs/:jobId/channels`       | The folder's channels and the channel questions the job waits on                                        |
+| POST   | `/api/essays/jobs/:jobId/channels`       | Answer them: the next round, or the run starts                                                          |
+| DELETE | `/api/essays/jobs/:jobId`                | Delete a finished or waiting job, its files and its ZIP; 409 `ESSAYS_STATE_CONFLICT` while it is queued or running |
+
+- **More than 1152 files** (`ESSAYS_MAX_FILES`, shared by `backend/src/types/essays.ts`
+  and `src/types/essays.ts`) is answered `400`
+  `{success: false, error, code: "ESSAYS_TOO_MANY_FILES", details: {max: 1152}}`.
+  The page checks the count before it sends anything.
+- **The upload answers** `{success: true, jobId, status, message}`, plus
+  `channelsPending: true` when the worker could not read the folder yet.
+  `status` is `queued`, `awaiting_channels` (the folder raises channel
+  questions; the job is not queued until they are answered) or `failed` (the
+  worker's reading of the folder found it unmeasurable, the reason in the
+  job's `error`). Before queueing, the backend asks the essays worker's
+  `POST /inspect` (headers only, an 11-minute ceiling). A worker without
+  `/inspect` (404) or an answer of the wrong shape leaves the upload queued as
+  before the questions, and the backend logs it. A worker that is busy (503),
+  too slow (504), failing (500) or not answering leaves the job
+  `awaiting_channels` with no questions stored (`channelsPending: true`,
+  `hasChannelQuestions: false`): the backend reads it again in the background
+  (after 30 s, doubling up to 30 min, also after a restart) and then starts
+  the run or stores the questions; after 6 h without a reading the job fails
+  with `automatedEssays.error.channelsUnread`. An upload with an explicit
+  channel option (`irmName`, `tirfName`, `solutionName`) is not inspected.
+  The options the upload sent (the `options` form field, a JSON string
+  whitelisted by `pickJobOptions`) are stored with the job (`runOptions`) and
+  sent with every run of it, **Run again** included.
+- **`POST …/rerun`** answers `{success: true, status}`. A job whose options name the
+  channels is queued (`queued`) without a reading. Any other is inspected
+  first, as an upload is, with the channel answers stored with it: `queued`
+  when the worker takes them and asks nothing more (the run gets them),
+  `awaiting_channels` when the folder raises questions now (nothing runs
+  until they are answered). Stored answers the worker refuses (a 422, or a
+  reading whose `error` is set) are dropped, all of them, and the folder is
+  read without them; the round it asks then is stored with
+  `questionsChanged: true`, and when it asks nothing the run is queued with
+  them apart (`droppedAnswers` to the worker): it follows none, and its card
+  names each with why (notice `answerNoLongerApplies`). When it asks a round
+  instead, the dropped answers are kept with the job (not in any response)
+  and handed to the run the answers start, after however many rounds, as
+  are a stopped run's stored answers the folder refuses once its questions
+  are answered; an answer whose question was asked again and answered is
+  not named. A dispatch the worker refuses or cannot be reached for keeps
+  them for the next Run again, and so does a folder that fails once read
+  again. A dispatch that times out keeps them too: the worker enqueues
+  before it replies, so the run may have them, and a run lost so (failed by
+  the watchdog) leaves them for Run again; a run that completes lets go of
+  them. A worker from before the channel questions that takes the run
+  without its answers (the job fails with
+  `automatedEssays.error.answersIgnored`) leaves them for Run again as well.
+  Answers it takes with a further question left
+  are kept, the round marked the same way. When the folder fails without
+  the answers too (a 422 or an `error`, in either reading), they are kept and
+  the run is queued, reporting the reason itself; the background retry and
+  `GET …/channels` do the same for a waiting job with answers (one table for
+  every path). A folder that fails read with no answers is queued too, the
+  run reporting it, where an upload fails at once. A worker without
+  `/inspect` (404) queues the run with the stored answers as before. A
+  worker that cannot read the folder now (503, 504, 500, no answer): a 503,
+  with answers stored or without, and nothing changed: the job stays
+  finished, its result and download kept, and nothing waits in the
+  background. The readings share the 690 s budget of the channel routes;
+  a second reading with under 20 s left is not started (503). 404 for an
+  unknown job, 400 for one that is queued or running, 400
+  `ESSAYS_INPUT_GONE` when its input is no longer stored, 500
+  `ESSAYS_ANSWERS_IGNORED` (see below).
+- **`GET …/channels`** answers `{success: true, inspection}`, plus
+  `started: true` when the job waited with no questions stored and reading
+  its folder now found none, so the backend started its run:
+  `ChannelInspection` (`backend/src/types/essays.ts`) holds `files`,
+  `unreadable`, `channels` (`{key, name, config, wavelength, role, reason, by,
+  solution}`, `role` null while asked), `main`, `questions`
+  (`{q, target, params, options, suggestion, suggestedBy}`, `q` one of
+  `Q1` role, `Q2` main channel, `Q3` solution partner, `Q5` a well recorded
+  more than once, `Q6` a well lacking a channel; `skip` only, flagged
+  `traceMissing` or `mainMissing` in `params`, for a well without the trace
+  or the main channel), `ready` and `error`, plus `questionsChanged: true` on
+  a round asked again because the answers of the job's earlier run no longer
+  fit (set by the backend, see `…/rerun`; the dialog says why above it). A
+  waiting job's questions are the stored round; a `failed` run that stopped
+  for questions before the page asked (its `status.json` records them) is
+  inspected live, with the answers it already has (answers the worker
+  refuses are set aside and it is read with none; when it then asks nothing,
+  they stay with the job, and `…/rerun` drops them, reads the folder afresh
+  and hands them to the run, whose card names each as an answer no longer
+  used). Owner only; 404 for
+  another user's job. 409 `ESSAYS_NO_QUESTIONS` for a job with none, 409
+  `ESSAYS_NOTHING_TO_ASK` for a stopped run whose folder, read again (its
+  headers cache dropped), asks nothing (run it again instead), 400
+  `ESSAYS_INPUT_GONE` when its input is no longer stored, 503 when the worker
+  cannot read the folder (nothing is stored then), 500 when the stored
+  answers cannot be parsed. The readings one request may need share one
+  budget of 690 s, under nginx's 720 s for these routes: each is cut at what
+  is left, and one with less than 20 s left is not started (503).
+- **`POST …/channels`** takes `{answers: [{q, target, value}]}`: exactly one
+  answer per open question, each `value` one of its `options` (at most 5000
+  answers, text values at most 200 characters). Anything else is answered
+  400 `{code: "ESSAYS_ANSWERS_INVALID", details: {problems: [...]}}`, one line
+  per problem, and nothing is stored. The backend adds them to the job's
+  earlier answers and asks the worker again: another round is answered
+  `{success: true, status: "awaiting_channels", inspection}`, with the
+  accumulated answers stored; no question left queues the run with all of
+  them, `{success: true, status: "queued"}`. A worker that refuses the
+  answers is a 400 `ESSAYS_ANSWERS_INVALID` with its reason. When the stored
+  round is no longer what the folder asks (a worker update changed the
+  questions), the backend reads them again, stores the new round, and the
+  400 carries it as `details.inspection`; the client asks those instead. A
+  job that changed in the meantime is 409 `ESSAYS_STATE_CONFLICT`; the
+  refusals of `GET` apply too.
+- **`ESSAYS_ANSWERS_IGNORED`** (500, on `POST …/channels` and `…/rerun`):
+  the worker's `/process` echoes how many answers it took, and a worker older
+  than the questions took none. The job is marked `failed` with
+  `automatedEssays.error.answersIgnored` rather than measuring the defaults
+  the user was asked about. A 500, not a 502 or 503: the page's client
+  retries those, and a retry would hand the same answers to the same
+  worker.
+- **A job on the wire** is `EssayJobDto` (`backend/src/types/essays.ts`), built
+  field by field by `toJobDto`. Its 18 keys: `id`, `name`, `status`,
+  `progress`, `fileCount`, `mtCount`, `device`, `resultZipKey`, `error`,
+  `createdAt`, `updatedAt`, `completedAt`, `canRerun`, `notices`, `keepInput`,
+  `readouts`, `hasChannelQuestions`, `channelQuestionsChanged`. `userId`,
+  `inputKey`, `outputKey`,
+  `channelAnswers` and `channelQuestions` are never sent. `status` is
+  `queued`, `running`, `completed`, `failed` or `awaiting_channels`.
+- `hasChannelQuestions` is `true` for a job that waits for channel answers
+  with a round stored, and for a `failed` run that stopped for channel
+  questions while its input is still stored (the page then offers **Answer**
+  in place of **Run again**). It is `false` for an `awaiting_channels` job
+  the worker has not read yet (the page shows **Reading channels** and polls).
+  A waiting job has no notices, `canRerun: false`, and can be deleted.
+  `channelQuestionsChanged` is `true` for a waiting job whose stored round
+  carries `questionsChanged` (asked again because the answers of its earlier
+  run no longer fit): the card says so beside **Answer**. It clears once a
+  round is answered.
+- `notices` is the finished run's list of `{code, level: "warn" | "info", params}`
+  from the worker's `status.json`, followed by an `unmeasured` notice
+  (`{channel, by: "rule"}`) for each channel `KEEP_INPUT.json` names that the
+  run did not name itself (a re-run that failed before it read a well leaves
+  the earlier marker in place but reports no notices). A run refused because
+  a channel has no role carries a `layoutRefused` notice naming those
+  channels, and no second `unmeasured` line for them. It is empty while a run
+  is queued or running. A `failed` run carries none of the notices that
+  describe result tables (`mainChannel`, `noSolution`, `focusUncalibrated`,
+  `saturated`, `noMicrotubules`, `sharpnessVaries`, `flatNotApplied`,
+  `flatField`), since
+  only a completed run has tables. A failed run may still have printed some:
+  `mainChannel`, `noSolution` and `focusUncalibrated` come before the model
+  loads, `saturated` and `noMicrotubules` after the last well, so a run whose
+  output could not be packaged has those too.
+- `readouts` is a completed run's list of measured channels,
+  `{key, channel, main}`, the main one (`results.csv`) first; `key` is the
+  suffix of that channel's `results_<key>.csv`. Each item is checked and an
+  item that is not that shape is dropped and logged. It is empty while a run
+  is queued or running, for every `failed` run, and for a run finished before
+  readouts existed.
+- `keepInput`, for a finished run, is `true` while the input does not expire:
+  `KEEP_INPUT.json` exists, or the run's `status.json` records an unmeasured
+  channel, a refusal for a channel without a role, open questions or a
+  `wellsNotMeasured` notice of any reason (the sweep's second guard, for a
+  marker the worker could not write). It is conservative: it is also `true`
+  when `KEEP_INPUT.json` cannot be checked, or `status.json` cannot be read
+  or parsed (any error other than a missing file), so `true` does not prove
+  that the run recorded a reason, and `notices` may name none.
+  It is always `false` while the run is queued or running, whatever is on
+  disk, by the same rule as `notices`.
+- `flatField` in `options` (boolean; `false` = no flat-field correction) is
+  stored resolved in `runOptions`: an upload that leaves it out stores `true`.
+  The essays worker corrects only when a run's options say `true` (any other
+  value passes its `--no-flat-field`), so jobs from before the switch, which
+  have no key, re-run uncorrected, as they first ran.
+- `error` may be an i18n key starting with `automatedEssays.error.`
+  (`automatedEssays.error.emptyOutput`); the page translates it. Every other
+  value is English text. A run refused for a channel without a role is
+  `failed` with `error: null`: nothing failed, and its notices say why. A job
+  nobody answered within the input retention is `failed` with
+  `automatedEssays.error.channelsExpired`.
 
 See [Automated Essays](../guides/automated-essays.md).
 
@@ -392,9 +850,14 @@ See [Segmenter](../guides/segmenter.md).
 
 ## E-mail diagnostics
 
-`/api/test-email/*` — authenticated diagnostics for the SMTP queue
+`/api/test-email/*` — diagnostics for the SMTP queue, **admin only**
 (`test-connection`, `send-test`, `send-direct`, `queue-status`,
-`force-queue-process`, `queue-emails`). Operations tooling, not a public API.
+`force-queue-process`, `queue-emails`): a non-admin gets 403. Until 2026-12-16
+any logged-in user could send mail from the service address to any address
+and list the queued mail. `test-connection` connects to the SMTP server (and
+logs in, when authentication is configured) even with `SKIP_EMAIL_SEND=true`;
+without an SMTP transport (`EMAIL_SERVICE=none`) it answers 500 "Email service
+connection failed". Operations tooling, not a public API.
 
 ---
 

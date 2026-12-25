@@ -1,0 +1,1951 @@
+{
+ "version": 1,
+ "files": [
+  {
+   "file": "file_01",
+   "wellId": null,
+   "positions": 1,
+   "frames": 1,
+   "height": 2048,
+   "width": 2048,
+   "channels": [
+    {
+     "index": 0,
+     "name": "IRM",
+     "config": "",
+     "light": "irm",
+     "excitationNm": 400.0,
+     "bits": 16
+    }
+   ]
+  },
+  {
+   "file": "file_02",
+   "wellId": "D03",
+   "positions": 3,
+   "frames": 1,
+   "height": 2048,
+   "width": 2048,
+   "channels": [
+    {
+     "index": 0,
+     "name": "IRM",
+     "config": "IRM",
+     "light": "irm",
+     "excitationNm": null,
+     "bits": 16
+    },
+    {
+     "index": 1,
+     "name": "TIRF 488",
+     "config": "TIRF 488",
+     "light": "laser",
+     "excitationNm": 488.0,
+     "bits": 16
+    }
+   ]
+  },
+  {
+   "file": "file_03",
+   "wellId": null,
+   "positions": 7,
+   "frames": 19,
+   "height": 1024,
+   "width": 1024,
+   "channels": [
+    {
+     "index": 0,
+     "name": "IRM",
+     "config": "IRM",
+     "light": "irm",
+     "excitationNm": null,
+     "bits": 16
+    },
+    {
+     "index": 1,
+     "name": "TIRF 640",
+     "config": "TIRF 640",
+     "light": "laser",
+     "excitationNm": 640.0,
+     "bits": 16
+    },
+    {
+     "index": 2,
+     "name": "TIRF 488",
+     "config": "TIRF 488",
+     "light": "laser",
+     "excitationNm": 488.0,
+     "bits": 16
+    }
+   ]
+  },
+  {
+   "file": "file_04",
+   "wellId": null,
+   "positions": 1,
+   "frames": 1,
+   "height": 2048,
+   "width": 2048,
+   "channels": [
+    {
+     "index": 0,
+     "name": "IRM",
+     "config": "IRM",
+     "light": "irm",
+     "excitationNm": 400.0,
+     "bits": 16
+    }
+   ]
+  },
+  {
+   "file": "file_05",
+   "wellId": null,
+   "positions": 4,
+   "frames": 174,
+   "height": 1300,
+   "width": 1300,
+   "channels": [
+    {
+     "index": 0,
+     "name": "TIRF 488 Q VS",
+     "config": "TIRF 488 Q VS",
+     "light": "laser",
+     "excitationNm": 488.0,
+     "bits": 16
+    },
+    {
+     "index": 1,
+     "name": "TIRF 561 Q VS",
+     "config": "TIRF 561 Q VS",
+     "light": "laser",
+     "excitationNm": 561.0,
+     "bits": 16
+    },
+    {
+     "index": 2,
+     "name": "IRM VS",
+     "config": "IRM VS",
+     "light": "irm",
+     "excitationNm": null,
+     "bits": 16
+    }
+   ]
+  },
+  {
+   "file": "file_06",
+   "wellId": null,
+   "positions": 1,
+   "frames": 154,
+   "height": 1024,
+   "width": 1024,
+   "channels": [
+    {
+     "index": 0,
+     "name": "TIRF 561",
+     "config": "TIRF 561",
+     "light": "laser",
+     "excitationNm": 561.0,
+     "bits": 16
+    },
+    {
+     "index": 1,
+     "name": "IRM",
+     "config": "IRM",
+     "light": "irm",
+     "excitationNm": null,
+     "bits": 16
+    },
+    {
+     "index": 2,
+     "name": "TIRF 488",
+     "config": "TIRF 488",
+     "light": "laser",
+     "excitationNm": 488.0,
+     "bits": 16
+    }
+   ]
+  },
+  {
+   "file": "file_07",
+   "wellId": null,
+   "positions": 1,
+   "frames": 237,
+   "height": 1006,
+   "width": 1068,
+   "channels": [
+    {
+     "index": 0,
+     "name": "TIRF 488",
+     "config": "TIRF 488",
+     "light": "laser",
+     "excitationNm": 488.0,
+     "bits": 12
+    },
+    {
+     "index": 1,
+     "name": "TIRF 640",
+     "config": "TIRF 640",
+     "light": "laser",
+     "excitationNm": 640.0,
+     "bits": 12
+    }
+   ]
+  },
+  {
+   "file": "file_08",
+   "wellId": null,
+   "positions": 1,
+   "frames": 166,
+   "height": 1074,
+   "width": 1058,
+   "channels": [
+    {
+     "index": 0,
+     "name": "TIRF 488",
+     "config": "TIRF 488",
+     "light": "laser",
+     "excitationNm": 488.0,
+     "bits": 12
+    },
+    {
+     "index": 1,
+     "name": "TIRF 561",
+     "config": "TIRF 561",
+     "light": "laser",
+     "excitationNm": null,
+     "bits": 12
+    },
+    {
+     "index": 2,
+     "name": "TIRF 640",
+     "config": "TIRF 640",
+     "light": "laser",
+     "excitationNm": 640.0,
+     "bits": 12
+    }
+   ]
+  },
+  {
+   "file": "file_09",
+   "wellId": null,
+   "positions": 1,
+   "frames": 164,
+   "height": 1074,
+   "width": 1058,
+   "channels": [
+    {
+     "index": 0,
+     "name": "TIRF 488",
+     "config": "TIRF 488",
+     "light": "laser",
+     "excitationNm": 488.0,
+     "bits": 12
+    },
+    {
+     "index": 1,
+     "name": "TIRF 561",
+     "config": "TIRF 561",
+     "light": "laser",
+     "excitationNm": null,
+     "bits": 12
+    },
+    {
+     "index": 2,
+     "name": "TIRF 640",
+     "config": "TIRF 640",
+     "light": "laser",
+     "excitationNm": 640.0,
+     "bits": 12
+    }
+   ]
+  },
+  {
+   "file": "file_10",
+   "wellId": null,
+   "positions": 1,
+   "frames": 165,
+   "height": 1074,
+   "width": 1058,
+   "channels": [
+    {
+     "index": 0,
+     "name": "TIRF 488",
+     "config": "TIRF 488",
+     "light": "laser",
+     "excitationNm": 488.0,
+     "bits": 12
+    },
+    {
+     "index": 1,
+     "name": "TIRF 561",
+     "config": "TIRF 561",
+     "light": "laser",
+     "excitationNm": null,
+     "bits": 12
+    },
+    {
+     "index": 2,
+     "name": "TIRF 640",
+     "config": "TIRF 640",
+     "light": "laser",
+     "excitationNm": 640.0,
+     "bits": 12
+    }
+   ]
+  },
+  {
+   "file": "file_11",
+   "wellId": null,
+   "positions": 1,
+   "frames": 25,
+   "height": 1116,
+   "width": 1066,
+   "channels": [
+    {
+     "index": 0,
+     "name": "IRM",
+     "config": "IRM",
+     "light": "irm",
+     "excitationNm": 561.0,
+     "bits": 16
+    },
+    {
+     "index": 1,
+     "name": "TIRF 488 new",
+     "config": "TIRF 488",
+     "light": "laser",
+     "excitationNm": 488.0,
+     "bits": 16
+    }
+   ]
+  },
+  {
+   "file": "file_12",
+   "wellId": null,
+   "positions": 1,
+   "frames": 41,
+   "height": 1628,
+   "width": 1618,
+   "channels": [
+    {
+     "index": 0,
+     "name": "TIRF 488",
+     "config": "TIRF 488",
+     "light": "laser",
+     "excitationNm": 488.0,
+     "bits": 16
+    },
+    {
+     "index": 1,
+     "name": "IRM",
+     "config": "IRM",
+     "light": "irm",
+     "excitationNm": null,
+     "bits": 16
+    }
+   ]
+  },
+  {
+   "file": "file_13",
+   "wellId": null,
+   "positions": 1,
+   "frames": 236,
+   "height": 1006,
+   "width": 1068,
+   "channels": [
+    {
+     "index": 0,
+     "name": "TIRF 488",
+     "config": "TIRF 488",
+     "light": "laser",
+     "excitationNm": 488.0,
+     "bits": 12
+    },
+    {
+     "index": 1,
+     "name": "TIRF 640",
+     "config": "TIRF 640",
+     "light": "laser",
+     "excitationNm": 640.0,
+     "bits": 12
+    }
+   ]
+  },
+  {
+   "file": "file_14",
+   "wellId": null,
+   "positions": 1,
+   "frames": 164,
+   "height": 1074,
+   "width": 1058,
+   "channels": [
+    {
+     "index": 0,
+     "name": "TIRF 488",
+     "config": "TIRF 488",
+     "light": "laser",
+     "excitationNm": 488.0,
+     "bits": 12
+    },
+    {
+     "index": 1,
+     "name": "TIRF 561",
+     "config": "TIRF 561",
+     "light": "laser",
+     "excitationNm": null,
+     "bits": 12
+    },
+    {
+     "index": 2,
+     "name": "TIRF 640",
+     "config": "TIRF 640",
+     "light": "laser",
+     "excitationNm": 640.0,
+     "bits": 12
+    }
+   ]
+  },
+  {
+   "file": "file_15",
+   "wellId": null,
+   "positions": 1,
+   "frames": 188,
+   "height": 1024,
+   "width": 1024,
+   "channels": [
+    {
+     "index": 0,
+     "name": "IRM",
+     "config": "IRM",
+     "light": "irm",
+     "excitationNm": null,
+     "bits": 16
+    },
+    {
+     "index": 1,
+     "name": "TIRF 488",
+     "config": "TIRF 488",
+     "light": "laser",
+     "excitationNm": 488.0,
+     "bits": 16
+    }
+   ]
+  },
+  {
+   "file": "file_16",
+   "wellId": null,
+   "positions": 1,
+   "frames": 1,
+   "height": 2048,
+   "width": 2048,
+   "channels": [
+    {
+     "index": 0,
+     "name": "IRM",
+     "config": "IRM",
+     "light": "irm",
+     "excitationNm": 400.0,
+     "bits": 16
+    }
+   ]
+  },
+  {
+   "file": "file_17",
+   "wellId": null,
+   "positions": 1,
+   "frames": 23,
+   "height": 920,
+   "width": 928,
+   "channels": [
+    {
+     "index": 0,
+     "name": "TIRF 488",
+     "config": "TIRF 488",
+     "light": "laser",
+     "excitationNm": 488.0,
+     "bits": 16
+    },
+    {
+     "index": 1,
+     "name": "IRM",
+     "config": "IRM",
+     "light": "irm",
+     "excitationNm": null,
+     "bits": 16
+    }
+   ]
+  },
+  {
+   "file": "file_18",
+   "wellId": null,
+   "positions": 1,
+   "frames": 121,
+   "height": 1490,
+   "width": 1490,
+   "channels": [
+    {
+     "index": 0,
+     "name": "IRM",
+     "config": "IRM",
+     "light": "irm",
+     "excitationNm": null,
+     "bits": 16
+    },
+    {
+     "index": 1,
+     "name": "TIRF 640",
+     "config": "TIRF 640",
+     "light": "laser",
+     "excitationNm": 640.0,
+     "bits": 16
+    },
+    {
+     "index": 2,
+     "name": "TIRF 488",
+     "config": "TIRF 488",
+     "light": "laser",
+     "excitationNm": 488.0,
+     "bits": 16
+    }
+   ]
+  },
+  {
+   "file": "file_19",
+   "wellId": null,
+   "positions": 1,
+   "frames": 15,
+   "height": 1764,
+   "width": 1800,
+   "channels": [
+    {
+     "index": 0,
+     "name": "IRM",
+     "config": "IRM",
+     "light": "irm",
+     "excitationNm": null,
+     "bits": 16
+    },
+    {
+     "index": 1,
+     "name": "TIRF 640",
+     "config": "TIRF 640",
+     "light": "laser",
+     "excitationNm": 640.0,
+     "bits": 16
+    }
+   ]
+  },
+  {
+   "file": "file_20",
+   "wellId": null,
+   "positions": 1,
+   "frames": 300,
+   "height": 1476,
+   "width": 1924,
+   "channels": [
+    {
+     "index": 0,
+     "name": "488 nm",
+     "config": "488+640 TRIG aq",
+     "light": "laser",
+     "excitationNm": 488.0,
+     "bits": 16
+    },
+    {
+     "index": 1,
+     "name": "640 nm",
+     "config": "488+640 TRIG aq",
+     "light": "laser",
+     "excitationNm": 640.0,
+     "bits": 16
+    }
+   ]
+  },
+  {
+   "file": "file_21",
+   "wellId": null,
+   "positions": 1,
+   "frames": 61,
+   "height": 1016,
+   "width": 1102,
+   "channels": [
+    {
+     "index": 0,
+     "name": "TIRF 488 AD",
+     "config": "IRM",
+     "light": "irm",
+     "excitationNm": null,
+     "bits": 16
+    },
+    {
+     "index": 1,
+     "name": "New",
+     "config": "TIRF 488 AD",
+     "light": "laser",
+     "excitationNm": 488.0,
+     "bits": 16
+    }
+   ]
+  },
+  {
+   "file": "file_22",
+   "wellId": null,
+   "positions": 1,
+   "frames": 300,
+   "height": 1476,
+   "width": 1924,
+   "channels": [
+    {
+     "index": 0,
+     "name": "488 nm",
+     "config": "488+640 TRIG aq",
+     "light": "laser",
+     "excitationNm": 488.0,
+     "bits": 16
+    },
+    {
+     "index": 1,
+     "name": "640 nm",
+     "config": "488+640 TRIG aq",
+     "light": "laser",
+     "excitationNm": 640.0,
+     "bits": 16
+    }
+   ]
+  },
+  {
+   "file": "file_23",
+   "wellId": null,
+   "positions": 1,
+   "frames": 300,
+   "height": 1476,
+   "width": 1924,
+   "channels": [
+    {
+     "index": 0,
+     "name": "488 nm",
+     "config": "488+640 TRIG aq",
+     "light": "laser",
+     "excitationNm": 488.0,
+     "bits": 16
+    },
+    {
+     "index": 1,
+     "name": "640 nm",
+     "config": "488+640 TRIG aq",
+     "light": "laser",
+     "excitationNm": 640.0,
+     "bits": 16
+    }
+   ]
+  },
+  {
+   "file": "file_24",
+   "wellId": null,
+   "positions": 1,
+   "frames": 108,
+   "height": 1024,
+   "width": 1024,
+   "channels": [
+    {
+     "index": 0,
+     "name": "TIRF 488 AD",
+     "config": "IRM",
+     "light": "irm",
+     "excitationNm": null,
+     "bits": 16
+    },
+    {
+     "index": 1,
+     "name": "New",
+     "config": "TIRF 488 AD",
+     "light": "laser",
+     "excitationNm": 488.0,
+     "bits": 16
+    },
+    {
+     "index": 2,
+     "name": "TIRF 561",
+     "config": "TIRF 561 AD",
+     "light": "laser",
+     "excitationNm": 561.0,
+     "bits": 16
+    }
+   ]
+  },
+  {
+   "file": "file_25",
+   "wellId": null,
+   "positions": 1,
+   "frames": 109,
+   "height": 1022,
+   "width": 1024,
+   "channels": [
+    {
+     "index": 0,
+     "name": "IRM",
+     "config": "IRM",
+     "light": "irm",
+     "excitationNm": 500.0,
+     "bits": 16
+    },
+    {
+     "index": 1,
+     "name": "TIRF 488",
+     "config": "TIRF 488",
+     "light": "laser",
+     "excitationNm": null,
+     "bits": 16
+    }
+   ]
+  },
+  {
+   "file": "file_26",
+   "wellId": null,
+   "positions": 1,
+   "frames": 300,
+   "height": 1476,
+   "width": 1924,
+   "channels": [
+    {
+     "index": 0,
+     "name": "488 nm",
+     "config": "488+640 TRIG aq",
+     "light": "laser",
+     "excitationNm": 488.0,
+     "bits": 16
+    },
+    {
+     "index": 1,
+     "name": "640 nm",
+     "config": "488+640 TRIG aq",
+     "light": "laser",
+     "excitationNm": 640.0,
+     "bits": 16
+    }
+   ]
+  },
+  {
+   "file": "file_27",
+   "wellId": null,
+   "positions": 1,
+   "frames": 300,
+   "height": 1476,
+   "width": 1924,
+   "channels": [
+    {
+     "index": 0,
+     "name": "488 nm",
+     "config": "488+640 TRIG aq",
+     "light": "laser",
+     "excitationNm": 488.0,
+     "bits": 16
+    },
+    {
+     "index": 1,
+     "name": "640 nm",
+     "config": "488+640 TRIG aq",
+     "light": "laser",
+     "excitationNm": 640.0,
+     "bits": 16
+    }
+   ]
+  },
+  {
+   "file": "file_28",
+   "wellId": null,
+   "positions": 1,
+   "frames": 15,
+   "height": 1764,
+   "width": 1800,
+   "channels": [
+    {
+     "index": 0,
+     "name": "IRM",
+     "config": "IRM",
+     "light": "irm",
+     "excitationNm": null,
+     "bits": 16
+    },
+    {
+     "index": 1,
+     "name": "TIRF 640",
+     "config": "TIRF 640",
+     "light": "laser",
+     "excitationNm": 640.0,
+     "bits": 16
+    }
+   ]
+  },
+  {
+   "file": "file_29",
+   "wellId": null,
+   "positions": 1,
+   "frames": 141,
+   "height": 1024,
+   "width": 1024,
+   "channels": [
+    {
+     "index": 0,
+     "name": "TIRF 561",
+     "config": "TIRF 561",
+     "light": "laser",
+     "excitationNm": 561.0,
+     "bits": 16
+    },
+    {
+     "index": 1,
+     "name": "IRM",
+     "config": "IRM",
+     "light": "irm",
+     "excitationNm": null,
+     "bits": 16
+    },
+    {
+     "index": 2,
+     "name": "TIRF 488",
+     "config": "TIRF 488",
+     "light": "laser",
+     "excitationNm": 488.0,
+     "bits": 16
+    }
+   ]
+  },
+  {
+   "file": "file_30",
+   "wellId": null,
+   "positions": 1,
+   "frames": 300,
+   "height": 2048,
+   "width": 2048,
+   "channels": [
+    {
+     "index": 0,
+     "name": "488 nm",
+     "config": "488+640 TRIG aq",
+     "light": "laser",
+     "excitationNm": 488.0,
+     "bits": 16
+    },
+    {
+     "index": 1,
+     "name": "640 nm",
+     "config": "488+640 TRIG aq",
+     "light": "laser",
+     "excitationNm": 640.0,
+     "bits": 16
+    }
+   ]
+  },
+  {
+   "file": "file_31",
+   "wellId": null,
+   "positions": 1,
+   "frames": 165,
+   "height": 1074,
+   "width": 1058,
+   "channels": [
+    {
+     "index": 0,
+     "name": "TIRF 488",
+     "config": "TIRF 488",
+     "light": "laser",
+     "excitationNm": 488.0,
+     "bits": 12
+    },
+    {
+     "index": 1,
+     "name": "TIRF 561",
+     "config": "TIRF 561",
+     "light": "laser",
+     "excitationNm": null,
+     "bits": 12
+    },
+    {
+     "index": 2,
+     "name": "TIRF 640",
+     "config": "TIRF 640",
+     "light": "laser",
+     "excitationNm": 640.0,
+     "bits": 12
+    }
+   ]
+  },
+  {
+   "file": "file_32",
+   "wellId": null,
+   "positions": 1,
+   "frames": 149,
+   "height": 1024,
+   "width": 1024,
+   "channels": [
+    {
+     "index": 0,
+     "name": "TIRF 561",
+     "config": "TIRF 561",
+     "light": "laser",
+     "excitationNm": 561.0,
+     "bits": 16
+    },
+    {
+     "index": 1,
+     "name": "IRM",
+     "config": "IRM",
+     "light": "irm",
+     "excitationNm": null,
+     "bits": 16
+    },
+    {
+     "index": 2,
+     "name": "TIRF 488",
+     "config": "TIRF 488",
+     "light": "laser",
+     "excitationNm": 488.0,
+     "bits": 16
+    }
+   ]
+  },
+  {
+   "file": "file_33",
+   "wellId": null,
+   "positions": 1,
+   "frames": 51,
+   "height": 1400,
+   "width": 1400,
+   "channels": [
+    {
+     "index": 0,
+     "name": "TIRF 488",
+     "config": "TIRF 488",
+     "light": "laser",
+     "excitationNm": 488.0,
+     "bits": 16
+    }
+   ]
+  },
+  {
+   "file": "file_34",
+   "wellId": null,
+   "positions": 1,
+   "frames": 41,
+   "height": 920,
+   "width": 928,
+   "channels": [
+    {
+     "index": 0,
+     "name": "TIRF 488",
+     "config": "TIRF 488",
+     "light": "laser",
+     "excitationNm": 488.0,
+     "bits": 16
+    },
+    {
+     "index": 1,
+     "name": "IRM",
+     "config": "IRM",
+     "light": "irm",
+     "excitationNm": null,
+     "bits": 16
+    }
+   ]
+  },
+  {
+   "file": "file_35",
+   "wellId": null,
+   "positions": 1,
+   "frames": 1,
+   "height": 2720,
+   "width": 2720,
+   "channels": [
+    {
+     "index": 0,
+     "name": "R100 10X BR",
+     "config": "R100 10X BR",
+     "light": null,
+     "excitationNm": null,
+     "bits": 16
+    }
+   ]
+  },
+  {
+   "file": "file_36",
+   "wellId": null,
+   "positions": 1,
+   "frames": 41,
+   "height": 1628,
+   "width": 1618,
+   "channels": [
+    {
+     "index": 0,
+     "name": "TIRF 488",
+     "config": "TIRF 488",
+     "light": "laser",
+     "excitationNm": 488.0,
+     "bits": 16
+    },
+    {
+     "index": 1,
+     "name": "IRM",
+     "config": "IRM",
+     "light": "irm",
+     "excitationNm": null,
+     "bits": 16
+    }
+   ]
+  },
+  {
+   "file": "file_37",
+   "wellId": null,
+   "positions": 1,
+   "frames": 241,
+   "height": 1024,
+   "width": 1024,
+   "channels": [
+    {
+     "index": 0,
+     "name": "IRM",
+     "config": "IRM",
+     "light": "irm",
+     "excitationNm": null,
+     "bits": 16
+    }
+   ]
+  },
+  {
+   "file": "file_38",
+   "wellId": null,
+   "positions": 1,
+   "frames": 1,
+   "height": 2720,
+   "width": 2720,
+   "channels": [
+    {
+     "index": 0,
+     "name": "R100 10X BR",
+     "config": "R100 10X BR",
+     "light": null,
+     "excitationNm": null,
+     "bits": 16
+    }
+   ]
+  },
+  {
+   "file": "file_39",
+   "wellId": null,
+   "positions": 1,
+   "frames": 1,
+   "height": 2720,
+   "width": 2720,
+   "channels": [
+    {
+     "index": 0,
+     "name": "R100 10X BR",
+     "config": "R100 10X BR",
+     "light": null,
+     "excitationNm": null,
+     "bits": 16
+    }
+   ]
+  },
+  {
+   "file": "file_40",
+   "wellId": null,
+   "positions": 1,
+   "frames": 621,
+   "height": 242,
+   "width": 332,
+   "channels": [
+    {
+     "index": 0,
+     "name": "TIRF_640",
+     "config": "TIRF_640R",
+     "light": "laser",
+     "excitationNm": null,
+     "bits": 16
+    },
+    {
+     "index": 1,
+     "name": "TIRF_488",
+     "config": "TIRF_488R",
+     "light": "laser",
+     "excitationNm": null,
+     "bits": 16
+    }
+   ]
+  },
+  {
+   "file": "file_41",
+   "wellId": null,
+   "positions": 1,
+   "frames": 1,
+   "height": 1116,
+   "width": 1066,
+   "channels": [
+    {
+     "index": 0,
+     "name": "IRM",
+     "config": "IRM",
+     "light": "irm",
+     "excitationNm": 561.0,
+     "bits": 16
+    }
+   ]
+  },
+  {
+   "file": "file_42",
+   "wellId": null,
+   "positions": 1,
+   "frames": 41,
+   "height": 1628,
+   "width": 1618,
+   "channels": [
+    {
+     "index": 0,
+     "name": "TIRF 488",
+     "config": "TIRF 488",
+     "light": "laser",
+     "excitationNm": 488.0,
+     "bits": 16
+    },
+    {
+     "index": 1,
+     "name": "IRM",
+     "config": "IRM",
+     "light": "irm",
+     "excitationNm": null,
+     "bits": 16
+    }
+   ]
+  },
+  {
+   "file": "file_43",
+   "wellId": null,
+   "positions": 1,
+   "frames": 300,
+   "height": 1476,
+   "width": 1924,
+   "channels": [
+    {
+     "index": 0,
+     "name": "488 nm",
+     "config": "488+640 TRIG aq",
+     "light": "laser",
+     "excitationNm": 488.0,
+     "bits": 16
+    },
+    {
+     "index": 1,
+     "name": "640 nm",
+     "config": "488+640 TRIG aq",
+     "light": "laser",
+     "excitationNm": 640.0,
+     "bits": 16
+    }
+   ]
+  },
+  {
+   "file": "file_44",
+   "wellId": null,
+   "positions": 1,
+   "frames": 165,
+   "height": 1074,
+   "width": 1058,
+   "channels": [
+    {
+     "index": 0,
+     "name": "TIRF 488",
+     "config": "TIRF 488",
+     "light": "laser",
+     "excitationNm": 488.0,
+     "bits": 12
+    },
+    {
+     "index": 1,
+     "name": "TIRF 561",
+     "config": "TIRF 561",
+     "light": "laser",
+     "excitationNm": null,
+     "bits": 12
+    },
+    {
+     "index": 2,
+     "name": "TIRF 640",
+     "config": "TIRF 640",
+     "light": "laser",
+     "excitationNm": 640.0,
+     "bits": 12
+    }
+   ]
+  },
+  {
+   "file": "file_45",
+   "wellId": null,
+   "positions": 1,
+   "frames": 165,
+   "height": 1074,
+   "width": 1058,
+   "channels": [
+    {
+     "index": 0,
+     "name": "TIRF 488",
+     "config": "TIRF 488",
+     "light": "laser",
+     "excitationNm": 488.0,
+     "bits": 12
+    },
+    {
+     "index": 1,
+     "name": "TIRF 561",
+     "config": "TIRF 561",
+     "light": "laser",
+     "excitationNm": null,
+     "bits": 12
+    },
+    {
+     "index": 2,
+     "name": "TIRF 640",
+     "config": "TIRF 640",
+     "light": "laser",
+     "excitationNm": 640.0,
+     "bits": 12
+    }
+   ]
+  },
+  {
+   "file": "file_46",
+   "wellId": null,
+   "positions": 1,
+   "frames": 165,
+   "height": 1074,
+   "width": 1058,
+   "channels": [
+    {
+     "index": 0,
+     "name": "TIRF 488",
+     "config": "TIRF 488",
+     "light": "laser",
+     "excitationNm": 488.0,
+     "bits": 12
+    },
+    {
+     "index": 1,
+     "name": "TIRF 561",
+     "config": "TIRF 561",
+     "light": "laser",
+     "excitationNm": null,
+     "bits": 12
+    },
+    {
+     "index": 2,
+     "name": "TIRF 640",
+     "config": "TIRF 640",
+     "light": "laser",
+     "excitationNm": 640.0,
+     "bits": 12
+    }
+   ]
+  },
+  {
+   "file": "file_47",
+   "wellId": null,
+   "positions": 1,
+   "frames": 237,
+   "height": 1006,
+   "width": 1068,
+   "channels": [
+    {
+     "index": 0,
+     "name": "TIRF 488",
+     "config": "TIRF 488",
+     "light": "laser",
+     "excitationNm": 488.0,
+     "bits": 12
+    },
+    {
+     "index": 1,
+     "name": "TIRF 640",
+     "config": "TIRF 640",
+     "light": "laser",
+     "excitationNm": 640.0,
+     "bits": 12
+    }
+   ]
+  },
+  {
+   "file": "file_48",
+   "wellId": null,
+   "positions": 1,
+   "frames": 165,
+   "height": 1074,
+   "width": 1058,
+   "channels": [
+    {
+     "index": 0,
+     "name": "TIRF 488",
+     "config": "TIRF 488",
+     "light": "laser",
+     "excitationNm": 488.0,
+     "bits": 12
+    },
+    {
+     "index": 1,
+     "name": "TIRF 561",
+     "config": "TIRF 561",
+     "light": "laser",
+     "excitationNm": null,
+     "bits": 12
+    },
+    {
+     "index": 2,
+     "name": "TIRF 640",
+     "config": "TIRF 640",
+     "light": "laser",
+     "excitationNm": 640.0,
+     "bits": 12
+    }
+   ]
+  },
+  {
+   "file": "file_49",
+   "wellId": null,
+   "positions": 1,
+   "frames": 166,
+   "height": 1074,
+   "width": 1058,
+   "channels": [
+    {
+     "index": 0,
+     "name": "TIRF 488",
+     "config": "TIRF 488",
+     "light": "laser",
+     "excitationNm": 488.0,
+     "bits": 12
+    },
+    {
+     "index": 1,
+     "name": "TIRF 561",
+     "config": "TIRF 561",
+     "light": "laser",
+     "excitationNm": null,
+     "bits": 12
+    },
+    {
+     "index": 2,
+     "name": "TIRF 640",
+     "config": "TIRF 640",
+     "light": "laser",
+     "excitationNm": 640.0,
+     "bits": 12
+    }
+   ]
+  },
+  {
+   "file": "file_50",
+   "wellId": null,
+   "positions": 1,
+   "frames": 165,
+   "height": 1074,
+   "width": 1058,
+   "channels": [
+    {
+     "index": 0,
+     "name": "TIRF 488",
+     "config": "TIRF 488",
+     "light": "laser",
+     "excitationNm": 488.0,
+     "bits": 12
+    },
+    {
+     "index": 1,
+     "name": "TIRF 561",
+     "config": "TIRF 561",
+     "light": "laser",
+     "excitationNm": null,
+     "bits": 12
+    },
+    {
+     "index": 2,
+     "name": "TIRF 640",
+     "config": "TIRF 640",
+     "light": "laser",
+     "excitationNm": 640.0,
+     "bits": 12
+    }
+   ]
+  },
+  {
+   "file": "file_51",
+   "wellId": null,
+   "positions": 1,
+   "frames": 236,
+   "height": 1006,
+   "width": 1068,
+   "channels": [
+    {
+     "index": 0,
+     "name": "TIRF 488",
+     "config": "TIRF 488",
+     "light": "laser",
+     "excitationNm": 488.0,
+     "bits": 12
+    },
+    {
+     "index": 1,
+     "name": "TIRF 640",
+     "config": "TIRF 640",
+     "light": "laser",
+     "excitationNm": 640.0,
+     "bits": 12
+    }
+   ]
+  },
+  {
+   "file": "file_52",
+   "wellId": null,
+   "positions": 1,
+   "frames": 165,
+   "height": 1074,
+   "width": 1058,
+   "channels": [
+    {
+     "index": 0,
+     "name": "TIRF 488",
+     "config": "TIRF 488",
+     "light": "laser",
+     "excitationNm": 488.0,
+     "bits": 12
+    },
+    {
+     "index": 1,
+     "name": "TIRF 561",
+     "config": "TIRF 561",
+     "light": "laser",
+     "excitationNm": null,
+     "bits": 12
+    },
+    {
+     "index": 2,
+     "name": "TIRF 640",
+     "config": "TIRF 640",
+     "light": "laser",
+     "excitationNm": 640.0,
+     "bits": 12
+    }
+   ]
+  },
+  {
+   "file": "file_53",
+   "wellId": null,
+   "positions": 1,
+   "frames": 41,
+   "height": 920,
+   "width": 928,
+   "channels": [
+    {
+     "index": 0,
+     "name": "TIRF 488",
+     "config": "TIRF 488",
+     "light": "laser",
+     "excitationNm": 488.0,
+     "bits": 16
+    },
+    {
+     "index": 1,
+     "name": "IRM",
+     "config": "IRM",
+     "light": "irm",
+     "excitationNm": null,
+     "bits": 16
+    }
+   ]
+  },
+  {
+   "file": "file_54",
+   "wellId": null,
+   "positions": 1,
+   "frames": 166,
+   "height": 1074,
+   "width": 1058,
+   "channels": [
+    {
+     "index": 0,
+     "name": "TIRF 488",
+     "config": "TIRF 488",
+     "light": "laser",
+     "excitationNm": 488.0,
+     "bits": 12
+    },
+    {
+     "index": 1,
+     "name": "TIRF 561",
+     "config": "TIRF 561",
+     "light": "laser",
+     "excitationNm": null,
+     "bits": 12
+    },
+    {
+     "index": 2,
+     "name": "TIRF 640",
+     "config": "TIRF 640",
+     "light": "laser",
+     "excitationNm": 640.0,
+     "bits": 12
+    }
+   ]
+  },
+  {
+   "file": "file_55",
+   "wellId": null,
+   "positions": 1,
+   "frames": 41,
+   "height": 920,
+   "width": 928,
+   "channels": [
+    {
+     "index": 0,
+     "name": "TIRF 488",
+     "config": "TIRF 488",
+     "light": "laser",
+     "excitationNm": 488.0,
+     "bits": 16
+    },
+    {
+     "index": 1,
+     "name": "IRM",
+     "config": "IRM",
+     "light": "irm",
+     "excitationNm": null,
+     "bits": 16
+    }
+   ]
+  },
+  {
+   "file": "file_56",
+   "wellId": null,
+   "positions": 1,
+   "frames": 41,
+   "height": 920,
+   "width": 928,
+   "channels": [
+    {
+     "index": 0,
+     "name": "TIRF 488",
+     "config": "TIRF 488",
+     "light": "laser",
+     "excitationNm": 488.0,
+     "bits": 16
+    },
+    {
+     "index": 1,
+     "name": "IRM",
+     "config": "IRM",
+     "light": "irm",
+     "excitationNm": null,
+     "bits": 16
+    }
+   ]
+  },
+  {
+   "file": "file_57",
+   "wellId": null,
+   "positions": 1,
+   "frames": 167,
+   "height": 1392,
+   "width": 1396,
+   "channels": [
+    {
+     "index": 0,
+     "name": "TIRF 488",
+     "config": "TIRF 488",
+     "light": "laser",
+     "excitationNm": 488.0,
+     "bits": 16
+    },
+    {
+     "index": 1,
+     "name": "IRM",
+     "config": "IRM",
+     "light": "irm",
+     "excitationNm": null,
+     "bits": 16
+    }
+   ]
+  },
+  {
+   "file": "file_58",
+   "wellId": null,
+   "positions": 1,
+   "frames": 1,
+   "height": 2720,
+   "width": 2720,
+   "channels": [
+    {
+     "index": 0,
+     "name": "R100 10X BR",
+     "config": "R100 10X BR",
+     "light": null,
+     "excitationNm": null,
+     "bits": 16
+    }
+   ]
+  },
+  {
+   "file": "file_59",
+   "wellId": null,
+   "positions": 1,
+   "frames": 41,
+   "height": 1628,
+   "width": 1618,
+   "channels": [
+    {
+     "index": 0,
+     "name": "TIRF 488",
+     "config": "TIRF 488",
+     "light": "laser",
+     "excitationNm": 488.0,
+     "bits": 16
+    },
+    {
+     "index": 1,
+     "name": "IRM",
+     "config": "IRM",
+     "light": "irm",
+     "excitationNm": null,
+     "bits": 16
+    }
+   ]
+  },
+  {
+   "file": "file_60",
+   "wellId": null,
+   "positions": 1,
+   "frames": 237,
+   "height": 1006,
+   "width": 1068,
+   "channels": [
+    {
+     "index": 0,
+     "name": "TIRF 488",
+     "config": "TIRF 488",
+     "light": "laser",
+     "excitationNm": 488.0,
+     "bits": 12
+    },
+    {
+     "index": 1,
+     "name": "TIRF 640",
+     "config": "TIRF 640",
+     "light": "laser",
+     "excitationNm": 640.0,
+     "bits": 12
+    }
+   ]
+  },
+  {
+   "file": "file_61",
+   "wellId": null,
+   "positions": 1,
+   "frames": 41,
+   "height": 920,
+   "width": 928,
+   "channels": [
+    {
+     "index": 0,
+     "name": "TIRF 488",
+     "config": "TIRF 488",
+     "light": "laser",
+     "excitationNm": 488.0,
+     "bits": 16
+    },
+    {
+     "index": 1,
+     "name": "IRM",
+     "config": "IRM",
+     "light": "irm",
+     "excitationNm": null,
+     "bits": 16
+    }
+   ]
+  },
+  {
+   "file": "file_62",
+   "wellId": null,
+   "positions": 1,
+   "frames": 237,
+   "height": 1006,
+   "width": 1068,
+   "channels": [
+    {
+     "index": 0,
+     "name": "TIRF 488",
+     "config": "TIRF 488",
+     "light": "laser",
+     "excitationNm": 488.0,
+     "bits": 12
+    },
+    {
+     "index": 1,
+     "name": "TIRF 640",
+     "config": "TIRF 640",
+     "light": "laser",
+     "excitationNm": 640.0,
+     "bits": 12
+    }
+   ]
+  },
+  {
+   "file": "file_63",
+   "wellId": null,
+   "positions": 1,
+   "frames": 166,
+   "height": 1074,
+   "width": 1058,
+   "channels": [
+    {
+     "index": 0,
+     "name": "TIRF 488",
+     "config": "TIRF 488",
+     "light": "laser",
+     "excitationNm": 488.0,
+     "bits": 12
+    },
+    {
+     "index": 1,
+     "name": "TIRF 561",
+     "config": "TIRF 561",
+     "light": "laser",
+     "excitationNm": null,
+     "bits": 12
+    },
+    {
+     "index": 2,
+     "name": "TIRF 640",
+     "config": "TIRF 640",
+     "light": "laser",
+     "excitationNm": 640.0,
+     "bits": 12
+    }
+   ]
+  },
+  {
+   "file": "file_64",
+   "wellId": null,
+   "positions": 1,
+   "frames": 234,
+   "height": 1110,
+   "width": 1256,
+   "channels": [
+    {
+     "index": 0,
+     "name": "TIRF 488",
+     "config": "TIRF 488",
+     "light": "laser",
+     "excitationNm": 488.0,
+     "bits": 12
+    },
+    {
+     "index": 1,
+     "name": "TIRF 640",
+     "config": "TIRF 640",
+     "light": "laser",
+     "excitationNm": 640.0,
+     "bits": 12
+    }
+   ]
+  },
+  {
+   "file": "file_65",
+   "wellId": null,
+   "positions": 1,
+   "frames": 300,
+   "height": 1476,
+   "width": 1924,
+   "channels": [
+    {
+     "index": 0,
+     "name": "488 nm",
+     "config": "488+640 TRIG aq",
+     "light": "laser",
+     "excitationNm": 488.0,
+     "bits": 16
+    },
+    {
+     "index": 1,
+     "name": "640 nm",
+     "config": "488+640 TRIG aq",
+     "light": "laser",
+     "excitationNm": 640.0,
+     "bits": 16
+    }
+   ]
+  },
+  {
+   "file": "file_66",
+   "wellId": null,
+   "positions": 1,
+   "frames": 165,
+   "height": 1074,
+   "width": 1058,
+   "channels": [
+    {
+     "index": 0,
+     "name": "TIRF 488",
+     "config": "TIRF 488",
+     "light": "laser",
+     "excitationNm": 488.0,
+     "bits": 12
+    },
+    {
+     "index": 1,
+     "name": "TIRF 561",
+     "config": "TIRF 561",
+     "light": "laser",
+     "excitationNm": null,
+     "bits": 12
+    },
+    {
+     "index": 2,
+     "name": "TIRF 640",
+     "config": "TIRF 640",
+     "light": "laser",
+     "excitationNm": 640.0,
+     "bits": 12
+    }
+   ]
+  },
+  {
+   "file": "file_67",
+   "wellId": null,
+   "positions": 1,
+   "frames": 41,
+   "height": 920,
+   "width": 928,
+   "channels": [
+    {
+     "index": 0,
+     "name": "IRM",
+     "config": "IRM",
+     "light": "irm",
+     "excitationNm": null,
+     "bits": 16
+    }
+   ]
+  },
+  {
+   "file": "file_68",
+   "wellId": null,
+   "positions": 1,
+   "frames": 237,
+   "height": 1006,
+   "width": 1068,
+   "channels": [
+    {
+     "index": 0,
+     "name": "TIRF 488",
+     "config": "TIRF 488",
+     "light": "laser",
+     "excitationNm": 488.0,
+     "bits": 12
+    },
+    {
+     "index": 1,
+     "name": "TIRF 640",
+     "config": "TIRF 640",
+     "light": "laser",
+     "excitationNm": 640.0,
+     "bits": 12
+    }
+   ]
+  },
+  {
+   "file": "file_69",
+   "wellId": null,
+   "positions": 1,
+   "frames": 1,
+   "height": 2720,
+   "width": 2720,
+   "channels": [
+    {
+     "index": 0,
+     "name": "R100 10X BR",
+     "config": "R100 10X BR",
+     "light": null,
+     "excitationNm": null,
+     "bits": 16
+    }
+   ]
+  },
+  {
+   "file": "file_70",
+   "wellId": null,
+   "positions": 1,
+   "frames": 1,
+   "height": 2720,
+   "width": 2720,
+   "channels": [
+    {
+     "index": 0,
+     "name": "R100 10X BR",
+     "config": "R100 10X BR",
+     "light": null,
+     "excitationNm": null,
+     "bits": 16
+    }
+   ]
+  },
+  {
+   "file": "file_71",
+   "wellId": null,
+   "positions": 1,
+   "frames": 1,
+   "height": 2720,
+   "width": 2720,
+   "channels": [
+    {
+     "index": 0,
+     "name": "R100 10X BR",
+     "config": "R100 10X BR",
+     "light": null,
+     "excitationNm": null,
+     "bits": 16
+    }
+   ]
+  },
+  {
+   "file": "file_72",
+   "wellId": null,
+   "positions": 1,
+   "frames": 1,
+   "height": 2720,
+   "width": 2720,
+   "channels": [
+    {
+     "index": 0,
+     "name": "R100 10X BR",
+     "config": "R100 10X BR",
+     "light": null,
+     "excitationNm": null,
+     "bits": 16
+    }
+   ]
+  },
+  {
+   "file": "file_73",
+   "wellId": null,
+   "positions": 1,
+   "frames": 1,
+   "height": 2720,
+   "width": 2720,
+   "channels": [
+    {
+     "index": 0,
+     "name": "R100 10X BR",
+     "config": "R100 10X BR",
+     "light": null,
+     "excitationNm": null,
+     "bits": 16
+    }
+   ]
+  }
+ ]
+}

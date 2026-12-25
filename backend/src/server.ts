@@ -37,6 +37,14 @@ import { startStorageGc, stopStorageGc } from './services/maintenance/storageGc'
 import { WebSocketService } from './services/websocketService';
 import { initializeStorageDirectories } from './utils/initializeStorage';
 import { initializeRedis, closeRedis, redisHealthCheck } from './config/redis';
+import {
+  HTTP_SHUTDOWN,
+  applyHttpServerTimeouts,
+  closeHttpServer,
+  protectUnflushedResponses,
+} from './config/httpServerTimeouts';
+import { disableSharpOperationCache } from './config/sharpCache';
+import { serveUploads } from './config/privateUploads';
 
 // JSON.stringify throws on BigInt by default; Image.fileSize is now
 // BigInt (PostgreSQL BIGINT) to support files > 2 GB (ND2 stacks).
@@ -47,6 +55,10 @@ import { initializeRedis, closeRedis, redisHealthCheck } from './config/redis';
 (BigInt.prototype as any).toJSON = function (): number {
   return Number(this);
 };
+
+// Before any request can process an image: on NFS a cached libvips operation
+// keeps its input file mapped and a later delete of it fails (config/sharpCache.ts).
+disableSharpOperationCache();
 
 const app = express();
 
@@ -209,14 +221,9 @@ app.get('/metrics', getMetricsEndpoint());
 // Setup all API routes
 setupRoutes(app);
 
-// Serve static files (uploads).
-// Thumbnails and originals are content-addressed by path and immutable after
-// upload, so a 7-day browser cache with ETag validation is safe and cuts
-// repeat gallery load time significantly.
-app.use(
-  '/uploads',
-  express.static(config.UPLOAD_DIR || './uploads', { maxAge: '7d', etag: true })
-);
+// Serve static files (uploads), except the private subtrees nginx refuses too
+// (config/privateUploads.ts).
+app.use('/uploads', serveUploads(config.UPLOAD_DIR || './uploads'));
 
 // 404 handler
 app.use(notFoundHandler);
@@ -225,6 +232,11 @@ app.use(notFoundHandler);
 app.use(errorHandler);
 
 // Start server
+/** How often the videos that owe cross-frame tracking and have no pass in
+ *  this process get one (tracking/trackingDebt.ts). The first look is one
+ *  period after start. */
+const TRACKING_SWEEP_MS = 60_000;
+
 const startServer = async (): Promise<void> => {
   try {
     // Environment validation - MUST run first
@@ -375,17 +387,14 @@ const startServer = async (): Promise<void> => {
       // Don't exit - health checks can fail gracefully
     }
 
-    // Create HTTP server
+    // Create HTTP server. Its timeouts (4 h request, 70 s headers, 65 s
+    // keep-alive) and the rule that ties keep-alive to nginx's upstream
+    // keepalive_timeout live in config/httpServerTimeouts.ts. They must be set
+    // before listen(), and so must the guard that keeps the shutdown from
+    // cutting a response that has ended but is still being sent.
     const server = createServer(app);
-
-    // Node's default requestTimeout (300s) aborts the ENTIRE request — including
-    // a slow body — after 5 minutes, which killed large uploads (a folder of
-    // .nd2 wells or a multi-GB video) with a bare "Request aborted"/408 even
-    // though nginx allows up to 4h. Raise the ceiling to match the nginx
-    // video/essays upload timeout so long uploads can finish; keep headersTimeout
-    // short so slowloris on the header phase is still bounded.
-    server.requestTimeout = 4 * 60 * 60 * 1000; // 4h — matches nginx upload cap
-    server.headersTimeout = 70 * 1000;
+    applyHttpServerTimeouts(server);
+    protectUnflushedResponses(server);
 
     // Initialize WebSocket service
     const websocketService = WebSocketService.getInstance(server, prisma);
@@ -442,6 +451,39 @@ const startServer = async (): Promise<void> => {
       process.exit(1);
     }
 
+    // Videos that owe cross-frame tracking and that nothing will move on: the
+    // pass or the re-run died with the previous process, or the frame that
+    // completed the batch triggered nothing (taken off the queue, ended
+    // without polygons). A pass is started for each; the batch gate still
+    // turns it away while frames are queued (tracking/trackingDebt.ts).
+    // Outside the critical start-up: a missing table (the migration not
+    // applied yet) only logs. The first look is a minute after start, so that
+    // an ML started with the stack is up before the first `/track`. One
+    // process: the tracker's in-flight guard is per process, and the backend
+    // runs as one replica (k8s/cerit/app.yaml, strategy Recreate).
+    let trackingSweeps = 0;
+    const trackingSweep = setInterval(() => {
+      const first = trackingSweeps++ === 0;
+      import('./services/tracking/trackerService')
+        .then(({ resumeOwedTracking }) => resumeOwedTracking())
+        .then(resumed => {
+          // A video waiting for its queue is looked at every minute: only the
+          // first look after a start is worth the info log.
+          const message = `Tracker: ${resumed} video(s) owing tracking looked at`;
+          if (resumed > 0 && first) {
+            logger.info(message, 'Server');
+          } else if (resumed > 0) {
+            logger.debug(message, 'Server');
+          }
+        })
+        .catch(error =>
+          logger.warn('Owed video tracking not resumed', 'Server', {
+            error: error instanceof Error ? error.message : String(error),
+          })
+        );
+    }, TRACKING_SWEEP_MS);
+    trackingSweep.unref?.();
+
     // Start HTTP server
     server.listen(config.PORT, config.HOST, () => {
       logger.info(`🚀 Server running on http://${config.HOST}:${config.PORT}`);
@@ -454,7 +496,23 @@ const startServer = async (): Promise<void> => {
     });
 
     // Graceful shutdown
+    let shuttingDown = false;
     const gracefulShutdown = async (signal: string): Promise<void> => {
+      // Once. dumb-init signals the whole process group and tsx relays the
+      // signal to this process too, so SIGTERM arrives 2-3 times within
+      // ~30 ms (measured 2026-12-05, backend image). Two sequences ran every
+      // step twice; when both waited for the same HTTP close, their
+      // concurrent closeRedis() crashed node-redis ("Cannot destructure
+      // property 'resolve'", uncaught) and the process exited 1 with the
+      // database still connected.
+      if (shuttingDown) {
+        logger.info(`${signal} received again; already shutting down`);
+        return;
+      }
+      shuttingDown = true;
+      // Docker sends SIGKILL 10 s after SIGTERM; the HTTP close below forces
+      // its connections at a deadline counted from here (HTTP_SHUTDOWN).
+      const signalAt = Date.now();
       logger.info(`${signal} received, shutting down gracefully`);
 
       // Shutdown WebSocket service first
@@ -477,23 +535,32 @@ const startServer = async (): Promise<void> => {
         logger.error('Error stopping health check service:', error as Error);
       }
 
-      server.close(async () => {
+      // Not a bare server.close(): it would wait for a request in flight
+      // to go idle and then for its keep-alive (66 s), past the SIGKILL.
+      const httpClose = await closeHttpServer(
+        server,
+        signalAt + HTTP_SHUTDOWN.forceCloseAfterSignalMs
+      );
+      if (httpClose === 'drained') {
         logger.info('HTTP server closed');
+      } else {
+        logger.warn(
+          `HTTP server closed (${httpClose}): connections were still open ${HTTP_SHUTDOWN.forceCloseAfterSignalMs} ms after ${signal}`
+        );
+      }
 
+      // Close Redis connection
+      try {
+        await closeRedis();
+        logger.info('Redis connection closed');
+      } catch (error) {
+        logger.error('Error closing Redis connection:', error as Error);
+      }
 
-        // Close Redis connection
-        try {
-          await closeRedis();
-          logger.info('Redis connection closed');
-        } catch (error) {
-          logger.error('Error closing Redis connection:', error as Error);
-        }
+      // Close database connections, queues, etc.
+      await disconnectDatabase();
 
-        // Close database connections, queues, etc.
-        await disconnectDatabase();
-
-        process.exit(0);
-      });
+      process.exit(0);
     };
 
     // Handle shutdown signals

@@ -12,9 +12,6 @@
  *      playback). Mounted on `document` so it works regardless of focus.
  *   2. Sync of `frameIndex` into `ImageDisplayContext` so the canvas +
  *      sidebar consume one source of truth.
- *   3. The kymograph modal mount (microtubule projects only) — opened
- *      via the global "segmentation:open-kymograph" CustomEvent from
- *      the polyline right-click menu.
  *
  * The playback state arrives as PROPS from the editor's single
  * `useVideoFrames` instance. It used to call the hook a SECOND time, which
@@ -24,41 +21,41 @@
  * the visible one — one that the buffer gate, which is fed by the editor's
  * instance, could not slow down.
  *
- * The component renders nothing visible by itself.
+ * The component renders nothing.
  */
 
-import { useCallback, useEffect, useState } from 'react';
-import { KymographModal } from './KymographModal';
+import { useEffect } from 'react';
 import { useImageDisplay } from '../contexts/ImageDisplayContext';
-import {
-  isMicrotubuleProject,
-  type ProjectType,
-  type VideoChannel,
-} from '@/types';
+import { ownsKeyboard } from '../utils/ownsKeyboard';
 
 interface VideoModeOverlayProps {
-  videoContainerId: string;
-  projectType?: ProjectType;
   /** From the editor's ONE `useVideoFrames` instance — the same state the
    *  header, the canvas and the buffer-gated playback loop use. */
   frameIndex: number;
   step: (delta: number) => void;
   toggle: () => void;
-  channels: VideoChannel[] | null;
 }
+
+/** Controls that ←/→ move themselves: a slider thumb (a span, not an input),
+ *  the sidebar's resize handle, a combobox. */
+const ARROW_CONTROLS = '[role="slider"], [role="separator"], [role="combobox"]';
 
 /** Keyboard handler: ←/→ step frames, Space toggle playback. Mounted on
  *  document so it works regardless of which subtree has focus, but
- *  yields to inputs / textareas so the user can still type frame numbers. */
+ *  yields to the fields that take keys themselves (`ownsKeyboard`), and the
+ *  arrows also to the controls they move. */
 function useFrameNavigationKeys(
   step: (delta: number) => void,
   toggle: () => void
 ) {
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      const tag = target?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || target?.isContentEditable) {
+      if (ownsKeyboard(e)) return;
+      if (
+        (e.key === 'ArrowLeft' || e.key === 'ArrowRight') &&
+        e.target instanceof Element &&
+        e.target.closest(ARROW_CONTROLS)
+      ) {
         return;
       }
       if (e.key === 'ArrowLeft') {
@@ -78,12 +75,9 @@ function useFrameNavigationKeys(
 }
 
 export function VideoModeOverlay({
-  videoContainerId,
-  projectType,
   frameIndex,
   step,
   toggle,
-  channels,
 }: VideoModeOverlayProps) {
   const { setFrameIndex: setDisplayFrame } = useImageDisplay();
 
@@ -95,39 +89,5 @@ export function VideoModeOverlay({
     setDisplayFrame(frameIndex);
   }, [frameIndex, setDisplayFrame]);
 
-  // Kymograph modal state — selected polyline + open flag. The editor
-  // wires PolygonContextMenu around its polyline-body hit area and calls
-  // openKymograph with the polylineId.
-  const [kymographFor, setKymographFor] = useState<string | null>(null);
-  const openKymograph = useCallback(
-    (polylineId: string) => setKymographFor(polylineId),
-    []
-  );
-  const closeKymograph = useCallback(() => setKymographFor(null), []);
-
-  // Expose to the editor via DOM events — the editor's existing
-  // PolygonContextMenu wiring dispatches 'segmentation:open-kymograph'
-  // when the user picks "Show kymograph" in the right-click menu.
-  useEffect(() => {
-    const handler = (event: Event) => {
-      const detail = (event as CustomEvent<{ polylineId: string }>).detail;
-      if (detail?.polylineId) openKymograph(detail.polylineId);
-    };
-    document.addEventListener('segmentation:open-kymograph', handler);
-    return () =>
-      document.removeEventListener('segmentation:open-kymograph', handler);
-  }, [openKymograph]);
-
-  if (!kymographFor || !isMicrotubuleProject(projectType)) return null;
-
-  return (
-    <KymographModal
-      open={true}
-      onClose={closeKymograph}
-      videoContainerId={videoContainerId}
-      polylineId={kymographFor}
-      frameIndex={frameIndex}
-      channels={channels}
-    />
-  );
+  return null;
 }

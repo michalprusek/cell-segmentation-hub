@@ -210,13 +210,33 @@ def test_device_line_matches_the_modules_real_output():
     # ...nor the channel-roles line added alongside the IRM segmentation fix.
     # Three [info] lines now share this stream; only one carries the device, and
     # a device parsed out of the wrong one would put a false value in the UI.
-    # Literal copied from a real run.
-    channels = ("[info] segmenting channel ~'irm', measuring intensity on "
-                "channel ~'tirf', solution channel ~'insol,in sol,solution'")
+    # The line as evaluate.py prints it since the roles come from the layout.
+    channels = ("[info] segmenting channel 'IRM', measuring intensity on "
+                "channel 'TIRF 488', solution channel '488 InSol'")
     assert not essays_api._DEVICE_LINE.search(channels)
     assert not essays_api._INFO_TOTAL.search(channels)
     assert not essays_api._OK_LINE.search(channels)
     assert not essays_api._DIAG_LINE.search(channels)
+
+
+def test_readouts_and_question_lines_match_evaluate_output():
+    """Both lines as the module's own encoder writes them: ASCII, one JSON object."""
+    import json
+
+    jl = essays_api._NOTICES.json_line
+    line = jl("readouts", {"readouts": [{"key": "TIRF_488", "channel": "TIRF 488 µ", "main": True}]})
+    assert line.isascii()
+    assert json.loads(essays_api._READOUTS_LINE.match(line).group(1))["readouts"][0]["channel"] == "TIRF 488 µ"
+    q = {"q": "Q1", "target": "New", "params": {"name": "New", "reason": "unknown"},
+         "options": ["trace", "measure", "solution", "skip"], "blocking": True}
+    question = jl("question", q)
+    assert json.loads(essays_api._QUESTION_LINE.match(question).group(1))["target"] == "New"
+    # Anchored at the start: a line that only mentions the tag is not one. search(), because
+    # match() starts at position 0 whether or not the pattern is anchored.
+    for pattern, tagged in ((essays_api._READOUTS_LINE, line), (essays_api._QUESTION_LINE, question)):
+        assert pattern.search(tagged) and not pattern.search("[warn] " + tagged)
+        # The worker echoes such a line to the output; it is neither data nor unreadable data.
+        assert essays_api._tagged("[warn] " + tagged) is None
 
 
 @pytest.mark.parametrize("line,n_fail", [
@@ -307,6 +327,23 @@ def test_build_cmd_treats_bool_flags_as_presence_only():
     on = essays_api._build_cmd(_req(noOverlays=True, noJson=False), "cpu")
 
     assert "--no-overlays" in on and "--no-json" not in on
+
+
+@pytest.mark.parametrize("value,switched_off", [
+    (True, False), (False, True), (None, True), ("true", True), (1, True)])
+def test_flat_field_runs_only_when_the_request_says_true(value, switched_off):
+    """Review of PR #717, finding 3. The backend sends the switch resolved with
+    every new job; a request without it comes from a job row older than the
+    correction, or from a backend that does not know the option (deploy window,
+    rollback). Those ran uncorrected, so they run uncorrected: only a JSON
+    `true` turns the correction on."""
+    cmd = essays_api._build_cmd(_req(flatField=value), "cpu")
+
+    assert ("--no-flat-field" in cmd) is switched_off
+
+
+def test_build_cmd_without_options_runs_without_the_flat_field():
+    assert "--no-flat-field" in essays_api._build_cmd(_req(), "cpu")
 
 
 # --- _confined: the worker has no auth, so the paths must confine themselves --

@@ -3,7 +3,10 @@ import { authenticate } from '../../middleware/auth';
 import { downloadTokenAuth } from '../../middleware/downloadAuth';
 import { validationResult, param } from 'express-validator';
 import { EssaysController } from '../controllers/essaysController';
-import { uploadEssaysFiles, handleUploadError } from '../../middleware/upload';
+import {
+  uploadEssaysFiles,
+  handleEssaysUploadError,
+} from '../../middleware/upload';
 
 const validateRequest = (
   req: Request,
@@ -26,7 +29,7 @@ router.post(
   '/essays/upload',
   authenticate,
   uploadEssaysFiles,
-  handleUploadError,
+  handleEssaysUploadError,
   essaysController.uploadEssays
 );
 
@@ -70,6 +73,25 @@ router.post(
   [param('jobId').isUUID()],
   validateRequest,
   essaysController.rerunJob
+);
+
+// The channel questions a job waits on (or a stopped run stopped for).
+router.get(
+  '/essays/jobs/:jobId/channels',
+  authenticate,
+  [param('jobId').isUUID()],
+  validateRequest,
+  essaysController.getChannels
+);
+
+// Answer them; once nothing is left to ask, the run starts. The body is
+// checked against the questions in the service (answerChannels).
+router.post(
+  '/essays/jobs/:jobId/channels',
+  authenticate,
+  [param('jobId').isUUID()],
+  validateRequest,
+  essaysController.answerChannels
 );
 
 // Delete a job and its artifacts.

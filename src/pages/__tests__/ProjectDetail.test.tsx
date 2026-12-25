@@ -31,7 +31,14 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor, cleanup, act } from '@testing-library/react';
+import {
+  render,
+  screen,
+  waitFor,
+  cleanup,
+  act,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import React from 'react';
@@ -58,6 +65,7 @@ const {
   mockHandleDeleteImage,
   mockHandleOpenSegmentationEditor,
   mockRequestQueueStats,
+  mockUseKymographVideos,
 } = vi.hoisted(() => {
   // Mutable ref so tests can swap the useSegmentationQueue implementation
   // (e.g. to capture the callbacks the component passes in) without breaking
@@ -79,6 +87,7 @@ const {
     mockHandleDeleteImage: vi.fn(),
     mockHandleOpenSegmentationEditor: vi.fn(),
     mockRequestQueueStats: vi.fn(),
+    mockUseKymographVideos: vi.fn(),
   };
 });
 
@@ -227,7 +236,7 @@ vi.mock('react-router-dom', async () => {
 });
 
 vi.mock('@/contexts/exports', () => ({
-  useAuth: () => ({ user: { id: 'user-1', email: 'alice@example.com' } }),
+  useAuth: () => ({ user: { id: 'user-1', email: 'owner@example.com' } }),
   useLanguage: () => ({
     t: (key: string, _params?: Record<string, unknown>) => key,
   }),
@@ -385,6 +394,20 @@ vi.mock('@/components/project/ProjectHeader', () => ({
   ),
 }));
 
+vi.mock('@/hooks/useKymographVideos', () => ({
+  useKymographVideos: (...a: unknown[]) => mockUseKymographVideos(...a),
+}));
+
+vi.mock('@/components/project/kymographs/ProjectKymographView', () => ({
+  default: (p: { videos: unknown[]; loading: boolean }) => (
+    <div
+      data-testid="kymograph-view"
+      data-videos={p.videos.length}
+      data-loading={String(p.loading)}
+    />
+  ),
+}));
+
 vi.mock('@/components/project/ProjectToolbar', () => ({
   default: ({
     onToggleUploader,
@@ -393,6 +416,9 @@ vi.mock('@/components/project/ProjectToolbar', () => ({
     selectedCount,
     onSelectAllToggle,
     onBatchDelete,
+    showViewControls,
+    showSearchBar,
+    showSelectAll,
   }: {
     onToggleUploader: () => void;
     viewMode: string;
@@ -400,11 +426,21 @@ vi.mock('@/components/project/ProjectToolbar', () => ({
     selectedCount: number;
     onSelectAllToggle: () => void;
     onBatchDelete: () => void;
+    showViewControls?: boolean;
+    showSearchBar?: boolean;
+    showSelectAll?: boolean;
     [key: string]: unknown;
   }) => (
     <div data-testid="project-toolbar">
       <span data-testid="view-mode">{viewMode}</span>
       <span data-testid="selected-count">{selectedCount}</span>
+      {/* One span per prop, as passed: the toolbar's own defaults differ
+          (select-all is off unless asked for), so the page must say each. */}
+      <span data-testid="toolbar-search">{String(showSearchBar)}</span>
+      <span data-testid="toolbar-select-all">{String(showSelectAll)}</span>
+      <span data-testid="toolbar-view-controls">
+        {String(showViewControls)}
+      </span>
       <button data-testid="toggle-uploader" onClick={onToggleUploader}>
         Upload
       </button>
@@ -444,6 +480,7 @@ vi.mock('@/components/project/EmptyState', () => ({
 vi.mock('@/components/project/ProjectImages', () => ({
   default: ({
     images,
+    onDelete,
     onOpen,
     onSelectionChange,
     selectedImageIds,
@@ -460,6 +497,12 @@ vi.mock('@/components/project/ProjectImages', () => ({
         <div key={img.id} data-testid={`image-card-${img.id}`}>
           <button data-testid={`open-${img.id}`} onClick={() => onOpen(img.id)}>
             Open
+          </button>
+          <button
+            data-testid={`delete-${img.id}`}
+            onClick={() => onDelete(img.id)}
+          >
+            Delete
           </button>
           <input
             type="checkbox"
@@ -522,6 +565,20 @@ vi.mock('@/components/project/ExportProgressPanel', () => ({
   ExportProgressPanel: () => <div data-testid="export-progress-panel" />,
 }));
 
+vi.mock('@/components/project/VideoTrackingPanel', () => ({
+  VideoTrackingPanel: ({
+    projectId,
+    projectType,
+  }: {
+    projectId?: string;
+    projectType?: string | null;
+  }) => (
+    <div data-testid="video-tracking-panel">
+      {projectId}:{projectType ?? ''}
+    </div>
+  ),
+}));
+
 vi.mock('@/components/project/SegmentChannelDialog', () => ({
   SegmentChannelDialog: ({
     open,
@@ -566,9 +623,9 @@ vi.mock('@/components/project/SegmentChannelDialog', () => ({
 // Render helper + hook wiring
 // ---------------------------------------------------------------------------
 
-function renderPage() {
+function renderPage(path = '/project/proj-1') {
   return render(
-    <MemoryRouter initialEntries={['/project/proj-1']}>
+    <MemoryRouter initialEntries={[path]}>
       <ProjectDetail />
     </MemoryRouter>
   );
@@ -656,6 +713,11 @@ function wireHooksCapturingCallbacks(
 describe('ProjectDetail page', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockUseKymographVideos.mockReturnValue({
+      videos: [],
+      hasTrackedVideos: false,
+      isLoading: false,
+    });
     mockGetProjectImages.mockResolvedValue({ images: [], total: 0 });
     mockGetSegmentationResults.mockResolvedValue(null);
     mockAddBatchToQueue.mockResolvedValue({ queuedCount: 1 });
@@ -680,6 +742,134 @@ describe('ProjectDetail page', () => {
   afterEach(() => {
     cleanup();
     vi.useRealTimers();
+  });
+
+  // =========================================================================
+  // Frames / Kymographs view
+  // =========================================================================
+
+  describe('Frames / Kymographs view', () => {
+    const TRACKED = {
+      videos: [{ containerId: 'cA', hasTracks: true }],
+      hasTrackedVideos: true,
+      isLoading: false,
+    };
+    const toggle = () =>
+      screen.queryByRole('button', {
+        name: 'kymographProject.view.kymographs',
+      });
+    /** Search, select-all and sort/grid/list, each as the page passed it. */
+    const expectFrameControls = (shown: 'true' | 'false') => {
+      for (const id of [
+        'toolbar-search',
+        'toolbar-select-all',
+        'toolbar-view-controls',
+      ]) {
+        expect(screen.getByTestId(id)).toHaveTextContent(shown);
+      }
+    };
+
+    it('offers the toggle on a microtubule project with a tracked video', () => {
+      wireHooks([makeImage()], { projectType: 'microtubules' });
+      mockUseKymographVideos.mockReturnValue(TRACKED);
+      renderPage();
+      expect(toggle()).toBeInTheDocument();
+      expect(mockUseKymographVideos).toHaveBeenCalledWith('proj-1', true);
+    });
+
+    it('hides it when no video is tracked', () => {
+      wireHooks([makeImage()], { projectType: 'microtubules' });
+      renderPage();
+      expect(toggle()).toBeNull();
+      expect(mockUseKymographVideos).toHaveBeenCalledWith('proj-1', true);
+    });
+
+    it('hides it on other project types and does not ask', () => {
+      wireHooks([makeImage()], { projectType: 'spheroid' });
+      mockUseKymographVideos.mockReturnValue(TRACKED);
+      renderPage();
+      expect(toggle()).toBeNull();
+      expect(mockUseKymographVideos).toHaveBeenCalledWith('proj-1', false);
+      expect(mockUseKymographVideos).not.toHaveBeenCalledWith('proj-1', true);
+    });
+
+    it('?view=kymographs shows the kymograph view without the frame controls', () => {
+      wireHooks([makeImage()], { projectType: 'microtubules' });
+      mockUseKymographVideos.mockReturnValue(TRACKED);
+      renderPage('/project/proj-1?view=kymographs');
+      expect(screen.getByTestId('kymograph-view')).toHaveAttribute(
+        'data-videos',
+        '1'
+      );
+      expect(screen.getByTestId('kymograph-view')).toHaveAttribute(
+        'data-loading',
+        'false'
+      );
+      expect(screen.queryByTestId('project-images')).toBeNull();
+      // A select-all here would select frames that are not on screen, and
+      // bring back "Delete selected" for them.
+      expectFrameControls('false');
+    });
+
+    it('the frame view keeps every frame control', () => {
+      wireHooks([makeImage()], { projectType: 'microtubules' });
+      mockUseKymographVideos.mockReturnValue(TRACKED);
+      renderPage();
+      expect(screen.getByTestId('project-images')).toBeInTheDocument();
+      expect(screen.queryByTestId('kymograph-view')).toBeNull();
+      expectFrameControls('true');
+    });
+
+    it('?view=kymographs falls back to frames when nothing is tracked', () => {
+      wireHooks([makeImage()], { projectType: 'microtubules' });
+      renderPage('/project/proj-1?view=kymographs');
+      expect(screen.getByTestId('project-images')).toBeInTheDocument();
+      expect(screen.queryByTestId('kymograph-view')).toBeNull();
+    });
+
+    it('?view=kymographs falls back to frames on a non-microtubule project', () => {
+      wireHooks([makeImage()], { projectType: 'spheroid' });
+      mockUseKymographVideos.mockReturnValue(TRACKED);
+      renderPage('/project/proj-1?view=kymographs');
+      expect(screen.getByTestId('project-images')).toBeInTheDocument();
+      expect(screen.queryByTestId('kymograph-view')).toBeNull();
+    });
+
+    it('keeps the kymograph view while the videos load', () => {
+      wireHooks([makeImage()], { projectType: 'microtubules' });
+      mockUseKymographVideos.mockReturnValue({
+        videos: [],
+        hasTrackedVideos: false,
+        isLoading: true,
+      });
+      renderPage('/project/proj-1?view=kymographs');
+      // The view shows its skeleton, not an empty body, until the list comes.
+      expect(screen.getByTestId('kymograph-view')).toHaveAttribute(
+        'data-loading',
+        'true'
+      );
+      expect(screen.queryByTestId('project-images')).toBeNull();
+    });
+
+    it('switching to kymographs drops the frame selection', async () => {
+      wireHooks([makeImage()], { projectType: 'microtubules' });
+      mockUseKymographVideos.mockReturnValue(TRACKED);
+      renderPage();
+      await userEvent.click(screen.getByTestId('select-img-1'));
+      await waitFor(() =>
+        expect(screen.getByTestId('selected-count').textContent).toBe('1')
+      );
+      await userEvent.click(toggle()!);
+      expect(screen.getByTestId('kymograph-view')).toBeInTheDocument();
+      await waitFor(() =>
+        expect(screen.getByTestId('selected-count').textContent).toBe('0')
+      );
+      await userEvent.click(
+        screen.getByRole('button', { name: 'kymographProject.view.frames' })
+      );
+      expect(screen.getByTestId('project-images')).toBeInTheDocument();
+      expect(screen.getByTestId('selected-count').textContent).toBe('0');
+    });
   });
 
   // =========================================================================
@@ -737,6 +927,14 @@ describe('ProjectDetail page', () => {
       expect(screen.getByTestId('project-images')).toBeInTheDocument();
       expect(screen.getByTestId('queue-stats-panel')).toBeInTheDocument();
       expect(screen.getByTestId('export-progress-panel')).toBeInTheDocument();
+    });
+
+    it("passes the project's id and type to the video tracking panel", () => {
+      wireHooks([makeImage()], { projectType: 'microtubules' });
+      renderPage();
+      expect(screen.getByTestId('video-tracking-panel')).toHaveTextContent(
+        'proj-1:microtubules'
+      );
     });
 
     it('shows the pagination info line when totalPages > 0', () => {
@@ -2023,6 +2221,42 @@ describe('ProjectDetail page', () => {
 
       expect(projectData.reloadImages).toHaveBeenCalledTimes(1);
       expect(mockGetProjectImages).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('deleting one image', () => {
+    const askToDelete = async (image: MockImage) => {
+      wireHooks([makeImage({}, 'other'), image]);
+      renderPage();
+      await userEvent.click(screen.getByTestId(`delete-${image.id}`));
+      return screen.findByRole('alertdialog');
+    };
+
+    it('asks first; Cancel deletes nothing', async () => {
+      const dialog = await askToDelete(makeImage({}, 'img-1'));
+      expect(dialog).toHaveTextContent('projects.deleteImageDialog.title');
+      await userEvent.click(
+        within(dialog).getByRole('button', { name: 'common.cancel' })
+      );
+      expect(mockHandleDeleteImage).not.toHaveBeenCalled();
+    });
+
+    it('deletes the image that was asked about', async () => {
+      const dialog = await askToDelete(makeImage({}, 'img-1'));
+      await userEvent.click(
+        within(dialog).getByRole('button', { name: 'common.delete' })
+      );
+      expect(mockHandleDeleteImage).toHaveBeenCalledTimes(1);
+      expect(mockHandleDeleteImage).toHaveBeenCalledWith('img-1');
+    });
+
+    it('says that a video goes with all its frames', async () => {
+      const dialog = await askToDelete(
+        makeImage({ isVideoContainer: true }, 'film')
+      );
+      expect(dialog).toHaveTextContent(
+        'projects.deleteImageDialog.videoDescription'
+      );
     });
   });
 

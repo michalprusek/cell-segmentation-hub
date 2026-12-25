@@ -13,6 +13,8 @@ import { spawn } from 'child_process';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
 import { logger } from '../../utils/logger';
+import { pythonHelperEnv } from './pythonHelperEnv';
+import { validFrameTimesMs } from './frameClock';
 import {
   ChannelMeta,
   defaultColorForWavelength,
@@ -35,6 +37,9 @@ interface PythonResult {
   /** Median ms between consecutive frames; null when unknown. Both
    *  helpers always emit the key. */
   frameIntervalMs: number | null;
+  /** Recorded time of every frame (ms); null or absent when the file has
+   *  none, or from a helper older than the field. */
+  frameTimesMs?: number[] | null;
   /** Isotropic pixel size in µm; null when unknown. */
   pixelSizeUm: number | null;
   width: number;
@@ -77,7 +82,10 @@ async function runHelper<T = PythonResult>(
   const scriptPath = path.join(HELPERS_DIR, scriptName);
 
   return new Promise<T>((resolve, reject) => {
-    const child = spawn(interpreter, [scriptPath, ...args]);
+    // No transparent huge pages for numpy: see pythonHelperEnv for the numbers.
+    const child = spawn(interpreter, [scriptPath, ...args], {
+      env: pythonHelperEnv(),
+    });
     let stdout = '';
     let stderr = '';
     child.stdout.on('data', chunk => {
@@ -263,6 +271,7 @@ export async function extractTiffStack(
     frameCount: result.frameCount,
     durationMs: result.durationMs ?? null,
     frameIntervalMs: result.frameIntervalMs,
+    frameTimesMs: validFrameTimesMs(result.frameTimesMs, result.frameCount),
     pixelSizeUm: result.pixelSizeUm,
     channels,
     width: result.width,
@@ -299,6 +308,7 @@ function toExtractionResult(r: PythonResult): ExtractionResult {
     frameCount: r.frameCount,
     durationMs: r.durationMs ?? null,
     frameIntervalMs: r.frameIntervalMs,
+    frameTimesMs: validFrameTimesMs(r.frameTimesMs, r.frameCount),
     pixelSizeUm: r.pixelSizeUm,
     channels: buildChannelMeta(r.channels, true),
     width: r.width,
@@ -436,12 +446,15 @@ export const EXIT_DRIFT_REWRITE_FAILED = 4;
 export interface DriftCorrectionResult {
   corrected: boolean;
   /** WHY, when `corrected` is false: `still` | `unmatchable` | `unanchored` |
-   *  `over_limit` | `too_short` | `estimation_failed`. The last one is a
+   *  `over_limit` | `too_short` | `unsupported_png` | `estimation_failed`.
+   *  `unsupported_png`: 16-bit colour frames (ffmpeg's `rgb48be` for a 10-bit
+   *  video) that a rewrite would truncate to 8 bits. `estimation_failed` is a
    *  malfunction, not a data condition — without it a broken estimator and a
    *  stack that genuinely holds still are the same wire message, and drift
    *  correction could stop happening across production unnoticed. */
   reason?: string;
-  /** Present with `estimation_failed`: the exception that ended the estimate. */
+  /** Present with `estimation_failed` (the exception that ended the estimate)
+   *  and `unsupported_png` (which frame). */
   error?: string;
   sourceChannel?: string;
   pairsMeasured?: number;
@@ -487,6 +500,66 @@ export async function correctDriftInContainer(
   logger.info('Drift correction finished', 'VideoExtractor', {
     containerDir,
     ...result,
+  });
+  return result;
+}
+
+/** What `build_flat_field.py` decided for one correctable channel. */
+export interface FlatFieldChannelOutcome {
+  channel: string;
+  applied: boolean;
+  /** Applied, but worth a look: `timeApart` = the reference was recorded
+   *  `hours` away from the movie (more than 12 h; ND2 times only). */
+  warning?: { code: string; hours?: number };
+  /** Set when applied: the profile's content id and its provenance label
+   *  (`<reference file>:<reference channel>:<id>`), the same label the
+   *  corrected rows carry. */
+  id?: string;
+  label?: string;
+  referenceFile?: string;
+  referenceChannel?: string;
+  nFields?: number;
+  /** F at the four corners over F at the centre, top-left first. */
+  cornerOverCentre?: number[];
+  /** Set when not applied: a stable code (`noReference`, `ambiguous`,
+   *  `otherLine`, `irmChannel`, `lineConflict`, `unreadable`,
+   *  `sizeMismatch`, `unsupportedData`, `noPlanes`, `weakReference`,
+   *  `badFit`, `notSmooth`, `saturated`, `offsetMismatch`, `other`;
+   *  `REASONS` in build_flat_field.py) and the helper's own sentence. */
+  reason?: string;
+  message?: string;
+}
+
+export interface FlatFieldBuildResult {
+  channels: FlatFieldChannelOutcome[];
+  references: { name: string; channels?: string[]; error?: string }[];
+}
+
+/**
+ * Fit the illumination (flat-field) profiles of one upload's container(s) from
+ * the user's fluorescent-solution reference files and write `flat_field.json`
+ * into every container dir. Reads frames, never writes one.
+ *
+ * `channels` are the ones that MAY be corrected (fluorescent, not IRM, backed
+ * by the original volume): that rule is `isIrmChannel`'s, decided by the
+ * caller, so the helper never has to know it.
+ */
+export async function buildFlatFieldInContainers(spec: {
+  containers: string[];
+  channels: { name: string; displayName?: string; wavelengthNm?: number }[];
+  references: { path: string; name: string }[];
+  /** The uploaded movie, read only for its acquisition time. */
+  video?: string;
+}): Promise<FlatFieldBuildResult> {
+  const result = await runHelper<FlatFieldBuildResult>('build_flat_field.py', [
+    JSON.stringify(spec),
+  ]);
+  logger.info('Flat-field profiles built', 'VideoExtractor', {
+    containers: spec.containers.length,
+    applied: result.channels.filter(c => c.applied).map(c => c.label),
+    skipped: result.channels
+      .filter(c => !c.applied)
+      .map(c => `${c.channel}: ${c.reason}`),
   });
   return result;
 }

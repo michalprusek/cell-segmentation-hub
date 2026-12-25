@@ -208,7 +208,19 @@ const ModeInstructions: React.FC<ModeInstructionsProps> = ({
           title: t('segmentation.instructions.modes.deletePolygon'),
           color: '#ef4444', // red-500 — destructive, matches the delete border
           instructions: [
-            t('segmentation.instructions.deletePolygon.clickToDelete'),
+            t('segmentation.instructions.deletePolygon.scribbleToDelete'),
+            t('segmentation.instructions.deletePolygon.escCancelsScribble'),
+          ],
+        };
+
+      case EditMode.ErasePolyline:
+        return {
+          title: t('segmentation.instructions.modes.erasePolyline'),
+          color: '#f97316', // orange-500 — matches the rail accent
+          instructions: [
+            t('segmentation.instructions.erasePolyline.dragToErase'),
+            t('segmentation.instructions.erasePolyline.radius'),
+            t('segmentation.instructions.erasePolyline.escCancels'),
           ],
         };
 

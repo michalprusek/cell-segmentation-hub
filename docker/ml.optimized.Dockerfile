@@ -128,6 +128,10 @@ COPY --chown=app:app backend/segmentation/ .
 # container fails to boot rather than quietly running the stock 89 Mpx limit
 # and refusing every large microscopy frame.
 COPY --chown=app:app backend/src/services/video/pythonHelpers/large_images.py ./large_images.py
+# The flat-field profile (illumination correction of measured intensities) has
+# ONE definition too, beside the helper that builds it at upload. The ML applies
+# it in /mt-metrics and /kymograph; flat on PYTHONPATH for the same reason.
+COPY --chown=app:app backend/src/services/video/pythonHelpers/flat_field.py ./flat_field.py
 
 # Copy entrypoint script for automatic weight management
 COPY --chown=app:app <<'EOF' /app/docker-entrypoint.sh

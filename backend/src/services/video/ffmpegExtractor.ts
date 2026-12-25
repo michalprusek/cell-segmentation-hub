@@ -219,6 +219,9 @@ export async function extractWithFfmpeg(
     frameCount: flatFiles.length,
     durationMs: probed?.durationMs ?? null,
     frameIntervalMs,
+    // An encoded video records its PLAYBACK rate, not when each frame was
+    // acquired: there is no per-frame clock to store.
+    frameTimesMs: null,
     pixelSizeUm: null,
     channels,
     width: probed?.width ?? 0,

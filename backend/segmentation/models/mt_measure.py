@@ -43,7 +43,7 @@ loads the v7 wrapper and therefore torch, which measurement has no need of.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import List, Optional, Sequence, Tuple
+from typing import Iterator, List, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -270,9 +270,19 @@ def rasterize_band(points: np.ndarray, h: int, w: int, thickness: int) -> np.nda
     vertex count, so it read as "an export is slow" rather than as a hot loop.
     """
     band = np.zeros((h, w), dtype=np.uint8)
+    _draw_band(band, points, thickness)
+    return band
+
+
+def _draw_band(band: np.ndarray, points: np.ndarray, thickness: int) -> None:
+    """Set the pixels of :func:`rasterize_band` in ``band``; nothing is cleared.
+
+    Apart so that many bands can share one array: drawn into the same one they
+    are their union, and an array that is wiped between two of them serves both.
+    """
     n = int(points.shape[0])
     if points.ndim != 2 or points.shape[1] != 2 or n < 2:
-        return band
+        return
     pts = np.asarray(points, dtype=np.float64)
     radius = max(int(thickness), 1) / 2.0
 
@@ -333,7 +343,6 @@ def rasterize_band(points: np.ndarray, h: int, w: int, thickness: int) -> np.nda
         tris[:, 2, 0] = jx - turn * r1y
         tris[:, 2, 1] = jy + turn * r1x
         _fill_convex_polygons(band, tris)
-    return band
 
 
 def dilate(mask: np.ndarray, radius: int) -> np.ndarray:
@@ -477,6 +486,69 @@ def frame_geometry(
     not_signal = signal_union == 0
     vicinities = [vicinity_mask(b, not_signal, margin_radius) for b in bands]
     return FrameGeometry(bands=bands, vicinities=vicinities, lengths=lengths)
+
+
+# What ``iter_frame_regions`` yields: the window of the frame, then the band and
+# the ring cropped to it.
+FrameRegion = Tuple[Tuple[slice, slice], np.ndarray, np.ndarray]
+
+
+def iter_frame_regions(
+    polylines_xy: Sequence[np.ndarray], h: int, w: int,
+    thickness: int, margin_multiplier: float,
+) -> Iterator[Optional[FrameRegion]]:
+    """The regions of :func:`frame_geometry`, one polyline at a time.
+
+    For every polyline, in order, ``(window, band, ring)``: ``image[window]``
+    under ``band`` and under ``ring`` are the pixels ``frame_geometry``'s own
+    masks select, in the same order. ``None`` for a polyline with fewer than two
+    points and for one that does not reach the frame.
+
+    ``frame_geometry`` holds a full-frame band AND a full-frame ring for every
+    polyline until the caller is done with the frame, which its callers want
+    (they reuse them across channels) and can afford (a frame has dozens of
+    microtubules). The phases of a kymograph's trajectories come by the thousand.
+    Here the frame-sized arrays are three, however many polylines there are: the
+    union of the bands, its complement, and one scratch array that every band is
+    drawn into, cropped out of and wiped from. A band is drawn twice for it,
+    because the union must be complete before the first ring can be cut.
+    """
+    margin_radius = int(round(thickness * margin_multiplier))
+    # Farthest a band's pixel can lie from the box of its vertices: half the
+    # thickness, the 0.5 px cap, and the rounding out to whole pixels.
+    reach = max(int(thickness), 1) // 2 + 2
+    polylines: List[Optional[np.ndarray]] = []
+    signal_union = np.zeros((h, w), dtype=np.uint8)
+    for pl in polylines_xy:
+        pts = np.asarray(pl, dtype=np.float32)
+        if pts.ndim != 2 or pts.shape[1] != 2 or pts.shape[0] < 2:
+            polylines.append(None)
+            continue
+        polylines.append(pts)
+        _draw_band(signal_union, pts, thickness)
+    not_signal = signal_union == 0
+
+    scratch = np.zeros((h, w), dtype=np.uint8)
+    for pts in polylines:
+        if pts is None:
+            yield None
+            continue
+        (x0, y0), (x1, y1) = pts.min(axis=0), pts.max(axis=0)
+        # The band's own box, then the one its ring reaches. The ring's window
+        # must hold the whole dilation of the band, or the crop would cut it.
+        by0, by1 = max(int(y0) - reach, 0), min(int(y1) + reach + 1, h)
+        bx0, bx1 = max(int(x0) - reach, 0), min(int(x1) + reach + 1, w)
+        if by0 >= by1 or bx0 >= bx1:
+            yield None
+            continue
+        window = (
+            slice(max(by0 - margin_radius, 0), min(by1 + margin_radius, h)),
+            slice(max(bx0 - margin_radius, 0), min(bx1 + margin_radius, w)),
+        )
+        _draw_band(scratch, pts, thickness)
+        band = scratch[window].copy()
+        scratch[by0:by1, bx0:bx1] = 0
+        yield window, band, vicinity_mask(band, not_signal[window], margin_radius)
 
 
 # --------------------------------------------------------------------------- #

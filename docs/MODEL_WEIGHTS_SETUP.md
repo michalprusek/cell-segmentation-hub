@@ -18,6 +18,14 @@ Essays) and **SPARSE35 ep040** (no service loads it; reference tests and older r
 `backend/segmentation/models/microtubule/MODEL_CARD.md`) and KymoButler
 (`scripts/download-kymobutler-weights.sh`).
 
+**MEDUSA** (the restricted filopodia module) has no download script yet:
+`weights/medusa/` holds `eomt_config.json` and the two runs `fin24_mw_s0/` and
+`fin24_hn_s0/`, each with `last.pt` and `args.json`; copy them from an existing
+deployment. The loader refuses a checkpoint whose sha256 differs from the one
+pinned in `backend/segmentation/models/medusa/__init__.py`. Grant the module
+(`src/db/grantModule.ts`, Admin → Users) only on a host where
+`make check-weights` reports them.
+
 ## Automatic Download (Recommended)
 
 **Just run `make dev` and weights download automatically!**

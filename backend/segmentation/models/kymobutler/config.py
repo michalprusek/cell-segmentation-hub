@@ -33,6 +33,39 @@ ONNX_FILES = {
     "decnet": "decision_module.onnx",
 }
 
+# --- BiNet weight variants ---------------------------------------------------
+#
+# A variant is the SAME graph as ``bidirectional_seg.onnx`` (same nodes, opset,
+# input/output names) with other initializers, so it loads through the exact
+# ONNX path below and the no-``.pt`` rule of README.md still holds. Only BiNet
+# has variants: the decision module and UniNet are always upstream's.
+#
+# ``finetuned`` (2026-11-18): BiNet fine-tuned on 50 hand-annotated kymographs
+# of kinesin motors on microtubules in vitro (TIRF, 5 movies, one annotator),
+# built the way /kymograph builds them. Provenance, the leave-one-movie-out
+# numbers against ``stock`` and the regression control are in README.md. It is
+# derived from unpublished lab data and is NOT downloadable: it is staged by
+# hand next to the upstream files, and the SHA256 below makes a wrong or
+# truncated file fail at load instead of segmenting silently. The id names
+# what the variant is, not whose data trained it (renamed 2026-11-30, when it
+# stayed the only fine-tuned variant); production stages the file under exactly
+# this name and selects it with ``KYMOBUTLER_DEFAULT_WEIGHTS=finetuned``.
+BINET_WEIGHTS = {
+    "stock": "bidirectional_seg.onnx",
+    "finetuned": "bidirectional_seg_finetuned.onnx",
+}
+BINET_WEIGHTS_SHA256 = {
+    "finetuned": "33bfa65fe6c8082e0b8d1b8103db2988766139b907fd5f8c5b35c1bbf3878793",
+}
+
+# The variant /kymograph uses when a request does not name one. ``stock`` in
+# code, so tests and a fresh checkout behave as before; production chooses its
+# default in ``.env.production`` (``KYMOBUTLER_DEFAULT_WEIGHTS``), which makes
+# a rollback one line plus an ml recreate, no rebuild. An unknown value is NOT
+# silently replaced by ``stock``: ``resolve_binet_weights`` raises, and the
+# route reports it as ``velocity_error``.
+DEFAULT_BINET_WEIGHTS = os.environ.get("KYMOBUTLER_DEFAULT_WEIGHTS", "stock").strip()
+
 # --- Segmentation thresholds -------------------------------------------------
 #
 # Upstream ships ONE threshold (0.2) for both nets. That is right for the
@@ -77,6 +110,21 @@ DEFAULT_VISION_THRESHOLD = 0.5
 
 DEFAULT_MIN_SIZE = 10
 DEFAULT_MIN_FRAMES = 10
+
+# Bidirectional minimum component size / frame span, per BiNet variant. ``stock``
+# keeps upstream's 10/10, against which the thresholds above were calibrated.
+# ``finetuned`` uses 3/3 (Michal, 2026-11-19: "klidně zkrať filtr"): its training
+# traces are short (median ~8 rows, 77 % under 10), and on the annotator's
+# movies, leave-one-movie-out, 3/3 raised trace recall from 0.52-0.59 to
+# 0.70-0.85 with the share of track points on signal unchanged (0.53-0.62 at
+# both); on another lab's annotations from 0.41-0.63 to 0.70-0.90, on-signal
+# -0.02 to -0.06. The cost is more tracks: +55 to +120 % on those data. That
+# most of them are real short runs 10/10 discarded is an inference from the
+# unchanged on-signal share, not a measurement.
+BIDIRECTIONAL_MIN_SIZE_FRAMES = {
+    "stock": (DEFAULT_MIN_SIZE, DEFAULT_MIN_FRAMES),
+    "finetuned": (3, 3),
+}
 
 # --- Tracking ----------------------------------------------------------------
 SEARCH_RADIUS = 1.5

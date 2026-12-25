@@ -65,7 +65,7 @@ import {
   noteProxyRange,
 } from '@/lib/playbackProxyWindow';
 import { speculativeFrameRequests } from '@/lib/requestThrottle';
-import { buildLut } from '@/lib/windowLevel';
+import { buildLut, tintThroughLut } from '@/lib/windowLevel';
 import { hexToRgb } from '@/lib/hexColor';
 import {
   createCompositor,
@@ -364,7 +364,7 @@ export default function MultiChannelCanvas({
   // still inside PROXY_SETTLE_MS, the gate used to flip to the proxy: a second
   // fetch, the lossy WebP drawn over the exact picture until the timer ran
   // out, and its DCT noise folded into the channel's range for good. Measured
-  // on production (marika_stage3, 2026-09-13): the IRM channel's true minimum
+  // on production (a 2-channel IRM + TIRF project, 2026-09-13): the IRM channel's true minimum
   // is 2941 and its proxy decodes to 2910 (TIRF_491: 1318 and 1269), which is
   // where the Min/Max tracks and the histogram's axis then started. A scrub
   // back to a frame still in the cache is the same case. Playback is NOT: the
@@ -814,9 +814,8 @@ export default function MultiChannelCanvas({
     const out = outImg.data;
 
     for (const cs of loaded) {
-      const [cR, cG, cB] = hexToRgb(channelColors[cs.channel] ?? '#FFFFFF');
+      const rgb = hexToRgb(channelColors[cs.channel] ?? '#FFFFFF');
       const opacity = (channelOpacities[cs.channel] ?? 100) / 100;
-      const scale = opacity >= 1 ? 1 : opacity;
       // One table per channel: they are windowed independently, so they cannot
       // share one. This does move the build inside the loop — N tables per
       // composite where there was one — but `buildLut` is O(rangeMax) against a
@@ -830,16 +829,7 @@ export default function MultiChannelCanvas({
         continue;
       }
       const lut = buildLut(cw.min, cw.max, cw.rangeMax);
-      const maxIdx = lut.length - 1;
-      const src = cs.data;
-      for (let i = 0, p = 0; i < src.length; i++, p += 4) {
-        const s = src[i];
-        const v = lut[s > maxIdx ? maxIdx : s];
-        out[p] = ((v * cR) >> 8) * scale;
-        out[p + 1] = ((v * cG) >> 8) * scale;
-        out[p + 2] = ((v * cB) >> 8) * scale;
-        out[p + 3] = 255;
-      }
+      tintThroughLut(cs.data, lut, rgb, opacity, out);
       offCtx.putImageData(outImg, 0, 0);
       ctx.drawImage(off, 0, 0);
     }

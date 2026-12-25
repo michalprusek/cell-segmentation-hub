@@ -615,7 +615,21 @@ describe('useKeyboardShortcuts', () => {
       expect(props.onShowHelp).toHaveBeenCalledTimes(1);
     });
 
-    it('pressing H without onShowHelp falls through to showKeyboardHelp (no crash)', () => {
+    it('pressing H inside an open dialog does not cover it with the help', () => {
+      const props = makeProps();
+      renderHook(() => useKeyboardShortcuts(props));
+      const dialog = document.createElement('div');
+      dialog.setAttribute('role', 'alertdialog');
+      const button = dialog.appendChild(document.createElement('button'));
+      document.body.appendChild(dialog);
+
+      fireEvent.keyDown(button, { key: 'h', bubbles: true });
+
+      expect(props.onShowHelp).not.toHaveBeenCalled();
+      dialog.remove();
+    });
+
+    it('pressing H without onShowHelp does not crash', () => {
       const props = makeProps({ onShowHelp: undefined });
       renderHook(() => useKeyboardShortcuts(props));
 
@@ -666,6 +680,28 @@ describe('useKeyboardShortcuts', () => {
       expect(props.setEditMode).not.toHaveBeenCalled();
 
       document.body.removeChild(textarea);
+    });
+
+    it('leaves letters, Delete and Space to a <select>, but not Ctrl+S', () => {
+      const props = makeProps({
+        selectedPolygonId: 'p1',
+        handleDeletePolygon: vi.fn(),
+      });
+      renderHook(() => useKeyboardShortcuts(props));
+      const select = document.createElement('select');
+      document.body.appendChild(select);
+
+      // Typing "d" picks the option that starts with it.
+      fireEvent.keyDown(select, { key: 'd' });
+      fireEvent.keyDown(select, { key: 'Delete' });
+      const space = fireEvent.keyDown(select, { key: ' ', code: 'Space' });
+      expect(props.setEditMode).not.toHaveBeenCalled();
+      expect(props.handleDeletePolygon).not.toHaveBeenCalled();
+      expect(space).toBe(true); // not prevented: it opens the list
+
+      fireEvent.keyDown(select, { key: 's', ctrlKey: true });
+      expect(props.handleSave).toHaveBeenCalledTimes(1);
+      select.remove();
     });
   });
 

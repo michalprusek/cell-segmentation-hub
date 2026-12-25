@@ -9,8 +9,8 @@
  *   4. Open the editor → assert the frame slider + channel switcher +
  *      window/level slider are visible.
  *   5. Trigger segmentation → wait for all frames to complete.
- *   6. After tracking completes, right-click on a polyline → open the
- *      kymograph modal and confirm the PNG renders.
+ *   6. After tracking completes, right-click on a polyline → "Show
+ *      kymograph" opens the kymograph editor page, and its image renders.
  *
  * This file ships as a smoke-test skeleton with `test.fixme` markers
  * where the corresponding test fixtures / live ML weights are not yet
@@ -66,12 +66,13 @@ test.describe('Microtubule + video workflow', () => {
       timeout: 600_000,
     });
 
-    // After tracking completes, right-click a polyline → kymograph
+    // After tracking completes, right-click a polyline → the kymograph editor
     await page.locator('[data-testid="polyline-canvas"]').click({
       button: 'right',
     });
     await page.click('text=Show kymograph');
-    await expect(page.locator('img[alt^="Kymograph for"]')).toBeVisible({
+    await expect(page).toHaveURL(/\/kymographs\//);
+    await expect(page.locator('img[alt^="Kymograph"]')).toBeVisible({
       timeout: 60_000,
     });
   });

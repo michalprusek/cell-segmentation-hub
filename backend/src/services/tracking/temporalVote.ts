@@ -49,8 +49,10 @@ import { resolveChannelPath } from '../../utils/channelPath';
 import { safeMlFilename } from '../../utils/mlFilename';
 import { mapWithConcurrency } from '../../utils/concurrency';
 import { segmentationTimeoutMs } from '../../constants/imageLimits';
+import { runMlInference } from '../mlInferenceSlots';
 import { toStoredPolygon } from '../../utils/storedPolygon';
 import { previewService } from '../previews/previewService';
+import { confirmShiftsApplied, frameShiftsFor } from '../video/frameShifts';
 import type { SegmentationPolygon } from '../segmentationService';
 
 interface FreshFrame {
@@ -60,9 +62,17 @@ interface FreshFrame {
 
 const _fresh = new Map<string, Map<string, FreshFrame>>();
 
-/** Two requests in flight: the route aligns one frame's neighbours on the CPU
- *  while the card runs another's map. More would only queue on the ML side. */
-const VOTE_CONCURRENCY = 2;
+/** One request at a time. Each vote takes the ML's inference slot through
+ *  `mlInferenceSlots`, like every other inference, so that it never waits
+ *  inside the ML with its timeout running and never makes anybody else's
+ *  request wait there either. That gives something up: the route aligns the
+ *  neighbours on the CPU (about 1 s per shift on a dense frame, two shifts)
+ *  before it takes the slot, and with two votes in flight that ran beside
+ *  another frame's inference (1.0-2.6 s for a microtubule frame, measured
+ *  2026-12-04). Now the alignment holds the slot too, so a dense frame's vote
+ *  costs roughly the sum of the two instead of the larger; a second request
+ *  in flight would only wait here for the same slot. */
+const VOTE_CONCURRENCY = 1;
 
 /** Consecutive failed calls after which the pass gives up: a route that fails
  *  every frame (a rolled-back model, a wedged service) must not hold the
@@ -198,6 +208,15 @@ export async function runTemporalVote(
       }
     }
     const jobs = frames.filter(f => noted.has(f.id));
+    // The channel list maps a frame's file to its registration offsets
+    // (`frameShiftsFor`). Read once, and only when there is something to vote.
+    const container =
+      jobs.length > 0
+        ? await prisma.image.findUnique({
+            where: { id: containerId },
+            select: { channels: true },
+          })
+        : null;
     let routeMissing = false;
     let consecutiveErrors = 0;
     await mapWithConcurrency(jobs, VOTE_CONCURRENCY, async f => {
@@ -232,14 +251,24 @@ export async function runTemporalVote(
         return;
       }
       try {
-        const buffer = await getStorageProvider().getBuffer(
-          resolveChannelPath(f.originalPath, note.channel)
-        );
+        const framePath = resolveChannelPath(f.originalPath, note.channel);
+        const buffer = await getStorageProvider().getBuffer(framePath);
         const form = new FormData();
         form.append('file', buffer, {
           filename: safeMlFilename(f),
           contentType: f.mimeType || 'image/png',
         });
+        // The shifts the queue's segmentation sent for the same file
+        // (`segmentationService`), so the ML's per-frame curves are the
+        // stored ones; without them a de-drifted frame is refused as
+        // `not_per_frame`, never voted wrong.
+        const frameShifts = await frameShiftsFor(
+          framePath,
+          container?.channels
+        );
+        if (frameShifts) {
+          form.append('frame_shifts', JSON.stringify(frameShifts));
+        }
         // File parts, not fields: Starlette caps a non-file part at 1 MB,
         // which the full-precision curves of a dense frame can exceed.
         for (const [name, value] of [
@@ -253,18 +282,32 @@ export async function runTemporalVote(
           });
         }
         summary.requested++;
-        const res = await axios.post(
-          `${config.SEGMENTATION_SERVICE_URL}/api/v1/microtubule/temporal-vote`,
-          form,
-          {
-            headers: form.getHeaders(),
-            maxBodyLength: Infinity,
-            maxContentLength: Infinity,
-            timeout: segmentationTimeoutMs(f.width, f.height),
-          }
+        // `post()` is called inside the slot, so its timeout starts there.
+        const timeoutMs = segmentationTimeoutMs(f.width, f.height);
+        const res = await runMlInference(
+          () =>
+            axios.post(
+              `${config.SEGMENTATION_SERVICE_URL}/api/v1/microtubule/temporal-vote`,
+              form,
+              {
+                headers: form.getHeaders(),
+                maxBodyLength: Infinity,
+                maxContentLength: Infinity,
+                timeout: timeoutMs,
+              }
+            ),
+          { timeoutMs }
         );
         consecutiveErrors = 0;
         const out = res.data ?? {};
+        // An ML older than `frame_shifts` ignores it and votes on the whole
+        // frame, zero border included: logged, as for `/segment`.
+        confirmShiftsApplied(
+          frameShifts,
+          out,
+          '/microtubule/temporal-vote',
+          { containerId, frameId: f.id }
+        );
         if (!out.applied) {
           skip(String(out.reason ?? 'not_applied'));
           return;

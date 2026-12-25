@@ -156,8 +156,10 @@ export default {
     about: {
       badge: 'Who builds it',
       title: 'Where the platform comes from',
-      description1:
-        'Our platform was developed by Bc. Michal Průšek, a student at the Faculty of Nuclear Sciences and Physical Engineering (FJFI) at Czech Technical University in Prague, under the supervision of Ing. Adam Novozámský, Ph.D.',
+      developedByIntro: 'Our platform was developed by Ing.',
+      developerName: 'Michal Průšek',
+      developedByRest:
+        ', a PhD student at the Faculty of Nuclear Sciences and Physical Engineering (FJFI) at Czech Technical University in Prague and a researcher at the Institute of Information Theory and Automation of the Czech Academy of Sciences (ÚTIA), under the supervision of Ing. Adam Novozámský, Ph.D., and Prof. Ing. Filip Šroubek, Ph.D., DSc.',
       description2:
         'This project is a collaboration with the group of Ing. Silvie Rimpelová, Ph.D. from the Institute of Biochemistry and Microbiology at UCT Prague (VŠCHT Praha).',
       description3:
@@ -165,6 +167,21 @@ export default {
       contactText: 'For inquiries, please contact us at',
       supportText:
         'If you would like to support the project financially, please write to me at',
+    },
+    citation: {
+      badge: 'Citation',
+      title: 'How to cite SpheroSeg',
+      intro:
+        'If SpheroSeg contributed to your research, please cite it. The reference depends on the module you used, so choose it below:',
+      copyBibtex: 'Copy BibTeX',
+      copied: 'BibTeX copied to the clipboard',
+      copyFailed: 'Could not copy. Select the text and copy it by hand.',
+      modulesLabel: 'Module',
+      otherModule: 'Other module / SpheroSeg as a whole',
+      notes: {
+        dinov3:
+          'These weights are a derivative of DINOv3 and are distributed under the DINOv3 License: if you publish results obtained with them, acknowledge the use of DINOv3.',
+      },
     },
     acknowledgments: {
       badge: 'Acknowledgments',
@@ -174,6 +191,9 @@ export default {
       lukasContribution:
         'for contributing the complete wound-healing segmentation module to this platform.',
       visitPage: 'Visit page',
+      // Heading only: the e-INFRA CZ formula itself is shown in English
+      // in every locale (src/lib/einfraAcknowledgement.ts).
+      computeLabel: 'Computational resources',
     },
     cta: {
       title: 'Bring your own images.',
@@ -255,8 +275,9 @@ export default {
       uploadedTodayDesc: 'Microscopy images',
       storageUsed: 'Storage Used',
       totalSpaceUsed: 'Total space used',
-      incompleteWarning:
-        "Stats may be incomplete — couldn't load {{count}} project(s)",
+      averagePerImage: '~{{size}} MB per image',
+      loadFailed:
+        'Statistics could not be loaded. Reload the page to try again.',
     },
     completed: 'Completed',
     processing: 'Processing',
@@ -269,6 +290,7 @@ export default {
     createProjectDesc:
       'Add a new project to organize your microscopy images and analyses.',
     projectType: 'Project Type',
+    selectProjectType: 'Select a project type…',
     renameProject: 'Rename project',
     projectRenamed: 'Project renamed',
     projectRenameFailed: 'Could not rename the project',
@@ -279,6 +301,8 @@ export default {
     pixelSizeUnset: 'not set',
     pixelSizeHint:
       'Frames between 0.64 and 2.56 µm/px are resampled to the 1.28 µm/px the spheroid-disintegration model was validated at; others are segmented as uploaded, and 2048 × 2048 frames at 1.28 µm/px need nothing. Applies to new segmentations.',
+    pixelSizeHintFilopodia:
+      'MEDUSA resamples every frame to 0.0968 µm/px, the scale it was trained on. A movie whose TIFF records its pixel size uses that per frame; this value is the fallback. Frames without a pixel size are not segmented.',
     pixelSizeInvalid:
       'Enter a pixel size between {{min}} and {{max}} µm/px, or leave the field empty.',
     pixelSizeUpdated: 'Pixel size saved; it applies to new segmentations',
@@ -298,6 +322,7 @@ export default {
       microtubules: 'Microtubules',
       microcapsule: 'Microcapsules',
       neurite: 'Neurites & somas',
+      filopodia: 'MEDUSA',
     },
     projectNamePlaceholder: 'e.g., HeLa cells, plate 3',
     projectDescPlaceholder: 'e.g., Drug-resistance screen, 48 h time course',
@@ -344,6 +369,19 @@ export default {
       description:
         'Are you sure you want to delete {{count}} selected images? This action cannot be undone.',
     },
+    deleteProjectDialog: {
+      title: 'Delete project?',
+      description:
+        'Delete "{{name}}" with all its images and segmentations? This cannot be undone.',
+    },
+    deleteImageDialog: {
+      title: 'Delete image?',
+      description:
+        'Delete "{{name}}" and its segmentation? This cannot be undone.',
+      videoTitle: 'Delete video?',
+      videoDescription:
+        'Delete the video "{{name}}" with all its frames and their segmentations? This cannot be undone.',
+    },
   },
   errors: {
     noProjectOrUser:
@@ -375,6 +413,7 @@ export default {
       'This email is already registered. Try signing in or use a different email.',
     validationErrors: {
       projectNameRequired: 'Please enter a project name',
+      projectTypeRequired: 'Choose a project type',
       loginRequired: 'You must be logged in to create a project',
       emailRequired: 'Email is required',
       passwordRequired: 'Password is required',
@@ -449,6 +488,47 @@ export default {
       confirm: 'Register & upload',
       decline: 'Upload without registering',
     },
+    flatField: {
+      label: 'Correct uneven illumination (flat field)',
+      help: 'TIRF illumination is brighter in the middle of the field than at its edges, so the same microtubule reads brighter in the centre. Pick an image of a fluorescent solution taken with the same settings: the background-subtracted intensities in the exported tables are then divided by its illumination profile. Raw columns, the displayed frames and segmentation stay unchanged. The movie cannot be its own reference: a raw TIRF frame is mostly camera offset, so it looks flat even when the illumination is not.',
+      pick: 'Choose reference files',
+      pickHint:
+        'One .nd2 or .tif of fluorescent solution per fluorescent channel, matched by laser line (e.g. 488) or wavelength. A single-channel .tif names its line in the file name (InSol 488.tif). IRM is never corrected.',
+      remove: 'Remove {{name}}',
+      needReference: 'Choose a reference file, or switch the correction off.',
+      stillImages:
+        'Only videos and stacks (.nd2, multi-page .tif) are corrected; still images are uploaded as they are.',
+      tooLarge: '{{name}} is over 1 GB; a solution reference is a few frames.',
+      tooMany: 'At most {{max}} reference files.',
+      wrongType: '{{name}}: a reference must be an .nd2 or .tif file.',
+      applied:
+        '{{file}}: intensities of {{channels}} will be corrected for uneven illumination.',
+      notApplied:
+        '{{file}}: {{channel}} will not be corrected for uneven illumination, {{reason}}.',
+      reason: {
+        noReference: 'no reference file matches it',
+        ambiguous:
+          'more than one reference matches it: upload a single solution image of its laser line',
+        unreadable: 'the reference file could not be read',
+        sizeMismatch: 'the reference has a different frame size',
+        unsupportedData: 'its frames are not raw camera counts',
+        noPlanes: 'no frame to estimate the camera offset from',
+        weakReference:
+          'the reference is too dim for a reliable profile: a small error in the camera offset would distort it',
+        badFit: 'the reference gives no usable illumination profile',
+        otherLine: 'the reference is of another laser line',
+        irmChannel: 'its file records it on the IRM light path',
+        lineConflict:
+          'a channel name and the laser line its file stores disagree',
+        notSmooth: 'the reference is not smooth (a bubble, an edge or debris)',
+        saturated: 'the reference is saturated (overexposed)',
+        offsetMismatch:
+          'the reference was recorded with another camera setting',
+        other: 'the profile could not be built',
+      },
+      timeApart:
+        '{{file}}: the reference for {{channel}} was recorded {{hours}} h apart from the video. If the microscope was realigned in between, record a new one.',
+    },
     projectRequired: 'You must select a project before you can upload images',
     pending: 'Pending',
     uploading: 'Uploading',
@@ -502,6 +582,7 @@ export default {
           'Correcting stage drift (position {{index}}/{{total}})',
         position: 'Position {{index}}/{{total}}',
         generatingThumbnail: 'Generating thumbnail',
+        flatField: 'Building illumination profile',
         persistingPositions: 'Persisting positions',
         videoReady: 'Video ready',
       },
@@ -679,6 +760,10 @@ export default {
           description:
             'Classical, training-free segmentation of neurites and somas for fluorescence images where the cell only shows when several channels are taken together. You tick the channels before segmenting; each is normalised to its own noise and they are merged into one greyscale image. Neurites come from a Meijering ridge filter, somas from a width-and-shape test. Runs on the CPU in about a second per 1024 × 1024 frame. Faint, diffuse somas are found only some of the time — check them in the editor.',
         },
+        medusa: {
+          name: 'MEDUSA (filopodia)',
+          description: 'Filopodia segmentation and tracking (restricted)',
+        },
       },
     },
     detectHoles: 'Detect Holes',
@@ -720,6 +805,7 @@ export default {
         'nnU-Net v2 ResEnc-M (2D, 4-fold ensemble) for neurite and soma segmentation on fluorescence images merged from several channels: you tick the channels, each is normalised to its own background noise and they are merged into one greyscale image. Held-out Dice 0.843 neurite / 0.879 soma, on 15 expert-corrected frames from four wells at about 0.18 µm/px. On dim staining it finds only part of the neurites and often no somas, so check those images in the editor.',
       neurite_soma_classical:
         'Classical neurite and soma segmentation with no neural network and no weights (Meijering ridge filter plus shape rules; CPU only, about 1.3 s per 1024 × 1024 frame). For fluorescence images where a cell is only visible when several channels are taken together: you tick the channels, each is normalised to its own background noise and they are merged into one greyscale image. Faint, diffuse somas are found only some of the time — check them in the editor.',
+      medusa: 'Filopodia segmentation and tracking (restricted)',
     },
     dataUsageTitle: 'Data Usage & Privacy',
     dataUsageDescription:
@@ -812,6 +898,39 @@ export default {
       selected: '{{count}} selected',
     },
     resizeSidebar: 'Resize panel',
+    // Shown when the server refuses a save as built on a stale read
+    // (409 SEGMENTATION_STALE); see StaleSaveDialog.
+    staleSave: {
+      title: 'This frame changed on the server',
+      body: 'It was updated after you opened it — for example a tracking run finished, or someone else saved it. Your unsaved edits were made on the earlier version and cannot be saved over the new one. Reload the frame to continue from its current state; your unsaved edits on this frame will be discarded.',
+      reload: 'Reload frame',
+      keepEditing: 'Keep editing',
+      leftBehind:
+        'A change to a frame you had already left was refused: that frame changed on the server in the meantime, so the change was not saved.',
+      reloadedSince:
+        'A change was refused because this frame had changed on the server. It has been reloaded since, so please make the change again.',
+    },
+    propagateToImages: {
+      title: 'Propagate to other images: {{count}} microtubule(s)',
+      description:
+        'The chosen images get a copy at the same coordinates, beside what they already hold; an earlier copy of the same microtubule is replaced, the microtubules themselves never are. Use it only for images of the same field that are spatially aligned (registered); they are not aligned for you. A video gets the copy on every frame. This cannot be undone.',
+      empty: 'This project has no other images.',
+      chosen: '{{count}} of {{total}} chosen',
+      selectAll: 'Select all',
+      selectNone: 'Select none',
+      otherSize: 'different size',
+      busy: 'being segmented',
+      segmented: 'already segmented',
+      frames: '{{count}} frames',
+      confirm: 'Propagate to {{count}} image(s)',
+      failed: 'Failed to propagate to the other images',
+      partial:
+        '{{done}} of {{total}} images hold the microtubules now. Not, or not completely: {{names}}',
+      origin: 'Left alone, because the microtubules come from there: {{names}}',
+      noChange:
+        'Nothing to change – the chosen images already have these shapes',
+      success: 'Propagated to {{count}} image(s)',
+    },
     trackOps: {
       propagateSelectedSuccess:
         'Microtubules propagated to the following frames: {{count}}',
@@ -827,6 +946,10 @@ export default {
         'Nothing to change – the following frames already have these shapes',
       deleteTrackSuccess: 'Track removed from {{count}} frame(s)',
       deleteTrackFailed: 'Failed to delete the track',
+      deleteManyFrameSuccess:
+        '{{count}} microtubules removed from this frame; the rest of their tracks is unchanged',
+      deleteManyTrackSuccess:
+        '{{count}} microtubules removed from every frame of the video',
       deleteFrameSuccess:
         'Microtubule removed from this frame; the rest of its track is unchanged',
       deleteFrameFailed: 'Failed to remove the microtubule from this frame',
@@ -854,6 +977,7 @@ export default {
       slice: 'Slice',
       delete: 'Delete',
       deletePolygon: 'Delete polygon',
+      erasePolyline: 'Eraser',
       assignNeurite: 'Assign to soma',
       unknown: 'Unknown',
     },
@@ -880,6 +1004,8 @@ export default {
       createPolygon: 'Create new polygon',
       sliceMode: 'Slice mode',
       deleteMode: 'Delete mode',
+      eraserMode: 'Eraser (microtubules)',
+      eraserRadius: 'Eraser radius: smaller / larger',
 
       // Action shortcuts
       save: 'Save',
@@ -967,6 +1093,8 @@ export default {
         'Running the model will overwrite the current segmentation. Manual edits to polygons on this frame will be lost.',
       select: 'Select',
       undoTooltip: 'Undo (Ctrl+Z)',
+      eraserRadius: 'Eraser radius',
+      eraserRadiusHint: 'Eraser radius in image pixels. [ and ] change it too.',
       undo: 'Undo',
       redoTooltip: 'Redo (Ctrl+Y)',
       redo: 'Redo',
@@ -1066,8 +1194,16 @@ export default {
         rigid:
           'The whole shape moves — vertices keep their positions relative to each other',
       },
+      erasePolyline: {
+        dragToErase:
+          'Drag over microtubules — the part under the eraser is removed; erasing through the middle splits one in two',
+        radius: 'Radius: the slider in the top bar, or [ and ]',
+        escCancels: 'Esc cancels the stroke',
+      },
       deletePolygon: {
-        clickToDelete: 'Click on a polygon to delete it',
+        scribbleToDelete:
+          'Click or draw over shapes — everything the stroke touches is deleted when you release',
+        escCancelsScribble: 'Esc cancels the stroke',
       },
       view: {
         selectPolygon: 'Click on a polygon to select it',
@@ -1087,6 +1223,7 @@ export default {
         editVertices: 'Edit Vertices Mode',
         moveShape: 'Move Mode',
         deletePolygon: 'Delete Polygon Mode',
+        erasePolyline: 'Eraser Mode',
         view: 'View Mode',
       },
       shiftIndicator: '⚡ SHIFT: Auto-adding points',
@@ -1213,12 +1350,6 @@ export default {
     noRecentActivity: 'No recent activity',
     statistics: 'Statistics',
     totalImagesProcessed: 'Total Images Processed',
-    averageProcessingTime: 'Average Processing Time',
-    fromLastMonth: 'from last month',
-    storageUsed: 'Storage Used',
-    of: 'of',
-    apiRequests: 'API Requests',
-    thisMonth: 'this month',
     recentPublications: 'Recent Publications',
     viewAll: 'View All',
     noPublications: 'No publications yet',
@@ -1371,6 +1502,7 @@ export default {
       saved: 'Segmentation saved successfully',
       failed: 'Segmentation failed',
       deleted: 'Polygon deleted',
+      deletedCount: '{{count}} objects deleted',
       cannotDeleteVertex:
         'Cannot delete vertex - polygon needs at least 3 points',
       vertexDeleted: 'Vertex deleted successfully',
@@ -1482,6 +1614,11 @@ export default {
     imagesDeleted_other: '{{count}} images deleted',
   },
   export: {
+    lostJob:
+      'The server no longer knows about this export: it was most likely interrupted by a restart.',
+    lostJobRestarted:
+      'The server was restarted while this export waited for video tracking; it has been started again with the same settings.',
+    startAgain: 'Start again',
     // Microtubule-only metric controls.
     // Neurite-only metric controls.
     neuriteMetrics: {
@@ -1517,7 +1654,9 @@ export default {
       lineReduceMax: 'Max',
       minIntensityLabel: 'Min. trajectory intensity',
       minIntensityHelp:
-        'Drop trajectories dimmer than this many raw intensity counts above their own background. Absolute, so it does not depend on image scaling — but it is not comparable between channels. Empty keeps all.',
+        'Drop trajectories dimmer than this many raw intensity counts above their own background. Absolute, so it does not depend on image scaling — but it is not comparable between channels. Empty keeps all. It applies only to automatically detected trajectories: saved kymograph edits are exported as saved.',
+      trackedSelectionNotice:
+        'For tracked videos the selection only decides which videos are exported; their kymographs always use every frame. Partly selected: {{videos}}.',
     },
     mt: {
       sectionTitle: 'Microtubule metrics',
@@ -1585,6 +1724,8 @@ export default {
     pixelToMicrometerScale: 'Pixel Size',
     scaleDescription:
       'Specify how many micrometers one pixel represents to convert measurements',
+    scaleMicrotubuleHint:
+      "For microtubule videos, each video uses the pixel size stored in its own file, and this value only fills in for videos without one. A value you type here replaces it for every video in the metrics sheets; the kymographs keep each video's own.",
     scalePlaceholder: 'e.g., 0.5 (1 pixel = 0.5 µm)',
     scaleUnit: 'µm/pixel',
     scaleWarning:
@@ -1693,6 +1834,7 @@ export default {
       modelSelection: 'Models',
       segmentationProcess: 'Segmentation',
       segmentationEditor: 'Editor',
+      kymographs: 'Kymograph editor',
       exportFeatures: 'Export',
       automatedEssays: 'Automated Essays',
       segmenter: 'Segmenter',
@@ -1708,7 +1850,7 @@ export default {
       description:
         'SpheroSeg is a platform for AI-assisted segmentation and measurement of microscopy images and time-lapse videos. It ships seven project types backed by thirteen segmentation models, a polygon and polyline editor, cross-frame microtubule tracking, and a batch export pipeline.',
       developedBy:
-        'The platform was developed by Bc. Michal Průšek at the Faculty of Nuclear Sciences and Physical Engineering, Czech Technical University in Prague, under the supervision of Ing. Adam Novozámský, Ph.D., in collaboration with researchers from the Institute of Biochemistry and Microbiology at UCT Prague.',
+        'The platform was developed by Ing. Michal Průšek, a PhD student at the Faculty of Nuclear Sciences and Physical Engineering, Czech Technical University in Prague, and a researcher at the Institute of Information Theory and Automation of the Czech Academy of Sciences (ÚTIA), under the supervision of Ing. Adam Novozámský, Ph.D., and Prof. Ing. Filip Šroubek, Ph.D., DSc., in collaboration with researchers from the Institute of Biochemistry and Microbiology at UCT Prague.',
       addresses:
         'It began with the hard problem of delineating spheroid boundaries in microscopy, and now covers disintegrating spheroids, wound-healing assays, sperm morphology, microtubule time-lapses, microcapsules and cultured neurons — each with its own model, measurements and export format.',
     },
@@ -1733,7 +1875,7 @@ export default {
         step1: 'From your dashboard, click "New Project"',
         step2: 'Enter a name and an optional description',
         step3:
-          'Pick the project type that matches your specimen (see Project types below)',
+          'Pick the project type that matches your specimen — it is required and nothing is preselected (see Project types below)',
         step4: 'Click "Create Project", then upload your data',
       },
     },
@@ -1839,7 +1981,7 @@ export default {
       containers: 'Containers and frames',
       containerFacts: {
         frames:
-          'One upload becomes one container plus one entry per frame; frames are numbered from 1 in the interface.',
+          'One upload becomes one container plus one entry per frame; frames are numbered from 1 in the interface. The kymograph editor counts frames from 1 too, as the video editor’s frame counter does, while the start_frame and end_frame columns of the kymograph export are 0-based frame indices; deleting a frame shifts the editor’s numbers of the later frames but not these indices.',
         hidden:
           'The container itself is never shown in the gallery and is never segmented — only frames are.',
         positions:
@@ -1862,7 +2004,7 @@ export default {
         'When no channel name is recognisable, none is marked as the source and the first channel is used. For microtubule work that matters: the model is IRM-only, so pointing it at a fluorescence channel produces confident polylines with nothing underneath them.',
       windowLevel: 'Displaying 16-bit data',
       windowLevelDescription:
-        'High-bit-depth frames are windowed for display with Min and Max sliders, plus Brightness and Contrast. Above them, a histogram of the active channel shares the axis of the sliders and draws the window over the data, and Auto fits Min and Max to the current frame the way Auto does in ImageJ; each further press saturates more. The window is per channel, not shared: a channel is auto-fitted to its own data the first time you see it, keeps your cutoffs afterwards, and only widens its range as brighter frames arrive. These settings last for the session; channel colours and opacities are remembered. Smooth image, at the top of the Display card, blends neighbouring pixels when you zoom in; turn it off to see each image pixel as a sharp square. That switch is remembered in this browser, and Reset leaves it alone.',
+        'High-bit-depth frames are windowed for display with Min and Max sliders, plus Brightness and Contrast. Above them, a histogram of the active channel shares the axis of the sliders and draws the window over the data, and Auto fits Min and Max to the current frame the way Auto does in ImageJ; each further press saturates more. The window is per channel, not shared: a channel is auto-fitted to its own data the first time you see it, keeps your cutoffs afterwards, and only widens its range as brighter frames arrive. Min, Max, Brightness and Contrast are remembered for each image (a video counts as one image) and for your account, without saving: the image opens as you last left it, even after a reload or on another computer. Channels you never adjusted keep auto-fitting, and Reset returns the image to the auto-fit. Channel colours and opacities are remembered too. Smooth image, at the top of the Display card, blends neighbouring pixels when you zoom in; turn it off to see each image pixel as a sharp square. That switch is remembered in this browser, and Reset leaves it alone.',
       navigation: 'Moving through frames',
       keys: {
         step: 'Previous / next frame',
@@ -1876,6 +2018,10 @@ export default {
           'Add channel: attach another channel to selected frames afterwards, either one image stamped onto every frame or a video paired frame by frame.',
         tracking:
           'Cross-frame tracking runs automatically once every frame is finished, giving each filament a stable identity and colour. Before it runs, each frame segmented from the project page is decoded once more with the curves of its two neighbouring frames, so a filament is split the same way from frame to frame; a frame you have edited, or re-segmented in the editor, is left as it is.',
+        kymographs:
+          'Once a video has tracked microtubules, the project page offers a Kymographs view and the video editor a Kymographs button that opens the kymograph editor.',
+        flatField:
+          'Flat-field correction at upload, optional: tick Correct uneven illumination in the upload dialog and add an image of a fluorescent solution for each fluorescent channel. The illumination measured from it divides the background-subtracted intensities of the microtubule export and of the kymographs, so a filament in a corner reads as bright as the same filament in the centre (uncorrected, corners read up to about 40 % dimmer). The solution image is needed because a raw TIRF frame looks evenly lit: about 90 % of every pixel is the camera offset, and the unevenness is in the few counts above it. Without a reference nothing is corrected; IRM, added channels, still images and movies uploaded as .mp4 or .avi (encoded frames, not camera counts) never are. A reference of another laser line, one too dim for a reliable profile, one with a bubble or an edge in it, or a saturated one is not used, and the upload card says why.',
       },
     },
 
@@ -2062,7 +2208,7 @@ export default {
     segmentationEditor: {
       title: 'The segmentation editor',
       description:
-        'Where you review and correct results. Seven edit modes, full keyboard control, and panels that change with the project type.',
+        'Where you review and correct results. Edit modes (some only in the project types they serve), full keyboard control, and panels that change with the project type.',
       editingModes: 'Edit modes',
       modes: {
         view: {
@@ -2093,12 +2239,17 @@ export default {
         sliceMode: {
           title: 'Slice (S)',
           description:
-            'Cut a shape with a two-click line. Works on closed polygons and on polylines.',
+            'Cut a shape with a two-click line. Works on closed polygons and on polylines. The larger half stays the original shape (with its track, if it has one); both halves keep whether it is an outline or a hole, its class and its type label.',
+        },
+        erasePolyline: {
+          title: 'Eraser (X)',
+          description:
+            'Microtubule projects only. Drag over microtubules: the part under the eraser disappears as you draw, and erasing through the middle of one splits it in two — no selection needed. Set the radius (in image pixels) with the slider in the top bar or with [ and ]. The longest piece keeps the microtubule’s track, name and colour; the other pieces become new microtubules in this frame. Every piece keeps its type label. A tracked microtubule erased completely is removed from this frame only, on the server, and that cannot be undone. If the video’s segmentation source is a channel added as one image stamped onto its frames, saving also copies the frame to the other frames that image covers, so the cut reaches them too. Esc cancels the stroke; everything else a stroke does is one undo step.',
         },
         deletePolygon: {
           title: 'Delete polygon (D)',
           description:
-            'Click shapes to remove them. The mode stays active, and there is no confirmation.',
+            'Click or draw over shapes: everything the stroke touches fades, and is deleted when you release the button. Esc cancels the stroke. Undo brings untracked shapes back. Tracked microtubules are removed on the server and cannot be undone, so you are first asked, once for all of them, whether to remove them from this frame or from the whole video. The mode stays active.',
         },
       },
       keyFeatures: 'What the editor gives you',
@@ -2106,7 +2257,7 @@ export default {
         undoRedo:
           'Undo and redo over shape geometry and fields. History is per frame and resets when you change image.',
         saving:
-          'Saving on demand: the Save button, Ctrl+S, or automatically when you move to another image.',
+          'Saving is explicit: the Save button or Ctrl+S. Leaving through a breadcrumb, the Kymographs button or Show kymograph with unsaved edits asks whether to save first.',
         zoomPan:
           'Zoom at the mouse pointer, pan with a drag, and fit the image with R or 0. Outlines, points and their highlight keep the same size on screen from 0.7× zoom up; further out, outlines get thinner so they do not cover a large image shown small. You can pan until any edge of the image reaches the centre of the view, at any zoom.',
         polygonManagement:
@@ -2130,6 +2281,8 @@ export default {
         p: 'Create polyline',
         s: 'Slice',
         d: 'Delete polygon',
+        x: 'Eraser (microtubule projects)',
+        brackets: 'Eraser radius smaller / larger',
         tab: 'Cycle through the modes',
         ctrlZ: 'Undo',
         ctrlY: 'Redo',
@@ -2153,15 +2306,116 @@ export default {
       },
       saveNote: 'There is no continuous autosave.',
       saveNoteText:
-        'Your work is saved when you press Save or Ctrl+S, and in the background when you move to another image or frame. Clicking a breadcrumb navigates immediately and saves in the background, so press Ctrl+S first if you have substantial edits. On a video, deleting a tracked shape and saving removes it from every frame.',
+        'Your work is saved only when you press Save or Ctrl+S, or choose “Save and leave” when a breadcrumb, the Kymographs button or Show kymograph asks. Moving to another frame or image does not save — the current frame’s unsaved edits are discarded. If the frame changed on the server after you opened it (a tracking run finished, or someone else saved it), the save is refused and a reload is offered: saving over it could delete tracked microtubules on the other frames. On a video, deleting a tracked shape and saving removes it from every frame.',
       typeSpecific: 'What changes with the project type',
       typeSpecificList: {
         microtubules:
-          'Microtubules: an instance panel with stable per-track colours, your own type labels, whole-track assignment, propagate and delete-track, and a kymograph view.',
+          'Microtubules: an instance panel with stable per-track colours, your own type labels, whole-track assignment, propagation to the following frames or to other images of the project, delete-track, and a Kymographs button that opens the kymograph editor.',
         sperm:
           'Sperm: an instance panel where you pick the active cell and part before drawing, plus reassignment from the right-click menu.',
         disintegration:
           'Disintegrated spheroids: the dense core is drawn green. The outside-core fraction and the Disintegration Index are computed at export time.',
+      },
+    },
+
+    kymographs: {
+      title: 'Kymograph editor',
+      description:
+        'Every tracked microtubule (one trackId) has one kymograph: one row for every frame of the video, sampled along the microtubule. In the kymograph editor you correct what KymoButler detected, draw what it missed and save the result; the export then measures what you saved.',
+      opening: 'Opening it',
+      openingList: {
+        projectPage:
+          'From the project page: switch to Kymographs and click a card.',
+        videoEditor:
+          'From the video editor (video mode, microtubule project): the Kymographs button opens the selected microtubule when it is tracked, otherwise the first one. Video editor in the kymograph editor goes back to the frame of the row you last pointed at, otherwise to the microtubule’s first frame.',
+        contextMenu: 'Right-click a polyline and choose Show kymograph.',
+        untracked:
+          'A polyline without a track opens read-only: you can view its kymograph and its detection, but its trajectories cannot be saved. If it has a track by the time the editor opens, the editor opens that track instead.',
+        precomputed:
+          'Kymographs are computed in the background once a video is tracked, so a microtubule usually opens with its kymograph at once. When it is not ready yet, the editor shows the microtubule’s thumbnail, enlarged, with Computing kymograph… until the full kymograph arrives. At Line width 1, the default, the microtubules just before and after the one open are loaded ahead, so previous / next shows them at once.',
+      },
+      editing: 'Editing trajectories',
+      editingList: {
+        tools:
+          'Tools are on the rail at the left of the kymograph, as in the video editor: V selects, P draws (click to add points, double-click or Enter to finish, Esc to cancel; start on an end of the selected trajectory to extend it from there), S splits a trajectory as Slice does in the video editor (click the trajectory, then two points of a line across it; Esc steps back), J merges two trajectories, D deletes the trajectory you click. Tab and Shift+Tab walk the tools while the focus is on the page, the kymograph or the rail (elsewhere Tab moves the focus as usual), and do nothing in the middle of drawing, merging or cutting; clicking the active tool again goes back to Select. (Until December 2026 D drew and M merged.)',
+        vertices:
+          'Drag a vertex of the selected trajectory to move it and right-click it to delete it; Shift-click a segment of the selected trajectory to insert one.',
+        firstEdit:
+          'The first edit of a detected trajectory turns it into anchor points (Ramer–Douglas–Peucker, 0.5 column tolerance) and marks it edited (long dashes); a trajectory you draw is manual (short dashes); detected trajectories stay solid.',
+        rules:
+          'Along a trajectory every point is on a later frame than the one before it, points stay on the kymograph, and a trajectory keeps at least 2 points.',
+        splitMerge:
+          'Merge joins two trajectories at the points you click, in either order: the earlier one up to its point, then the later one from its point on, so no frame ever holds two points.',
+        redetect:
+          'Re-detect replaces every trajectory after a confirmation, as one step you can undo. Min. intensity in the editor applies only when you Re-detect.',
+        metrics:
+          'The table measures your trajectories with the same code as detected ones (2.5-frame smoothing, a pause is at most 0.10 columns per frame, a run lasts at least 6 frames) after filling every frame between your points by linear interpolation. It uses the editor’s line width, reduction and intensity width. Velocity CSV downloads these numbers; while the table says Updating… it is greyed out until your trajectories have been measured again. The Edge column shows ← → ↔ when a trajectory reaches the left or right end of the kymograph and ↑ ↓ ↕ when it reaches the first or last frame (within 5 frames): its run is then cut short by the field of view or by the recording.',
+        display:
+          'Display, in the sidebar, works as in the video editor: Smooth image, a histogram with Auto, Min and Max, Brightness, Contrast and Reset. The kymograph is drawn in your browser from its raw intensities, in the channel’s colour. This browser remembers Min, Max, Brightness and Contrast per user, video and channel, apart from the video editor’s, and Smooth image for every kymograph; until you change them, Min and Max span the kymograph’s intensities from the dimmest to the brightest, as in the video editor. If the server sends no raw intensities, Min and Max are not offered and Brightness, Contrast and Smooth image act on the server’s image.',
+        hide: 'The eye on the rail and in the Trajectories section (key T) hides the trajectories so that you see the kymograph under them; the bands of changed frames stay. Choosing a tool shows them again; Delete, Undo and Redo wait while they are hidden, since they would change lines you cannot see. This browser remembers the choice.',
+      },
+      shortcutGroups: {
+        tools: 'Tools',
+        actions: 'Editing',
+        view: 'View',
+        navigation: 'Navigation',
+      },
+      shortcutsList: {
+        select: 'Select',
+        draw: 'Draw or extend a trajectory',
+        split: 'Split',
+        merge: 'Merge',
+        deleteTrajectory: 'Delete the selected trajectory',
+        undo: 'Undo',
+        redo: 'Redo',
+        save: 'Save',
+        finish: 'Finish drawing',
+        cancel: 'Cancel drawing, merging or cutting',
+        deleteTool: 'Delete tool',
+        cycleTools: 'Next / previous tool',
+        zoom: 'Zoom in / out, fit',
+        toggleTrajectories: 'Show or hide the trajectories',
+        help: 'Keyboard shortcuts',
+        prevNext: 'Previous / next microtubule',
+      },
+      saving: 'Saving and sharing',
+      savingList: {
+        perChannel:
+          'Trajectories are saved per video, microtubule and channel.',
+        shared:
+          'A saved set belongs to the project: the owner and every collaborator who accepted the share see and edit the same set.',
+        inFlight:
+          'A save stores the state you saved. An edit or undo made while it runs stays unsaved, and a second save waits for the first.',
+        conflict:
+          'If someone else saved the same kymograph after you opened it, or the microtubule changed in the video, your save or Accept is refused and you are offered a reload; nothing is overwritten.',
+        unsaved:
+          'Switching microtubule, channel or page with unsaved edits asks first: Save and continue, Discard changes or Cancel; closing the tab asks too, also while a save has not reached the server yet.',
+        revert:
+          'Revert to automatic deletes the saved set; the kymograph goes back to automatic detection.',
+      },
+      reviewNote: 'When the segmentation changes',
+      reviewNoteText:
+        'Every tracking run gives every microtubule a new trackId, and a run can repeat itself later; each time, saved edits follow the microtubule whose polylines are identical in at least 90% of the frames. If its geometry changed on some frames (frames where it was absent count too), the set is marked Needs review, the changed frames are highlighted and the columns are rescaled when its length changed; Accept (or saving) confirms it. Without a match the edits move to Orphaned edits, where you attach them to a microtubule or delete them. If their microtubule comes back later (its polylines restored), it cannot be saved on that channel until you attach them to it or delete them. While the video is being segmented or tracked, edits whose microtubule is gone for the moment are listed there too: they can be attached only once that has finished, and usually find their microtubule again by themselves. Edits listed under Orphaned edits are never exported.',
+      projectPage: 'Kymographs on the project page',
+      projectPageText:
+        'Microtubule projects with at least one tracked video show a Frames / Kymographs switch. The choice is kept in the address and remembered per project in this browser. Each video has a section with its frame, microtubule, edited and needs-review counts and one card per microtubule, 30 at a time (Show more adds the next 30); the channel is chosen once for the whole project. The microtubules of a video are loaded when its section comes near the screen, one video at a time; until then grey placeholder cards hold its place. Thumbnails are rendered in the background the first time they are needed and appear without a reload; saved trajectories are drawn on them.',
+      export: 'Export',
+      exportList: {
+        allTracks:
+          'The export includes every tracked microtubule, up to 300 per video (untracked videos: the polylines of the first frame that has any, up to 60).',
+        savedSets:
+          'A saved set (also one that needs review) is exported as saved; the 0.01 µm/s velocity cut-off and the intensity floor apply only to automatic detection. Orphaned edits are not exported, and neither are edits whose microtubule is not in the current segmentation (a video that is being segmented or tracked again).',
+        retrack:
+          'If a video is re-tracked while the export runs, the microtubules that changed identity are missing from it, saved edits included: export again.',
+        measurement:
+          'The export measures every trajectory, saved or detected, at intensity width 5 with the dialog’s line width and reduction; the editor’s table uses the editor’s settings.',
+        setChannels:
+          'A channel exported only because a set was saved on it lists only the microtubules that have a set there.',
+        columns:
+          'New columns: trackId, source (auto, edited, manual) and set_status (auto, saved, needs_review); start_frame and end_frame are real frame numbers counted from 0.',
+        frameSelection:
+          'For tracked videos a frame selection only decides which videos are exported; their kymographs always use every frame. Intensity profiles keep the selection.',
+        snr: 'SNR is now read along each trajectory at its own sub-pixel column, for detected and saved trajectories alike, so it is not comparable with exports made before this change.',
       },
     },
 
@@ -2170,6 +2424,8 @@ export default {
       title: 'Export',
       description:
         'Exports run in the background and download themselves when finished. One export at a time per user; the result is a single ZIP.',
+      trackingWait:
+        'Microtubule and filopodia videos are tracked across frames once their last frame is segmented, which takes minutes for a long video. Once any of its frames has been segmented, an export that covers the video waits until its tracking has finished, and its progress line says so; after two hours it stops and asks you to export again. The project page lists these videos while they wait. A video whose tracking failed is exported without track IDs (and, for microtubules, growth rates), and the export says so.',
       packageContents: 'What is in the package',
       contents: {
         originalImages: {
@@ -2216,7 +2472,7 @@ export default {
         sperm:
           'Sperm Metrics — head, midpiece, tail and total length, one row per cell. Each image is converted by its own pixel size (shown in the Pixel Size column): the one in an Olympus cellSens JPEG or TIFF is read at upload, and the value entered at export covers images without one',
         microtubules:
-          'Microtubule Metrics + Channel Totals — length and per-channel intensity, one row per frame, filament and channel',
+          'Microtubule Metrics + Channel Totals + Track Growth — length, per-channel intensity and, in videos, the change since the previous observation of the same microtubule (px/frame and µm/min), one row per frame, filament and channel; Track Growth gives each tracked microtubule its growth rate, a line fitted to its length over time (µm/min, with R² and a robust estimate)',
         microcapsule:
           'Microcapsule Metrics + Summary — one row per complete capsule; border-cut capsules are excluded',
         neurite:
@@ -2238,6 +2494,9 @@ export default {
       exportNote: 'A failed stage does not fail the export.',
       exportNoteText:
         'Optional stages degrade to a warning and the rest of the package is still produced. For microtubule intensity a degraded run is also recorded in the package itself, in metrics_status.json and at the top of the metrics guide — so check those before relying on a sheet.',
+      flatFieldNote: 'Intensities corrected for uneven illumination',
+      flatFieldNoteText:
+        'When a video was uploaded with a fluorescent-solution reference, signalMinusBackground in Microtubule Metrics and intensity_minus_background in the kymograph trajectory and segment sheets are divided by the measured illumination. The column flatFieldProfile (flat_field_profile in the kymograph sheets) names the profile used and is empty where nothing was corrected. Raw band and background values are never changed.',
     },
 
     // Automated Essays
@@ -2250,32 +2509,47 @@ export default {
         step1: 'Open Automated Essays from the menu under your profile picture',
         step2:
           'Drag the folder of .nd2 files onto the page, or use the Select folder button',
+        channels:
+          'If the folder raises questions about its channels, a dialog asks them right after the upload; nothing runs until you answer. A folder that asks nothing starts at once. When the server cannot read the channels yet, the job’s card says so, and the run starts by itself, or the card offers its questions, once it can',
         step3:
           'Wait — jobs run one at a time and the list refreshes itself while anything is running',
         step4:
-          'Download the ZIP, or use Run again to reprocess the same files without uploading them a second time',
+          'Download the ZIP, or use Run again to reprocess the same files without uploading them a second time. Run again reads the folder first, with the answers the job already has; it runs at once when nothing more is asked, and otherwise asks on the job’s card, saying why when the earlier answers no longer fit',
       },
       results: 'What you get back',
       resultsList: {
-        csv: 'results.csv — one row per microtubule, with its length, the intensity along it and its background. When the fluorescence channel is a short time series, each microtubule has one row per frame (column tirf_frame)',
+        csv: 'results.csv — one row per microtubule of the main channel, with its length, the intensity along it and its background. When the fluorescence channel is a short time series, each microtubule has one row per frame (column tirf_frame). Columns 34–36 name the channel the intensities were read from, its solution channel and the file of that channel',
         failures:
           'failures.csv — every well or position that could not be produced, and why. It is always written, even when empty',
         focus:
           'focus_qc.csv — one row per position with an out-of-focus score for the segmented and the measured channel. results.csv carries the same verdict per filament',
         overlays:
-          'Two overlay images per position: one checking the segmentation against its own input, one checking the measured band against the signal',
+          'Overlay images per position: one checking the segmentation against its own input, and one per measured channel checking the measured band against the signal',
         annotations:
           'A JSON file per position with the traced centerlines and their lengths',
+        perChannel:
+          'results_<KEY>.csv — one more table for every further measured channel, for example results_TIRF_640.csv for TIRF 640, with the same rows in the same order as results.csv. Each channel is read along the same traced filaments and takes the solution channel of its own wavelength; focus_qc_<KEY>.csv holds its focus scores',
+        wells:
+          'wells.csv — one row per recording of each well: its files, positions and frames, a channel it lacks, and why it was not measured when it was not',
+        runSettings:
+          'run_settings.json — what decided the run: the role of each channel and who set it, which table holds which channel, and every notice shown on the card',
       },
       focusNote: 'The out-of-focus flag is advisory — nothing is discarded.',
       focusNoteText:
         'It measures how much of a frame is occupied by structure standing clear of the noise, so a densely covered field can still pass while defocused; it errs towards keeping data, not towards throwing it away. Its thresholds were fitted on one acquisition, so a different exposure or camera is reported as out_of_calibration in the reason column — that is a note about the threshold, not about your frame.',
       channelNote: 'IRM is segmented, fluorescence is measured.',
       channelNoteText:
-        'The model was trained on IRM, so the filaments are traced there and the fluorescence channel is only read along those traces. A well with no IRM channel is reported as a failure rather than segmented from something else. A well may be one file holding all three channels, or one file per channel — those are paired by the well name in the file names.',
+        'The model was trained on IRM, so the filaments are traced there and every fluorescence channel is read along those traces. What a channel is for comes from its name, checked against the optical configuration and light path of the microscope; the order of channels and files decides nothing. When that does not settle everything, the page asks right after the upload, before anything runs: the role of a channel (a name such as New, or TIRF 488 recorded on the IRM light path), which channel goes into results.csv, which solution channel belongs to a measured channel, which recording of a well recorded twice counts, and whether a well that lacks a channel is measured. Where a run has a default of its own (the lowest wavelength for results.csv, no solution channel), it is preselected and marked as a suggestion. The answers are kept with the job and every rerun uses them as long as the folder still takes them; Answer later keeps the job waiting. A well without its IRM channel or without the main channel can only be left out, since nothing of it could be measured: the page offers only that, and the card of the run names every well an answer left out. A run nobody asked, such as one whose upload options named the channels, reports such a well as not measured rather than segmenting it from something else. A well may be one file holding every channel, or one file per channel — those are paired by the well name in the file names.',
+      mainChannelNote:
+        'With several fluorescence channels, you choose the one in results.csv.',
+      mainChannelNoteText:
+        'Every fluorescence channel is measured, each into its own table. results.csv, the table existing scripts read, holds the channel you choose after the upload; the lowest wavelength (TIRF 488 before TIRF 640) is preselected, and the run card says which channel it is. A measured channel gets a solution channel of another wavelength only by your answer: when the folder has solution channels but none of its wavelength, the page asks which one belongs to it, none suggested. Without one its solution column stays empty, and the card says so.',
       retentionNote: 'Uploads are cleaned up, results are not.',
       retentionNoteText:
-        'Input files are removed once a run finishes cleanly, and kept for a week if it did not — which is exactly the run you may want to repeat. The result stays until you delete the job.',
+        'Input files are kept for 30 days after every run, so any run can be repeated without uploading again. A run keeps them until you delete it when it left a recorded channel unmeasured, stopped because a channel has no role, or did not measure a well, whatever the reason. The result stays until you delete the job. A job waiting for answers about its channels keeps its files for the same 30 days, counted from the upload or the last answer; left unanswered, it expires and the folder has to be uploaded again.',
+      flatFieldNote: 'Uneven illumination is corrected by default.',
+      flatFieldNoteText:
+        'A TIRF field is dimmer at its edges, so the run measures the illumination from its own solution channel and divides signal_minus_background and net_mean_intensity by it; column flat_field_profile names the profile, and every other column stays raw. A channel without a usable solution channel is left uncorrected and the run card says so. Turn off Correct uneven illumination on the upload page to get plain differences; Run again keeps the choice.',
     },
 
     // Segmenter
@@ -2420,7 +2694,7 @@ export default {
         lostEdits: {
           symptom: 'Edits disappeared',
           cause:
-            'Resegmenting replaces the frame’s segmentation, and clicking a breadcrumb navigates before the background save necessarily finishes. Press Ctrl+S before leaving.',
+            'Moving to another frame or image does not save, and resegmenting replaces the frame’s segmentation. Press Ctrl+S before you move on. If a save was refused because the frame changed on the server, reload the frame and redo the edit.',
         },
       },
       helpNote: 'Still stuck?',
@@ -2709,6 +2983,8 @@ export default {
 
   // Context menu
   contextMenu: {
+    propagateToImages: 'Propagate to other images…',
+    propagateSelectedToImages: 'Propagate {{count}} selected to other images…',
     propagateSelectedTracks: 'Propagate selected microtubules ({{count}})',
     confirmPropagateSelected: 'Propagate {{count}} selected microtubules?',
     propagateSelectedDescription:
@@ -2900,7 +3176,7 @@ export default {
     },
 
     sharedWithYou: 'Shared with you',
-    sharedBy: 'Shared by: {{email}}',
+    sharedBy: 'Shared by:',
     sharedProjects: 'Shared projects',
     noSharedProjects: 'No projects have been shared with you',
     removeFromShared: 'Remove from shared',
@@ -2944,6 +3220,50 @@ export default {
       exportUnavailable: 'Export Unavailable',
       loading: 'Loading...',
     },
+  },
+  filopodiaTracks: {
+    title: 'Tracks',
+    resetHint: 'Reset the track view',
+    trails: 'Trails',
+    tail: 'Frames back',
+    head: 'Frames ahead',
+    width: 'Trail width',
+    hideEnded: 'Hide trails of ended tracks',
+    anchor: 'Follow',
+    anchorTip: 'Tip',
+    anchorMiddle: 'Middle',
+    numbers: 'Track numbers',
+    fill: 'Outline fill',
+    colorBy: 'Colour by',
+    colorTrack: 'Track',
+    colorLength: 'Length',
+    colorDuration: 'Duration',
+    frames: '{{count}} fr.',
+    minFrames: 'Shortest track (frames)',
+    onlySelected: 'Only the selected track',
+    loadFailed: 'The tracks could not be loaded.',
+    refreshFailed:
+      'The tracks could not be read again. Shown is their last known state.',
+    empty:
+      'No tracks yet. They appear once every frame is segmented and the video has been tracked.',
+    sort: 'Sort by',
+    sortNumber: 'Number',
+    sortStart: 'First frame',
+    sortDuration: 'Duration',
+    sortLength: 'Mean length',
+    rowHint:
+      '{{id}}, frames {{from}}–{{to}}. Click to select, click its timeline to go to that frame.',
+    untracked: '{{count}} outlines in this video have no track.',
+    selected: 'Track {{number}}',
+    goFirst: 'Go to its first frame',
+    goLast: 'Go to its last frame',
+    deselect: 'Deselect',
+    detailFrames: 'Frames',
+    detailMissing: 'Missing frames',
+    detailLength: 'Mean length (min–max)',
+    detailNow: 'Length on this frame',
+    estimate:
+      'Lengths are estimated from the saved outlines for viewing. Use the export for measurements.',
   },
   microtubule: {
     instancePanel: 'Microtubule Instances',
@@ -3039,25 +3359,15 @@ export default {
     kymograph: {
       title: 'Kymograph',
       sourceChannel: 'Source channel',
-      tracked: '🔗 Tracked across frames',
-      untracked: '⚠ Static line (no tracking)',
       computing: 'Computing kymograph…',
       downloadPng: 'PNG',
-      downloadCsv: 'CSV',
       showKymograph: 'Show kymograph',
       axisTime: 'Time (frames)',
       axisAlong: 'Along microtubule (px) →',
       zoomIn: 'Zoom in',
       zoomOut: 'Zoom out',
       fit: 'Fit to view',
-      zoomHint: 'drag to pan · scroll to zoom',
       empty: 'Kymograph could not be computed.',
-      velocityAnalysis: 'Velocity analysis',
-      velocityHint:
-        'Finds moving particles and their velocities. It re-reads every frame, so it roughly doubles the wait.',
-      velocityIdle:
-        'Velocity analysis is off — the kymograph loads faster without it.',
-      analyseVelocities: 'Analyse velocities',
       velocityComputing: 'Analysing velocities…',
       widthLabel: 'Intensity width',
       widthHint:
@@ -3087,6 +3397,13 @@ export default {
         right: 'Reaches the right end (continues off the microtubule)',
         both: 'Reaches both ends',
         none: 'Stays within the microtubule',
+      },
+      timeEdge: {
+        first:
+          'Reaches the first frame (may have started before the recording)',
+        last: 'Reaches the last frame (may continue after the recording)',
+        both: 'Reaches the first and the last frame',
+        none: 'Starts and ends within the recording',
       },
       noBlobs: 'No moving particles detected',
       velocityFailed: 'Velocity detection failed.',
@@ -3172,9 +3489,15 @@ export default {
   automatedEssays: {
     rerun: 'Run again',
     rerunHint:
-      'Run this folder again using the files already on the server — no re-upload needed.',
+      'Run this folder again using the files already on the server — no re-upload needed. Uploaded files are kept for 30 days after a run, and for as long as a recorded channel or a well has not been measured, or a channel has no role.',
     rerunStarted: 'The run has been queued again.',
     rerunFailed: 'Could not start the run again.',
+    rerunNotMeasurable:
+      'This folder cannot be measured, so nothing was run; its card says why.',
+    rerunUnavailable:
+      'The analysis service could not read the folder right now, so nothing was started and the run is unchanged. Try again later.',
+    rerunInputGone:
+      'The uploaded files are no longer stored, so this folder cannot be run again. Upload it again to measure it.',
     rerunConfirm:
       'Run this folder again? It uses the files already stored on the server.',
     rerunConfirmReplace:
@@ -3190,6 +3513,9 @@ export default {
     filesSelected: '{{count}} .nd2 file(s) selected',
     clear: 'Clear',
     uploadAndProcess: 'Upload & process',
+    flatField: 'Correct uneven illumination (flat field)',
+    flatFieldHint:
+      "Measures how brightly each point of the field is lit from the channel's own solution fields and divides the background-subtracted intensities by it, so a microtubule in a corner reads like one in the centre. Raw intensity columns stay as recorded; a channel without solution fields is not corrected.",
     uploading: 'Uploading… {{percent}}%',
     jobStarted: 'Upload complete — processing started',
     uploadFailed: 'Upload failed',
@@ -3206,14 +3532,448 @@ export default {
       'The shared GPU was busy for the whole wait, so this ran on the CPU and took longer. Nothing is wrong — no need to report it.',
     download: 'Download',
     delete: 'Delete',
+    deleteConfirm:
+      'Delete this run and its uploaded files? This cannot be undone.',
+    deleteConfirmKept:
+      'The run left a recorded channel or a well unmeasured, and these files are its only copy.',
+    deleteConfirmZip:
+      'The result zip is deleted too; download it first if you want to keep it.',
     deleteFailed: 'Could not delete the run',
     noNd2Found: 'No .nd2 well recordings found in that folder',
     someIgnored: 'Using {{kept}} of {{total}} files (only .nd2 is processed)',
+    tooManyFiles:
+      '{{count}} files selected, but at most {{max}} can be uploaded at once. Upload the folder in parts.',
+    answerChannels: 'Answer',
+    awaitingChannels:
+      'This folder needs answers about its channels before it can be measured. Nothing runs until you answer.',
+    stoppedForChannels:
+      'This run stopped because the folder needs answers about its channels. Answer them to run it; the uploaded files are still stored.',
+    channelsAsked:
+      'Upload complete — answer the questions about the folder’s channels to start the run.',
+    notMeasurable:
+      'Upload complete, but this folder cannot be measured; its card says why.',
+    channelsPending:
+      'Upload complete — the server could not read the folder’s channels yet. It keeps trying, then starts the run by itself or asks you on the job’s card.',
+    awaitingChannelsPending:
+      'Waiting until the server can read the folder’s channels. The run then starts by itself, or you are asked here.',
+    channelsChanged:
+      'The questions about this folder have changed since its last run (the analysis was updated). Answer the new questions to run it again; nothing runs until you do.',
+    rerunChannelsAsked:
+      'Nothing was started: the folder now asks questions about its channels. Answer them to run it again.',
+    notice: {
+      unmeasured:
+        '{{channel}} was recorded but not measured. The raw files stay until you delete the run.',
+      noSolution:
+        'No solution channel for {{channel}}: the solution column is empty, so its intensities cannot be corrected for uneven illumination.',
+      focusUncalibrated:
+        '{{channel}}: the focus check is not calibrated for this channel, scores only.',
+      saturated:
+        '{{channel}}: {{p}} % of pixels under microtubules are saturated.',
+      noMicrotubules: 'Wells without microtubules ({{count}}): {{wells}}.',
+      layoutRefused:
+        'Channels without a role ({{count}}): {{channels}}. They need one before this folder can be measured. Nothing was measured; the raw files are kept.',
+      mainChannel:
+        'results.csv holds {{channel}} ({{rule}}). Every other measured channel has its own table.',
+      wellsNotMeasured:
+        'Not measured, {{reason}}: {{wells}}. The raw files stay until you delete the run.',
+      flatField:
+        '{{channel}}: intensities corrected for uneven illumination from {{solution}} ({{count}} field(s), corners at {{corner}} % of the centre, profile {{profile}}).',
+      flatNotApplied:
+        '{{channel}}: intensities not corrected for uneven illumination, {{reason}}.',
+      wellsSkipped: 'Wells left out as you answered ({{count}}): {{wells}}.',
+      answerNoLongerApplies:
+        'An earlier answer was not used, because the folder no longer asks it: {{reason}}.',
+    },
+    noticeRule: {
+      lowestWavelength: 'lowest wavelength, chosen without asking',
+      answer: 'your choice',
+      memory: 'remembered from an earlier folder',
+      onlyMeasurable: 'the only measured channel the measured wells have',
+    },
+    wellReason: {
+      recordedTwice: 'recorded twice and nobody chose which recording counts',
+      missingPart: 'without {{channels}}, which the other wells have',
+      filesDoNotFit:
+        'the files do not fit together into one recording, or show other positions or another frame size',
+      untimed:
+        'recorded more than once, and the files cannot be paired by acquisition time (no usable time in {{files}})',
+      framesDiffer: 'the measured channels hold different numbers of frames',
+      unreadable:
+        'a file could not be read, or the files do not show the same fields',
+      segmentationFailed: 'segmentation failed at every position',
+      other: 'for another reason',
+    },
+    flatReason: {
+      noSolution: 'there is no solution channel',
+      weakSolution:
+        'the solution fields are too dim for a reliable profile: a small error in the camera offset would distort it',
+      badFit: 'the solution fields give no usable illumination profile',
+      notSmooth:
+        'the solution fields are not smooth (a bubble, an edge or debris)',
+      saturated: 'the solution fields are saturated (overexposed)',
+      offsetMismatch:
+        'the solution fields were recorded with another camera setting',
+      otherLine:
+        'the solution channel chosen for it does not name the same laser line',
+      other: 'the solution fields could not be used',
+    },
+    answerReason: {
+      roleByRule:
+        'the role of {{target}}, answered “{{answer}}”; the rules now settle it',
+      oneMainChannel:
+        'the main channel, answered “{{answer}}”; {{main}} is now the only measured channel a measured well has',
+      partnerByRule:
+        'the solution channel of {{target}}, answered “{{answer}}”; the rules now pair it with {{solution}}',
+      noPartner:
+        'the solution channel of {{target}}, answered “{{answer}}”; the rules now give it none',
+      notMeasured:
+        'the solution channel of {{target}}, answered “{{answer}}”; {{target}} is no longer measured',
+      wellComplete:
+        'well {{target}}, answered “{{answer}}”; it no longer lacks a channel the run reads, so it is not left out',
+      wellRefused:
+        'well {{target}}, answered “{{answer}}”; the well cannot be measured (see the line on wells not measured)',
+      notAsked: '{{question}} {{target}}, answered “{{answer}}”',
+    },
+    channels: {
+      title: 'Channels of {{name}}',
+      titleUnnamed: 'Channels of the uploaded folder',
+      intro:
+        'Answer these questions about the folder’s channels. The run starts once nothing is left to ask; until then nothing is measured.',
+      nextRound:
+        'Your answers settled the previous questions; these follow from them.',
+      loading: 'Reading the folder…',
+      colChannel: 'Channel',
+      colRole: 'Role',
+      roleOpen: 'to be answered',
+      role: {
+        trace: 'trace (the microtubules are found on it)',
+        measure: 'measure (intensity under the microtubules)',
+        solution: 'solution (signal in the solution)',
+        skip: 'skip (not used)',
+      },
+      by: {
+        rule: 'from its name',
+        user: 'your answer',
+        memory: 'remembered',
+        default: 'default',
+      },
+      reason: {
+        unknown: 'its name does not say what it is',
+        two_roles: 'its name names more than one role',
+        conflict_config: 'its name and its optical configuration disagree',
+        conflict_light: 'its name and its light path disagree',
+        conflict_wavelength: 'its name and its excitation wavelength disagree',
+        two_trace: 'more than one channel looks like the trace channel',
+        no_trace: 'no channel was recognised as the trace channel',
+        twice_in_file:
+          'it is recorded twice in one file, so it can only be skipped',
+        only_refused_wells:
+          'only wells whose files cannot be read or do not make one recording have it, so no well the run measures has it and it can only be skipped',
+        other: 'its role is not clear',
+      },
+      q1: 'What is {{name}}?',
+      q2: 'Which channel goes into results.csv? Every other measured channel gets a table of its own.',
+      q3: 'Which solution channel belongs to {{channel}}?',
+      q3None: 'none (the solution column stays empty)',
+      q5: 'Well {{well}} was recorded more than once. Which recording counts?',
+      q5Recording: 'recording {{n}}',
+      q5Both: 'both',
+      q5Detail: '{{time}} · positions: {{positions}} · {{files}}',
+      timeUnknown: 'time not recorded',
+      q6: 'Well {{well}} lacks {{channels}}.',
+      q6Measure: 'measure what it has',
+      q6Skip: 'leave the well unmeasured',
+      q6TraceMissing:
+        'Without a channel to find the microtubules on, the well can only be left unmeasured.',
+      q6MainMissing:
+        'Without {{channel}}, the main channel (the one in results.csv), the well can only be left unmeasured.',
+      allWells: 'All {{count}} wells:',
+      suggested: {
+        lowestWavelength: 'suggested: the lowest wavelength',
+        noSolution: 'suggested: no solution channel',
+        other: 'suggested',
+      },
+      submit: 'Submit answers',
+      later: 'Answer later',
+      started: 'Answers saved — the run has started.',
+      invalid: 'These answers do not fit this folder:',
+      failed: 'The answers could not be saved. Try again.',
+      unavailable:
+        'The folder cannot be read right now. Try again later; the job keeps waiting.',
+      inputGone:
+        'The uploaded files are no longer stored, so these questions cannot be answered.',
+      changed:
+        'This job has changed in the meantime. Close this window and open it again.',
+      questionsChanged:
+        'The questions about this folder have changed since they were asked (the analysis was updated). Please answer the new ones:',
+      nothingToAsk:
+        'The run stopped for questions about the channels, but the folder, read again, raises none. Run it again: the run reads the folder afresh.',
+      answersIgnored:
+        'The analysis service took the run without your answers (it is older than the channel questions), so the job is marked failed. Run it again once the service has been updated.',
+      startedNoQuestions:
+        'The server has read the folder’s channels: nothing needs answering, and the run has started.',
+    },
+    error: {
+      emptyOutput:
+        'The run finished with nothing measured in results.csv, so nothing was packaged. Run it again — the uploaded files are still stored.',
+      channelsExpired:
+        'Nobody answered the questions about this folder’s channels before its uploaded files expired, so they were removed. Upload the folder again to measure it.',
+      channelsUnread:
+        'The server could not read this folder’s channels for 6 hours, so nothing was run. Use Run again to try once more; the uploaded files are still stored.',
+      answersIgnored:
+        'The analysis service took this run without your answers about the channels (it is older than the questions), so its result is not used. Run it again once the service has been updated.',
+    },
     status: {
       queued: 'Queued',
       running: 'Processing',
       completed: 'Completed',
       failed: 'Failed',
+      awaiting_channels: 'Needs answers',
+      readingChannels: 'Reading channels',
+    },
+  },
+  kymographEditor: {
+    openFromVideoEditor: 'Kymographs',
+    viewer: {
+      panHint:
+        'Scroll to zoom · drag empty space (Select tool) or middle-drag to pan',
+    },
+    source: {
+      auto: 'Auto',
+      edited: 'Edited',
+      manual: 'Manual',
+    },
+    overlay: {
+      trajectoryTitle: 'Trajectory {{n}} ({{source}})',
+      changedFrame: 'The microtubule changed on this frame',
+      extendFromEnd: 'Click to extend the trajectory from this end',
+    },
+    metrics: {
+      title: 'Metrics',
+      colSource: 'Source',
+      pending: 'Updating…',
+      unmeasured: 'Not measured: fewer than 2 points lie on current frames.',
+      empty: 'No trajectories on this kymograph.',
+    },
+    trackList: {
+      empty:
+        'This video has no tracked microtubules. Use "Show kymograph" on a polyline in the video editor to view an untracked one.',
+      edited: 'Edited',
+      needsReview: 'Needs review',
+      frames: 'Frames {{first}}–{{last}}',
+      untracked: 'Untracked polyline · frame {{frame}}',
+      untrackedNoFrame: 'Untracked polyline',
+      orphansTitle: 'Orphaned edits',
+      orphansHint:
+        'These saved trajectories lost their microtubule when the video was re-tracked. Attach them to the open microtubule or delete them. They are not exported.',
+      orphanSummary:
+        '{{channel}} · trajectories: {{count}} · from frame {{frame}}',
+      orphanSummaryFrameDeleted:
+        '{{channel}} · trajectories: {{count}} · from a deleted frame',
+      attachHere: 'Attach to {{label}}',
+      attachBlocked: '{{label}} already has saved trajectories on {{channel}}',
+      attachDirty: 'Save or undo your changes first',
+      attachPending:
+        'The video is still being segmented or tracked. These trajectories may return to their microtubule by themselves. They can be attached once that has finished; reload this page then.',
+      delete: 'Delete',
+      confirmDeleteTitle: 'Delete these orphaned trajectories?',
+      confirmDeleteBody:
+        'They are removed for everyone in this project. This cannot be undone.',
+    },
+    unsaved: {
+      title: 'Save trajectory changes?',
+      description:
+        'The trajectories on this kymograph have unsaved changes. If you continue without saving, they will be lost.',
+      saveAndContinue: 'Save and continue',
+      discard: 'Discard changes',
+    },
+    conflict: {
+      title: 'Someone else changed these trajectories',
+      body: 'Another user saved this kymograph after you opened it. Reload to see their version; your unsaved changes here will be discarded.',
+      geometryTitle: 'The microtubule changed in the video',
+      geometryBody:
+        'The microtubule changed in the video after this kymograph was loaded. Reload to see the current kymograph; your unsaved changes here will be discarded.',
+      keepEditing: 'Keep editing',
+      reload: 'Reload',
+      leftBehind:
+        'The last trajectory change you made before leaving that kymograph could not be stored.',
+      existsTitle: 'This microtubule already has saved trajectories',
+      existsBody:
+        'Attach the orphaned trajectories to a microtubule that has none on this channel, or delete one of the sets first.',
+      orphanTitle: 'These orphaned trajectories have changed',
+      orphanBody:
+        'Someone changed or deleted them after this page listed them, or they returned to their microtubule. Reload the list to see them as they are now; the kymograph open here keeps its changes.',
+      orphanHoldsTrack:
+        'Earlier edits of this microtubule on this channel are under Orphaned edits. Attach them here (undo your changes first) or delete them, then try again. Your unsaved changes are kept.',
+      orphanedMeanwhile:
+        'Not accepted: no microtubule in the video matches these trajectories any more, so they have moved to Orphaned edits. Attach them to a microtubule there, or delete them.',
+    },
+    shortcuts: {
+      categories: {
+        tools: 'Tools',
+        edit: 'Editing',
+        view: 'View',
+        navigation: 'Navigation',
+      },
+      select: 'Select trajectories and vertices',
+      draw: 'Draw a trajectory: click to add points, double-click or Enter to finish. Start on an end of the selected trajectory to extend it',
+      split: 'Split: click a trajectory, then two points of a line across it',
+      merge: 'Merge: click a point on one trajectory, then on another',
+      deleteTrajectory: 'Delete the selected trajectory',
+      deleteVertex: 'Delete a vertex',
+      insertVertex: 'Insert a vertex on the selected trajectory',
+      undo: 'Undo',
+      redo: 'Redo',
+      save: 'Save',
+      prevTrack: 'Previous microtubule',
+      nextTrack: 'Next microtubule',
+      finishDraft: 'Finish the trajectory or extension being drawn',
+      cancel: 'Cancel drawing, merging or cutting',
+      rightClickVertex: 'Right-click a vertex',
+      shiftClickSegment: 'Shift+click a segment',
+      deleteTool: 'Delete tool: click a trajectory to delete it',
+      cycleTools: 'Next tool',
+      cycleToolsBack: 'Previous tool',
+      zoomIn: 'Zoom in',
+      zoomOut: 'Zoom out',
+      fit: 'Fit to view',
+      toggleTrajectories: 'Show or hide the trajectories',
+      help: 'Show the keyboard shortcuts',
+      footerNote:
+        'These shortcuts work in the kymograph editor when you are not typing in a field or choosing from an open list.',
+    },
+    rail: {
+      select: 'Select',
+      draw: 'Draw trajectory',
+      split: 'Split',
+      merge: 'Merge',
+      delete: 'Delete trajectory',
+    },
+    sidebar: {
+      trajectories: 'Trajectories',
+    },
+    trajectories: {
+      hide: 'Hide trajectories',
+      show: 'Show trajectories',
+      hiddenNote:
+        'The trajectories are hidden. Press {{key}} or the eye to show them; choosing a tool shows them too. Delete, Undo and Redo wait until then.',
+      historyHidden: 'Show the trajectories to undo or redo',
+    },
+    display: {
+      autoHint:
+        "Fit Min and Max to this kymograph, like ImageJ's Auto. Press again to saturate more.",
+      windowUnavailable:
+        'Min and Max need the raw intensities of the kymograph, which this server does not send yet. Brightness and Contrast still apply.',
+      windowFailed:
+        'The raw intensities of this kymograph could not be read, so Min and Max are not available. Brightness and Contrast still apply.',
+    },
+    modeInstructions: {
+      select: {
+        select: 'Click a trajectory to select it; drag its points to move them',
+        vertices:
+          'Shift-click the selected trajectory to add a point; right-click a point to delete it',
+      },
+      draw: {
+        start: 'Click to place the first point',
+        extend:
+          'Or click an end of the selected trajectory to extend it from there',
+        next: 'Click to add points',
+        finish: 'Double-click or Enter finishes; Esc cancels',
+      },
+      split: {
+        select: '1. Click a trajectory to select it',
+        first: '2. Click where the cut line starts',
+        second:
+          '3. Click where it ends: the trajectory is cut where the line crosses it',
+        cancel: 'Esc steps back',
+      },
+      merge: {
+        first: '1. Click a point on one trajectory',
+        second:
+          '2. Click a point on the other: the earlier one is kept up to its point, the later one from its point',
+        cancel: 'Esc cancels',
+      },
+      delete: {
+        click: 'Click a trajectory to delete it',
+        undo: 'Ctrl+Z brings it back',
+      },
+    },
+    statusBar: {
+      trajectories: 'Trajectories:',
+      points: 'Points:',
+      selected: 'Selected:',
+      hidden: 'Trajectories hidden',
+    },
+    header: {
+      backToProject: 'Back to project',
+      videoEditor: 'Video editor',
+      previousTrack: 'Previous microtubule',
+      nextTrack: 'Next microtubule',
+      previous: 'Previous',
+      next: 'Next',
+      position: 'Microtubule {{current}} of {{total}}',
+      goToTrack: 'Go to microtubule (1–{{total}})',
+      saved: 'Saved',
+      unsaved: 'Unsaved changes',
+      saving: 'Saving…',
+      readOnly: 'Read only: untracked polyline',
+      save: 'Save',
+      undo: 'Undo',
+      redo: 'Redo',
+      revert: 'Revert to automatic',
+      revertTitle: 'Revert to automatic detection?',
+      revertBody:
+        'This deletes the saved trajectories of this microtubule on this channel for everyone in the project, and discards unsaved changes here. The kymograph goes back to automatic detection.',
+      redetect: 'Re-detect',
+      redetectTitle: 'Replace the trajectories with a new automatic detection?',
+      redetectBody:
+        'Every trajectory on this kymograph is replaced. You can undo this with Ctrl+Z.',
+      redetecting: 'Detecting…',
+      detection: 'Detection',
+      minIntensityRedetect: 'Applies when you Re-detect.',
+      tools: 'Trajectory tools',
+      downloadMatrix: 'Intensity CSV',
+      downloadTracksMeasuring:
+        'Available once the trajectories have been measured again',
+    },
+    page: {
+      loading: 'Loading microtubules…',
+      loadFailed: "Could not load this video's microtubules.",
+      trackGone:
+        'That microtubule is no longer in the video (it was re-tracked).',
+      saved: 'Trajectories saved',
+      saveFailed: 'Saving failed. Your changes are still here.',
+      transientBanner:
+        'This polyline is not tracked across frames. You can view its kymograph, but its trajectories cannot be saved.',
+      pointsDropped:
+        'Points on {{count}} deleted frame(s) were removed from the trajectories.',
+    },
+    review: {
+      banner:
+        'Frames changed since these trajectories were saved: {{count}}. Check them, then Accept. Saving also marks them as checked.',
+      accept: 'Accept',
+      acceptDisabled: 'Save or undo your changes first',
+      acceptWaitsForImage: 'Wait until the kymograph image has updated',
+      accepted: 'Marked as checked',
+    },
+    refusal: {
+      min_vertices: 'A trajectory needs at least 2 points.',
+      not_increasing: 'Each point must be later in time than the previous one.',
+      not_earlier:
+        'When extending the start of a trajectory, each point must be earlier in time than the previous one.',
+      duplicate_row: 'There is already a point on this frame.',
+      outside_span:
+        'Shift-click between two points of the selected trajectory.',
+      too_many_points:
+        'This trajectory already has the maximum number of points ({{max}}).',
+      too_many_trajectories:
+        'This kymograph already has the maximum number of trajectories ({{max}}).',
+      same_time_index: 'Cannot connect two points on the same frame.',
+      endpoint: 'Cannot split at the end of a trajectory.',
+      no_crossing:
+        'The line does not cross the selected trajectory. Click two points on either side of it.',
+      not_found: 'That trajectory no longer exists.',
+      piece_dropped: 'A piece shorter than 2 points was removed.',
     },
   },
   segmenter: {
@@ -3329,6 +4089,52 @@ export default {
       delete: 'Delete polygon',
     },
   },
+  kymographProject: {
+    view: { label: 'Show', frames: 'Frames', kymographs: 'Kymographs' },
+    channel: 'Channel',
+    loading: 'Loading kymographs…',
+    section: {
+      frames: 'Frames: {{count}}',
+      microtubules: 'Microtubules: {{count}}',
+      microtubulesUnknown: 'Microtubules: –',
+      edited: 'Edited: {{count}}',
+      needsReview: 'Needs review: {{count}}',
+      channelMissing:
+        'This video has no {{channel}} channel; showing {{fallback}}.',
+      empty: 'No tracked microtubules in this video.',
+      loadFailed: 'Could not load the microtubules of this video.',
+      retry: 'Retry',
+      showMore: 'Show more ({{count}})',
+    },
+    card: {
+      open: 'Open {{label}} in the kymograph editor',
+      pending: 'Rendering…',
+      unavailable: 'No preview',
+      edited: 'Edited',
+      needsReview: 'Needs review',
+    },
+  },
+  videoTracking: {
+    panelTitle: 'Cross-frame tracking',
+    state: {
+      pending: 'Waiting',
+      running: 'Running',
+      failed: 'Failed',
+    },
+    exportsWait:
+      'An export of these videos waits until their tracking has finished, so that it includes track IDs (and microtubule growth rates).',
+    failedHint:
+      'A video whose tracking failed has no track IDs (and no microtubule growth rates). Segmenting any of its frames again tracks it again.',
+    doneToast: 'Tracking of {{name}} finished',
+    failedToast: 'Tracking of {{name}} failed: the video has no track IDs',
+    exportWaitStatus: 'Waiting for the tracking of {{videos}} to finish…',
+    exportNoticeRunning:
+      'Tracking of {{videos}} has not finished yet. The export waits for it, so that it includes track IDs (and microtubule growth rates).',
+    exportNoticeFailed:
+      'Tracking of {{videos}} failed: these videos are exported without track IDs (and microtubule growth rates).',
+    exportFailedToast:
+      'Exported without track IDs, because their tracking failed: {{videos}}',
+  },
   admin: {
     navLabel: 'Administration',
     usersTitle: 'Registered users',
@@ -3344,6 +4150,7 @@ export default {
     cannotImpersonateAdmin: 'Administrator accounts cannot be impersonated.',
     impersonateFailed: 'Could not sign in as this user.',
     loadUsersFailed: 'Could not load the user list.',
+    moduleToggleFailed: 'Could not change the module access.',
     noUsersFound: 'No users match this search.',
     pageOf: 'Page {{page}} of {{total}}',
     nextPage: 'Next',

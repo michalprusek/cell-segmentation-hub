@@ -26,7 +26,7 @@
 # axes). The full training checkpoints, if a resume is ever needed, are on panda at
 # ``/data/prusek/neuron_merged/nnUNet_results/Dataset103_NeuriteSomaMerged/``, the
 # bundle at ``/data/prusek/neuron_merged/deploy/neurite_soma_merged/``. Training and
-# evaluation code: BIOCEV repo, ``code/valerie_neurons/``.
+# evaluation code: the neuron training code in the BIOCEV repository (``code/``).
 #
 # Nothing is downloaded at run time: the checkpoints carry every weight.
 #

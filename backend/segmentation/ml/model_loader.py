@@ -2,8 +2,12 @@
 Model Loader for Spheroid Segmentation Models
 Loads pretrained models and provides inference functionality with batch processing support
 """
+import functools
+import gc
+import math
 import os
 import json
+import re
 import torch
 import torchvision.transforms as transforms
 from PIL import Image
@@ -60,6 +64,7 @@ except ImportError as e:
 _microtubule_import_error = None
 try:
     from models.microtubule import MicrotubuleModel
+    from models.microtubule.vote_map_cache import can_release_memory, release_free_memory
 except ImportError as e:
     logger.warning(
         f"Could not import MicrotubuleModel: {e}. "
@@ -67,6 +72,12 @@ except ImportError as e:
     )
     MicrotubuleModel = None
     _microtubule_import_error = e
+
+    def release_free_memory() -> bool:
+        return False
+
+    def can_release_memory() -> bool:
+        return False
 
 # Optional SegFormer-B0 spheroid model import (requires transformers).
 _segformer_import_error = None
@@ -92,6 +103,20 @@ except ImportError as e:
     )
     MicrocapsuleModel = None
     _microcapsule_import_error = e
+
+# Optional MEDUSA filopodia model import (EoMT on DINOv3 ViT-L, needs
+# transformers with EomtDinov3). Restricted module: only projects of type
+# `filopodia` reach it, and the backend gates who may create those.
+_medusa_import_error = None
+try:
+    from models.medusa import MedusaModel
+except Exception as e:  # ImportError, or an AttributeError from an old transformers
+    logger.warning(
+        f"Could not import MedusaModel: {e}. "
+        "MEDUSA filopodia segmentation will not be available."
+    )
+    MedusaModel = None
+    _medusa_import_error = e
 
 # Optional spheroid-disintegration model import (UNet++/EfficientNet-B5, 3-class;
 # needs segmentation-models-pytorch + timm). Backs the `spheroid_disintegration` key.
@@ -151,11 +176,107 @@ except (ImportError, OSError) as e:
 
 # Import the new inference executor
 from .inference_executor import (
+    message_is_gpu_oom,
     InferenceTimeoutError,
     InferenceResourceError,
     InferenceError,
     get_global_executor
 )
+
+
+# ---------------------------------------------------------------------------
+# GPU headroom and out-of-memory recovery
+# ---------------------------------------------------------------------------
+#
+# Why this exists (production, CERIT, 2026-12): the ML pod runs on a 10 GB MIG
+# slice. After a run of requests for different models (hrnet, segformer, wound,
+# microtubule, sperm, disintegration, ...) every one of them stayed resident,
+# and the first MEDUSA request failed with a CUDA OOM at ~9.2/9.5 GB. An
+# immediate retry succeeded. `_auto_unload_if_needed` only runs when a model is
+# NOT yet loaded and only compares the memory in use against 0.7 x the limit;
+# nothing reserved the activation memory inference itself needs, and nothing
+# evicted the idle models when inference ran out of it.
+#
+# Two mechanisms, both central so every model benefits:
+#   1. `get_model` ensures free headroom before handing out a model: idle
+#      models (refcount 0) are evicted, least recently used first, until
+#      `torch.cuda.mem_get_info()` reports at least the model's headroom free.
+#   2. The predict entry points are wrapped by `_retry_on_gpu_oom`: a GPU OOM
+#      evicts every idle model except the ones this call uses, empties the
+#      cache and retries exactly once. A second failure propagates unchanged.
+
+# The OOM message markers live in `inference_executor.GPU_OOM_MARKERS`, shared
+# with the executor's own InferenceResourceError classification.
+
+#: Free GPU memory (GB) ensured before inference when nothing more specific is
+#: configured. An ESTIMATE, not a measured peak: enough for the light models'
+#: activations at the frame sizes they see; the OOM retry covers the rest.
+DEFAULT_INFERENCE_HEADROOM_GB = 1.5
+
+#: Per-model headroom (GB) where the default is known to be too small. MEDUSA
+#: runs two EoMT/DINOv3 ViT-L networks over 320 px windows upsampled 2x.
+#: Measured 2026-12-20 on the CERIT MIG 1g.10gb (torch 2.6, 1024x1024 frame,
+#: 0.1 um/px): weights 2.35 GiB, inference peak +0.90 GiB allocated and
+#: +1.40 GiB reserved by the caching allocator. 2 GB covers that reserve with
+#: margin; the windows are tiled, so the peak does not grow with frame size.
+MODEL_INFERENCE_HEADROOM_GB: Dict[str, float] = {
+    'medusa': 2.0,
+}
+
+
+def is_gpu_oom(exc: Optional[BaseException]) -> bool:
+    """True if ``exc``, or any exception it was raised from, is a GPU OOM.
+
+    Only the explicit ``raise ... from e`` chain (``__cause__``) is walked:
+    every wrapper in the predict paths uses it (``InferenceExecutor``,
+    ``predict_wound``, ``predict_batch``). The implicit ``__context__`` is not,
+    because an unrelated error raised while an OOM was being handled (a
+    timeout in the batch-size-1 fallback, a ValueError) is not itself an OOM.
+    A timeout ends the walk: its worker thread may still be running on the
+    GPU, and retrying beside it would only compete for the same memory.
+    """
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        if isinstance(exc, InferenceTimeoutError):
+            return False
+        if isinstance(exc, (torch.cuda.OutOfMemoryError, InferenceResourceError)):
+            return True
+        if isinstance(exc, (RuntimeError, InferenceError)) and message_is_gpu_oom(str(exc)):
+            return True
+        exc = exc.__cause__
+    return False
+
+
+def _read_headroom_env(name: str) -> Optional[float]:
+    """A headroom in GB from env var ``name``; None if unset or invalid."""
+    raw = os.environ.get(name)
+    if raw is None or raw.strip() == '':
+        return None
+    try:
+        value = float(raw)
+    except ValueError:
+        logger.warning(f"Invalid {name}={raw!r} (expected GB as a number), ignoring it")
+        return None
+    if not math.isfinite(value) or value < 0:
+        logger.warning(f"Invalid {name}={raw!r} (must be >= 0), ignoring it")
+        return None
+    return value
+
+
+def _retry_on_gpu_oom(method: Callable) -> Callable:
+    """Decorate a ``ModelLoader.predict*`` entry point with the OOM retry.
+
+    See ``ModelLoader._call_with_oom_retry``. Marked with ``_gpu_oom_guarded``
+    so a test can check that every path the routes dispatch to is covered.
+    """
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        return self._call_with_oom_retry(
+            method.__name__, functools.partial(method, self, *args, **kwargs)
+        )
+    wrapper._gpu_oom_guarded = True
+    return wrapper
 
 
 class BatchConfig:
@@ -348,6 +469,15 @@ class ModelLoader:
             'finetuned_path': 'weights/microcapsule_unet.pt',
             'config_path': None
         },
+        'medusa': {
+            # MEDUSA filopodia (two EoMT-L checkpoints + their HF config). The
+            # path is a DIRECTORY holding fin24_mw_s0/, fin24_hn_s0/ and eomt_config.json.
+            # MedusaModel.load_weights pins both checkpoints by sha256.
+            'class': MedusaModel,
+            'pretrained_path': 'weights/medusa',
+            'finetuned_path': 'weights/medusa',
+            'config_path': None
+        },
         'neurite_soma': {
             # Neurite/soma (nnU-Net ResEnc-M 2D, 3-class). The path is a
             # DIRECTORY, not a file — the ensemble is fold_0/1/2.pth plus the
@@ -434,7 +564,11 @@ class ModelLoader:
         self._model_lock = threading.Lock()
         self._last_used: Dict[str, float] = {}
         self._models_in_use: Dict[str, int] = {}  # reference counting
-        
+        # Per-thread record of the models the current guarded predict call has
+        # asked `get_model` for (`_call_with_oom_retry`); `models` is None
+        # outside such a call.
+        self._oom_guard = threading.local()
+
         logger.info(f"ModelLoader initialized with device: {self.device}")
         logger.info(f"Batch processing enabled with config: {batch_config_path.exists()}")
     
@@ -572,9 +706,18 @@ class ModelLoader:
                         f"{_microtubule_import_error}"
                     )
                 model = MicrotubuleModel()
+                # load_weights also makes the store of the /segment maps kept for the
+                # temporal vote (wrapper.enable_map_cache).
                 model.load_weights(str(weights_full_path), self.device)
                 self.loaded_models[model_name] = model
-                logger.info(f"Successfully loaded microtubule model from: {weights_full_path}")
+                cache = model.map_cache
+                # `is not None`: an empty store has a length, 0, and so tests false.
+                kept = (
+                    f"vote map cache {cache.budget_bytes // 2**20} MiB for {cache.max_age_s:.0f} s, "
+                    f"memory hand-back {'on' if can_release_memory() else 'off (no glibc)'}"
+                    if cache is not None else "vote map cache off"
+                )
+                logger.info(f"Successfully loaded microtubule model from: {weights_full_path} ({kept})")
                 return model
             elif model_name == 'microcapsule':
                 # Microcapsule distilled U-Net — the wrapper builds the smp
@@ -589,6 +732,16 @@ class ModelLoader:
                 model.load_weights(str(weights_full_path), self.device)
                 self.loaded_models[model_name] = model
                 logger.info(f"Successfully loaded microcapsule U-Net model from: {weights_full_path}")
+                return model
+            elif model_name == 'medusa':
+                if MedusaModel is None:
+                    raise ImportError(
+                        f"MEDUSA model architecture not available: {_medusa_import_error}"
+                    )
+                model = MedusaModel()
+                model.load_weights(str(weights_full_path), self.device)
+                self.loaded_models[model_name] = model
+                logger.info(f"Successfully loaded MEDUSA filopodia model from: {weights_full_path}")
                 return model
             elif model_name == 'neurite_soma':
                 # Neurite/soma — an nnU-Net ResEnc-M 3-fold ensemble. The wrapper
@@ -702,20 +855,33 @@ class ModelLoader:
             raise
     
     def get_model(self, model_name: str) -> torch.nn.Module:
-        """Get a loaded model (load if not already loaded), with LRU auto-unloading."""
+        """Get a loaded model (load if not already loaded), with LRU auto-unloading.
+
+        Increments the model's reference count (pair with ``release_model``)
+        and, before returning, ensures the free GPU memory its inference needs
+        (``_ensure_inference_headroom``), on both the already-loaded and the
+        just-loaded path.
+        """
         logger.info(f"Getting model: {model_name}")
+        guarded = getattr(self._guard_state(), 'models', None)
+        if guarded is not None:
+            guarded.add(model_name)
         with self._model_lock:
             self._last_used[model_name] = time.time()
-            if model_name in self.loaded_models:
+            already_loaded = model_name in self.loaded_models
+            if already_loaded:
                 logger.info(f"Model {model_name} already loaded")
                 self._models_in_use[model_name] = self._models_in_use.get(model_name, 0) + 1
-                return self.loaded_models[model_name]
-        # Not loaded — auto-unload LRU if needed, then load
-        self._auto_unload_if_needed(exclude=model_name)
-        self.load_model(model_name)
-        with self._model_lock:
-            self._models_in_use[model_name] = self._models_in_use.get(model_name, 0) + 1
-        return self.loaded_models[model_name]
+                model = self.loaded_models[model_name]
+        if not already_loaded:
+            # Not loaded — auto-unload LRU if needed, then load
+            self._auto_unload_if_needed(exclude=model_name)
+            self.load_model(model_name)
+            with self._model_lock:
+                self._models_in_use[model_name] = self._models_in_use.get(model_name, 0) + 1
+                model = self.loaded_models[model_name]
+        self._ensure_inference_headroom(model_name)
+        return model
 
     def release_model(self, model_name: str) -> None:
         """Release a model reference after inference completes."""
@@ -723,6 +889,38 @@ class ModelLoader:
             count = self._models_in_use.get(model_name, 0)
             if count > 0:
                 self._models_in_use[model_name] = count - 1
+
+    def _pop_lru_idle_model_locked(self, exclude) -> Optional[str]:
+        """Drop the least recently used idle model; return its name, or None.
+
+        Caller holds ``_model_lock``. Idle means loaded, reference count 0 and
+        not in ``exclude``: a model in use is never evicted. The caller frees
+        the memory (``_after_eviction``) once the lock is released.
+        """
+        candidates = {
+            name: self._last_used.get(name, 0.0) for name in self.loaded_models
+            if name not in exclude and self._models_in_use.get(name, 0) == 0
+        }
+        if not candidates:
+            return None
+        lru_model = min(candidates, key=candidates.get)
+        del self.loaded_models[lru_model]
+        self._last_used.pop(lru_model, None)
+        self._models_in_use.pop(lru_model, None)
+        return lru_model
+
+    @staticmethod
+    def _after_eviction() -> None:
+        """Hand an evicted model's memory back: CPU heap, then the CUDA cache."""
+        # The model's CPU memory, the microtubule model's kept vote maps among it, went
+        # back to the C heap with it; hand the free pages to the system.
+        release_free_memory()
+        if torch.cuda.is_available():
+            # A model graph can hold reference cycles; without a collection its
+            # tensors stay allocated, mem_get_info does not move, and the
+            # headroom loop evicts the next model too.
+            gc.collect()
+            torch.cuda.empty_cache()
 
     def _auto_unload_if_needed(self, exclude: str = "") -> None:
         """Unload least-recently-used model if GPU memory exceeds threshold.
@@ -751,35 +949,142 @@ class ModelLoader:
 
             # Keep unloading until we're below 70% of our limit or no candidates left
             while used_gb > memory_limit_gb * 0.7 and self.loaded_models:
-                # Find LRU model that is not in use and not the one being loaded
-                candidates = {
-                    name: ts for name, ts in self._last_used.items()
-                    if name in self.loaded_models
-                    and name != exclude
-                    and self._models_in_use.get(name, 0) == 0
-                }
-                if not candidates:
+                # LRU model that is not in use and not the one being loaded
+                lru_model = self._pop_lru_idle_model_locked({exclude})
+                if lru_model is None:
                     logger.warning(
                         f"GPU memory high ({used_gb:.1f}/{total_gb:.1f} GB) but no models can be evicted "
                         f"(all in use or excluded)"
                     )
                     break
 
-                lru_model = min(candidates, key=candidates.get)
                 logger.info(
-                    f"Auto-unloading LRU model '{lru_model}' to free GPU memory "
+                    f"Auto-unloaded LRU model '{lru_model}' to free GPU memory "
                     f"(device used: {used_gb:.1f}/{total_gb:.1f} GB, limit: {memory_limit_gb} GB)"
                 )
-                del self.loaded_models[lru_model]
-                self._last_used.pop(lru_model, None)
-                self._models_in_use.pop(lru_model, None)
-
-                if torch.cuda.is_available():
-                    torch.cuda.empty_cache()
+                self._after_eviction()
 
                 # Re-check memory after unload
                 free_bytes, total_bytes = torch.cuda.mem_get_info()
                 used_gb = (total_bytes - free_bytes) / (1024 ** 3)
+
+    def _guard_state(self) -> threading.local:
+        """The per-thread OOM-guard record (created on first use)."""
+        state = getattr(self, '_oom_guard', None)
+        if state is None:
+            state = self._oom_guard = threading.local()
+        return state
+
+    def inference_headroom_gb(self, model_name: str) -> float:
+        """Free GPU memory (GB) to ensure before ``model_name`` runs.
+
+        First match wins: env ``ML_INFERENCE_HEADROOM_GB_<MODEL>`` (the model
+        name upper-cased, e.g. ``ML_INFERENCE_HEADROOM_GB_MEDUSA``), then
+        ``MODEL_INFERENCE_HEADROOM_GB``, then env ``ML_INFERENCE_HEADROOM_GB``,
+        then ``DEFAULT_INFERENCE_HEADROOM_GB``. 0 turns the check off.
+        """
+        per_model_env = 'ML_INFERENCE_HEADROOM_GB_' + re.sub(r'[^A-Z0-9]', '_', model_name.upper())
+        value = _read_headroom_env(per_model_env)
+        if value is not None:
+            return value
+        if model_name in MODEL_INFERENCE_HEADROOM_GB:
+            return MODEL_INFERENCE_HEADROOM_GB[model_name]
+        value = _read_headroom_env('ML_INFERENCE_HEADROOM_GB')
+        if value is not None:
+            return value
+        return DEFAULT_INFERENCE_HEADROOM_GB
+
+    def _ensure_inference_headroom(self, model_name: str) -> None:
+        """Evict idle models (LRU first) until the model's headroom is free.
+
+        ``torch.cuda.mem_get_info()`` counts torch's own cached blocks as used,
+        so the cache is emptied and re-measured before anything is evicted.
+        Never evicts ``model_name``, a model the current guarded call uses, or
+        any model with a reference count above 0. Best effort: it logs and
+        returns when nothing more can be evicted or the query fails, and never
+        fails the request on its own.
+        """
+        if not torch.cuda.is_available():
+            return
+        need_gb = self.inference_headroom_gb(model_name)
+        if need_gb <= 0:
+            return
+        need = need_gb * (1024 ** 3)
+        exclude = {model_name} | set(getattr(self._guard_state(), 'models', None) or ())
+        try:
+            free, _total = torch.cuda.mem_get_info()
+            if free >= need:
+                return
+            torch.cuda.empty_cache()
+            free, _total = torch.cuda.mem_get_info()
+            while free < need:
+                with self._model_lock:
+                    victim = self._pop_lru_idle_model_locked(exclude)
+                if victim is None:
+                    logger.warning(
+                        f"Only {free / 1024 ** 3:.2f} GB GPU memory free before '{model_name}' "
+                        f"(headroom {need_gb:.2f} GB) and no idle model left to evict"
+                    )
+                    return
+                logger.info(
+                    f"Evicted idle model '{victim}' to free headroom for '{model_name}' "
+                    f"({free / 1024 ** 3:.2f} GB free, headroom {need_gb:.2f} GB)"
+                )
+                self._after_eviction()
+                free, _total = torch.cuda.mem_get_info()
+        except Exception as exc:  # the check must never fail a request itself
+            logger.warning(f"GPU headroom check before '{model_name}' failed: {exc}")
+
+    def _free_gpu_after_oom(self, keep) -> List[str]:
+        """Evict every idle model not in ``keep``, collect, empty the CUDA cache."""
+        evicted: List[str] = []
+        with self._model_lock:
+            while True:
+                victim = self._pop_lru_idle_model_locked(keep)
+                if victim is None:
+                    break
+                evicted.append(victim)
+        if evicted:
+            release_free_memory()
+        gc.collect()  # module graphs can hold reference cycles
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+        return evicted
+
+    def _call_with_oom_retry(self, label: str, call: Callable[[], Any]) -> Any:
+        """Run ``call``; on a GPU OOM free memory and run it exactly once more.
+
+        On an OOM (``is_gpu_oom``) every idle model is evicted except those
+        this call asked ``get_model`` for, the CUDA cache is emptied and
+        ``call`` runs again. If the retry fails too, that error propagates
+        unchanged; any other error propagates at once, unretried. A guarded
+        call nested in another runs straight through: the outer one retries.
+        """
+        state = self._guard_state()
+        if getattr(state, 'models', None) is not None:
+            return call()
+        state.models = set()
+        try:
+            try:
+                return call()
+            except Exception as exc:
+                if not (torch.cuda.is_available() and is_gpu_oom(exc)):
+                    raise
+                first_error = f"{type(exc).__name__}: {exc}"
+            # Out of the handler on purpose: while the exception is alive its
+            # traceback pins the failed frames and the CUDA tensors in them,
+            # and empty_cache() could not hand that memory back.
+            keep = set(state.models)
+            evicted = self._free_gpu_after_oom(keep)
+            logger.warning(
+                f"GPU out of memory in {label} ({first_error}); evicted idle models "
+                f"{evicted or 'none'}, keeping {sorted(keep) or 'none'}; retrying once"
+            )
+            result = call()
+            logger.info(f"{label} succeeded on retry after the GPU OOM")
+            return result
+        finally:
+            state.models = None
     
     def preprocess_image(self, image: Image.Image, target_size: Tuple[int, int] = (1024, 1024)) -> torch.Tensor:
         """Preprocess single image for model inference - OPTIMIZED VERSION"""
@@ -891,6 +1196,7 @@ class ModelLoader:
         """Get maximum safe batch size for a model"""
         return self.batch_config.get_max_safe_batch_size(model_name)
     
+    @_retry_on_gpu_oom
     def predict(self, image: Image.Image, model_name: str, threshold: float = 0.5, detect_holes: bool = True, timeout: Optional[float] = None) -> Dict[str, Any]:
         """
         Perform segmentation on an image with improved timeout handling
@@ -1099,6 +1405,7 @@ class ModelLoader:
             self.current_model = None
             self.release_model(model_name)
 
+    @_retry_on_gpu_oom
     def predict_sperm(self, image: Image.Image, threshold: float = 0.3,
                       score_threshold: float = 0.95, timeout: Optional[float] = None,
                       model_name: str = 'sperm') -> Dict[str, Any]:
@@ -1205,6 +1512,7 @@ class ModelLoader:
             self.current_model = None
             self.release_model(model_name)
 
+    @_retry_on_gpu_oom
     def predict_wound(self, image: Image.Image, threshold: float = 0.5,
                       detect_holes: bool = True,
                       timeout: Optional[float] = None) -> Dict[str, Any]:
@@ -1350,6 +1658,7 @@ class ModelLoader:
             self.current_model = None
             self.release_model('wound')
 
+    @_retry_on_gpu_oom
     def predict_microcapsule(self, image: Image.Image, threshold: float = 0.5,
                              timeout: Optional[float] = None) -> Dict[str, Any]:
         """Run the microcapsule distilled-U-Net instance segmentation model.
@@ -1514,6 +1823,88 @@ class ModelLoader:
             self.current_model = None
             self.release_model('microcapsule')
 
+    @_retry_on_gpu_oom
+    def predict_medusa(self, image: Image.Image, pixel_size_um: Optional[float]) -> Dict[str, Any]:
+        """MEDUSA filopodia instance segmentation on one Lifeact EPI frame.
+
+        The deployed research pipeline, unchanged: the frame is resampled to the
+        training grid (0.09678 um/px), the full field is tiled (320 px windows,
+        stride 160), the hard-negative model vetoes full-field candidates, cone
+        ROIs are found from the candidates scoring >= 0.7, the ROIs are
+        segmented at threshold 0.9, the hard-negative model vetoes again, and
+        the instances are cleaned. Its own threshold is part of the method, so the
+        user threshold is not applied (like microtubule).
+
+        The pixel size is REQUIRED: without it the resample is unknown and the
+        filopodium widths the model learned are wrong by the scale error.
+
+        Each filopodium is one closed polygon with ``class`` "filopodium" and two
+        extra fields: ``coneIndex`` (which cone ROI produced it) and ``seamCut``
+(in the cone-ROI pass each ROI is tiled in 320 px windows of the canonical
+        grid, each window upsampled 2x; the outline touches a window edge inside
+        the ROI, so its length may be truncated; a cut by the ROI's own border
+        is not flagged).
+        """
+        import time as _time
+        if pixel_size_um is None or not (0.03 <= pixel_size_um <= 0.30):
+            # Same bound as routes.MEDUSA_PX_RANGE_UM, repeated here so a direct
+            # caller cannot build a huge resampled canvas either.
+            raise ValueError(
+                f"MEDUSA needs a pixel size between 0.03 and 0.30 um/px, got {pixel_size_um}"
+            )
+
+        self.get_model('medusa')
+        model = self.loaded_models['medusa']
+        self.is_processing = True
+        self.current_model = 'medusa'
+        start_time = _time.time()
+        try:
+            native = _mt_image_array(image)
+            if native.ndim == 3:
+                native = native[..., 0]
+            out = model.predict(native, float(pixel_size_um))
+            polygons = []
+            for i, p in enumerate(out["polygons"], start=1):
+                pts = [{"x": float(x), "y": float(y)} for x, y in p["points"]]
+                if len(pts) < 3:
+                    continue
+                polygons.append({
+                    "id": f"polygon_{i}",
+                    "points": pts,
+                    "type": "external",
+                    "class": "filopodium",
+                    "confidence": float(p["score"]),
+                    "coneIndex": int(p["cone_index"]),
+                    "seamCut": bool(p["seam_cut"]),
+                    "vertices_count": len(pts),
+                })
+            processing_time = _time.time() - start_time
+            logger.info(
+                f"MEDUSA: {len(polygons)} filopodia in {len(out['cone_rois'])} cone ROIs "
+                f"({sum(p['seamCut'] for p in polygons)} seam-cut) in {processing_time:.2f}s"
+            )
+            return {
+                "model_used": "medusa",
+                "threshold_used": 0.9,
+                "image_size": {"width": image.size[0], "height": image.size[1]},
+                "polygons": polygons,
+                "cone_rois": out["cone_rois"],
+                "processing_info": {
+                    "device": str(self.device),
+                    "num_polygons": len(polygons),
+                    "num_cones": len(out["cone_rois"]),
+                    "num_full_field_candidates": int(out["n_full_field"]),
+                    "scale_to_training_grid": float(out["scale"]),
+                    "processing_time_s": processing_time,
+                    "batch_size": 1,
+                },
+            }
+        finally:
+            self.is_processing = False
+            self.current_model = None
+            self.release_model('medusa')
+
+    @_retry_on_gpu_oom
     def predict_disintegration(self, image: Image.Image, threshold: float = 0.5,
                                detect_holes: bool = True,
                                timeout: Optional[float] = None,
@@ -1683,6 +2074,7 @@ class ModelLoader:
             self.current_model = None
             self.release_model('spheroid_disintegration')
 
+    @_retry_on_gpu_oom
     def predict_neurite_soma(self, image: Image.Image, threshold: float = 0.5,
                              detect_holes: bool = True,
                              timeout: Optional[float] = None) -> Dict[str, Any]:
@@ -1726,6 +2118,7 @@ class ModelLoader:
             'neurite_soma', single_channel, image.size, threshold, detect_holes
         )
 
+    @_retry_on_gpu_oom
     def predict_neurite_soma_merged(self, images: List[Image.Image],
                                     threshold: float = 0.5,
                                     detect_holes: bool = True,
@@ -1979,10 +2372,13 @@ class ModelLoader:
             self.is_processing = False
             self.current_model = None
 
+    @_retry_on_gpu_oom
     def predict_microtubule(self, image: Image.Image,
                             threshold: Optional[float] = None,
                             timeout: Optional[float] = None,
-                            include_prob: bool = False) -> Dict[str, Any]:
+                            include_prob: bool = False,
+                            frame_shifts: Optional[List[List[int]]] = None,
+                            remember_maps: bool = False) -> Dict[str, Any]:
         """Run the microtubule model (V16 DEB_S4 ep040: ResEnc-M + instancer L+H) on one frame.
 
         Differs from the standard predict() path:
@@ -2005,6 +2401,14 @@ class ModelLoader:
         ``include_prob`` adds the native-scale probability map under ``prob``, for a
         caller in this process; the /segment route serialises its result and must not
         ask for it.
+
+        ``frame_shifts``: the shifts a stored video frame went through
+        (``MicrotubuleModel.predict``); ``None`` is the whole frame.
+
+        ``remember_maps`` keeps the frame's map for its temporal vote
+        (``MicrotubuleModel.enable_map_cache``). The /segment route asks for it: a video frame's
+        vote then decodes the map its stored curves came from instead of running the network
+        again. Other callers have no vote to come and leave it off.
         """
         import time as _time
 
@@ -2024,7 +2428,10 @@ class ModelLoader:
         try:
             image_np = _mt_image_array(image)
 
-            result = mt_model.predict(image_np, seed_threshold=threshold)
+            result = mt_model.predict(
+                image_np, seed_threshold=threshold, frame_shifts=frame_shifts,
+                remember_maps=remember_maps,
+            )
             threshold_used = (
                 threshold if threshold is not None
                 else mt_model.params.get("prob_thr", mt_model.DEFAULT_SEED_THRESHOLD)
@@ -2066,7 +2473,28 @@ class ModelLoader:
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
 
-    def predict_microtubule_voted(self, image: Image.Image, neighbours_rc) -> Dict[str, Any]:
+    def drop_vote_maps(self) -> int:
+        """Drop the /segment maps kept for microtubule votes and hand free memory back.
+
+        The /segment route calls this before a frame large enough to need it. Returns the
+        bytes dropped; 0 when the microtubule model is not loaded or keeps nothing. The memory
+        is handed back even then: votes may have taken maps since the last sweep, and an
+        unloaded model's store went without counting its maps as freed.
+        """
+        model = self.loaded_models.get('microtubule')
+        cache = getattr(model, 'map_cache', None)
+        if cache is None:
+            release_free_memory()
+            return 0
+        dropped = cache.clear()
+        cache.release_memory()
+        if dropped:
+            logger.info("Dropped %d MiB of vote maps before a large frame", dropped // 2**20)
+        return dropped
+
+    @_retry_on_gpu_oom
+    def predict_microtubule_voted(self, image: Image.Image, neighbours_rc,
+                                  frame_shifts: Optional[List[List[int]]] = None) -> Dict[str, Any]:
         """Frame t of a microtubule video, decoded with the vote of frames t-1 and t+1.
 
         ``neighbours_rc`` comes from ``api.mt_geometry_cost.align_neighbours``; see
@@ -2087,13 +2515,16 @@ class ModelLoader:
         self.current_model = 'microtubule'
         start_time = _time.time()
         try:
-            result = mt_model.predict_voted(_mt_image_array(image), neighbours_rc)
+            result = mt_model.predict_voted(
+                _mt_image_array(image), neighbours_rc, frame_shifts=frame_shifts
+            )
             voted = result["voted"]
             logger.info(
-                "Microtubule vote: %s centerlines per frame, %s voted in %.2fs",
+                "Microtubule vote: %s centerlines per frame, %s voted in %.2fs (maps %s)",
                 None if result["per_frame"] is None else len(result["per_frame"]),
                 None if voted is None else len(voted),
                 _time.time() - start_time,
+                result.get("maps"),
             )
             return {
                 **result,
@@ -2109,6 +2540,7 @@ class ModelLoader:
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
 
+    @_retry_on_gpu_oom
     def predict_batch(self, images: List[Image.Image], model_name: str, batch_size: Optional[int] = None,
                      threshold: float = 0.5, detect_holes: bool = True, timeout: Optional[float] = None) -> List[Dict[str, Any]]:
         """

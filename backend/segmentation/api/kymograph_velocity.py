@@ -23,10 +23,12 @@ Pipeline:
 3. **Track** — binarise, thin, prune; then greedy nearest-neighbour tracing with
    the 124 MB decision module resolving every ambiguity (bidirectional), or
    8-connected components with one entry per frame (unidirectional).
-4. **Measure** — amplitude SNR and a sub-pixel column refinement read off the
-   RAW matrix, so both stay comparable with what the DoG detector reported.
+4. **Refine** — a sub-pixel column refinement read off the RAW matrix.
 5. **Segment runs** — split each track's x(t) into runs vs pauses; the slope of
    each run is a local velocity in px/frame.
+6. **Kinematics** (``track_kinematics``) — net velocity, phases, run totals and
+   SNR, for detected and supplied trajectories alike; SNR is read along the
+   densified sub-pixel path.
 
 Velocity stays in *px/frame* here; the Node backend converts to µm/s with the
 container's persisted ``pixelSizeUm`` / ``frameIntervalMs`` calibration.
@@ -188,6 +190,45 @@ def _segment_runs(
     return [p for p in segment_phases(t, x, pause_thresh) if p["direction"] != 0]
 
 
+def densify_track_points(points: Sequence[Sequence[float]]) -> List[List[float]]:
+    """One ``[row, column]`` point per kymograph row, from the first row to the last.
+
+    ``segment_phases`` (``np.interp`` onto the same integer grid) and
+    ``mt_measure.rasterize_band`` (filled straight segments) already interpolate
+    between points, so densifying a straight segment does not move the path they
+    measure. Sparse against densified on 1800 synthetic gapped trajectories, each
+    drawn as a Gaussian streak (900 counts, sigma 1.1 columns) on Poisson(300)
+    noise and measured at band widths 1 to 8: phases bit-identical on all,
+    ``tracks_intensity`` on all 900 with sub-pixel anchors and on 866 of the 900
+    whose anchors are whole columns. There a pixel can lie exactly on the band's
+    edge, where rounding decides it, and the background ring moves with the band.
+    On those 34 the band mean moved by at most 0.43 %, the background by 0.33 %
+    and ``intensity_minus_bg`` by 0.61 %.
+    The anchors survive exactly, because ``np.interp`` at a knot returns the
+    knot's own value.
+
+    Raises ``ValueError`` for fewer than 2 points and for rows that are not
+    integers or not strictly increasing.
+    """
+    if len(points) < 2:
+        raise ValueError("a trajectory needs at least 2 points")
+    rows = [p[0] for p in points]
+    # is_integer() is False for inf and NaN too; int() would raise OverflowError
+    # on the former.
+    if any(not float(r).is_integer() for r in rows):
+        raise ValueError("trajectory rows must be integers")
+    rows_i = [int(r) for r in rows]
+    if any(b <= a for a, b in zip(rows_i, rows_i[1:])):
+        raise ValueError("trajectory rows must be strictly increasing")
+    grid = np.arange(rows_i[0], rows_i[-1] + 1)
+    cols = np.interp(
+        grid,
+        np.asarray(rows_i, dtype=np.float64),
+        np.asarray([float(p[1]) for p in points], dtype=np.float64),
+    )
+    return [[int(r), float(c)] for r, c in zip(grid, cols)]
+
+
 def net_velocity_threshold(
     min_net_velocity_um_s: float,
     frame_interval_ms: float,
@@ -212,6 +253,39 @@ def net_velocity_threshold(
         * (frame_interval_ms / 1000.0)
         / (pixel_size_um * px_per_column)
     )
+
+
+def net_velocity_um_s(
+    points: Sequence[Sequence[float]],
+    row_times_ms: Sequence[float],
+    pixel_size_um: float,
+    px_per_column: float,
+) -> Optional[float]:
+    """A trajectory's net velocity in µm/s over the time that really passed.
+
+    The same end-to-end quantity as ``net_pxframe`` (first to last point), but
+    divided by the difference of the RECORDED times of its first and last rows
+    instead of by their row count x the nominal interval. A microscope does not
+    acquire at its nominal interval (one real 5 s film has a 25.4 s step), so
+    the two differ wherever a track spans an irregular step.
+
+    ``points`` are ``[row, column]``; rows index ``row_times_ms``. Returns 0.0
+    for a track whose first and last rows coincide (no time to divide by),
+    which the cut-off then treats as non-processive, like ``net_pxframe`` = 0.
+    None when a row is outside ``row_times_ms``: not measurable, and the caller
+    keeps the track rather than drop it on a failed measurement.
+    """
+    if len(points) < 2:
+        return 0.0
+    r0, c0 = int(points[0][0]), float(points[0][1])
+    r1, c1 = int(points[-1][0]), float(points[-1][1])
+    n = len(row_times_ms)
+    if not (0 <= r0 < n and 0 <= r1 < n):
+        return None
+    dt_s = (float(row_times_ms[r1]) - float(row_times_ms[r0])) / 1000.0
+    if dt_s <= 0:
+        return 0.0
+    return (c1 - c0) * px_per_column * pixel_size_um / dt_s
 
 
 def filter_dim_tracks(
@@ -288,6 +362,64 @@ def edge_touch(
     return "none"
 
 
+# Rows of slack at each end of the kymograph's TIME axis for
+# ``time_edge_touch``. Rows are frames: 5 means "within 5 frames of the first
+# or last frame of this kymograph".
+#
+# Why 5 and not 0 or 1: the detector never reaches the border row. The
+# bidirectional pipeline thins the network's band and then prunes every
+# skeleton end 3 times (``process_segmentation_bi``, ``_prune_branches(...,
+# iterations=3)``), so each detected trajectory starts and ends a few rows
+# INSIDE the streak it traces. Measured 2026-12-17 with the stub network of the
+# parity tests (a clean band, no noise in the trackness map), 7 velocities from
+# -0.6 to +0.6 col/frame and 4 kymograph lengths (30, 64, 100, 128 rows): a
+# streak that runs over the WHOLE recording was detected from row 3, 4 or 5 and
+# to 3, 4 or 5 rows before the last one, never closer; a streak starting at row
+# 1..8 was detected 3 to 5 rows after its start in the same way. With 0 or 1 the
+# flag would never fire on an automatic trajectory. 5 flags every full-length
+# streak of that measurement. The cost is the other mistake: a particle that
+# really appears on frame 1 or 2, or that a user drew starting on frame 3, is
+# flagged as censored too. That error only labels a run more conservatively,
+# while the miss would let a run cut by the recording window enter a statistic
+# as a complete one, which is what the flag exists to prevent.
+TIME_EDGE_TOL_ROWS = 5
+
+
+def time_edge_touch(
+    points: List[List[float]], n_rows: int, tol: int = TIME_EDGE_TOL_ROWS
+) -> str:
+    """Flag whether a trajectory reaches the first/last ROW of the kymograph.
+
+    Rows are the kymograph's TIME axis: row 0 is the first frame this request
+    sampled (frames sorted by ``frame``), row ``n_rows - 1`` the last. They are
+    the rows of THIS kymograph, i.e. the first and last frame of the frame plan
+    Node sent. A tracked microtubule's plan has a row for every frame of the
+    video, so those are the video's first and last frames that still exist; the
+    flag never compares with frame number 0, since a deleted first frame moves
+    row 0 to the next one, and that is where the recording now starts.
+
+    A trajectory on the first row was already moving (or sitting) when the
+    recording began, and one on the last row was still there when it ended, so
+    its start or end, and its run length, are censored by the recording window
+    rather than observed. Complements ``edge_touch`` (the position axis).
+    ``tol`` is in rows; see ``TIME_EDGE_TOL_ROWS`` for why the default is 5.
+
+    Returns ``"first"``, ``"last"``, ``"both"`` or ``"none"``.
+    """
+    if not points or n_rows <= 0:
+        return "none"
+    rows = [p[0] for p in points]
+    first = min(rows) <= tol
+    last = max(rows) >= (n_rows - 1) - tol
+    if first and last:
+        return "both"
+    if first:
+        return "first"
+    if last:
+        return "last"
+    return "none"
+
+
 # Background-ring margin for the trajectory intensity metric, as a multiple of
 # the signal band's width. Same parameterisation, same default and the same
 # meaning as the per-microtubule metric's ``MTMetricsRequest.margin_multiplier``
@@ -309,6 +441,7 @@ def tracks_intensity(
     *,
     margin_multiplier: float = BG_MARGIN_MULTIPLIER,
     polarity: float = 1.0,
+    flat: Optional[np.ndarray] = None,
 ) -> List[Dict[str, Optional[float]]]:
     """Background-subtracted intensity of every trajectory on one kymograph.
 
@@ -321,7 +454,7 @@ def tracks_intensity(
         thickness_px   <- ``width`` (the request's ``intensity_width``)
         margin_mult.   <- ``margin_multiplier``
 
-    ``mt_measure.frame_geometry`` then gives, per trajectory, an ImageJ
+    ``mt_measure.iter_frame_regions`` then gives, per trajectory, an ImageJ
     ``Roi.convertLineToArea`` band and a background ring
     ``dilate(band, round(width * margin_multiplier))`` **minus the union of every
     trajectory's band**; ``region_stats`` gives the band's mean and the ring's
@@ -403,8 +536,8 @@ def tracks_intensity(
         matrix re-measured here;
       * 0.190 -> 0.021 s for the same 15 on a matrix widened to the 2077 columns
         of the longest microtubule in production (12.68 -> 1.39 ms);
-      * 0.574 -> 0.060 s for 47 trajectories at that width — the worst case
-        production can ask for (12.22 -> 1.27 ms).
+      * 0.574 -> 0.060 s for 47 trajectories at that width, as many as a
+        detection had returned on that container (12.22 -> 1.27 ms).
 
     Against 2-15 ms for the 1-D estimator this replaced, that is now roughly
     par, so the ImageJ-comparable region costs what the crude one did. **Do not
@@ -417,8 +550,25 @@ def tracks_intensity(
     width-independent by construction: ``rasterize_band`` costs one convex fill
     per SEGMENT (one per frame the trajectory lives on — 39 at the median on
     that container, 252 at most), and ``vicinity_mask`` dilates only the band's
-    bounding box, which is as narrow as the trajectory. Only the ``(T, X)`` mask
-    allocations grow, and 47 of them at 299x2077 is 59 MB.
+    bounding box, which is as narrow as the trajectory.
+
+    **The memory does not scale with the trajectories**, and it must not: a
+    supplied set may hold 500 of them, and the phases of a zigzag, measured in
+    one call, come by the hundred per trajectory. Until 2026-12-01 this held two
+    full ``(T, X)`` masks for each. Measured then, full mask per phase -> one
+    region at a time, peak of the process: 50 supplied zigzags (5 850 phases) on
+    600x1250, 1.86 -> 0.54 GB; 200 of them (23 400), killed at a 3 GB limit ->
+    0.59 GB; 500 (58 500), 0.70 GB. The band of each is drawn twice for it, which
+    costs a detection next to nothing: 1.4-1.5 -> 1.5-1.6 ms per trajectory, 47
+    synthetic ones of 39-252 rows on 299x2077.
+
+    ``flat`` is the illumination profile F sampled at every kymograph pixel
+    (same shape as ``kymo``: row t, column j is F at the image position the
+    kymograph sampled there, see ``tracker_kymograph._flat_matrix``). With it,
+    ``intensity_minus_bg`` is the mean over the band of
+    ``(pixel - background) / F`` — the per-microtubule metric's flat-field
+    correction, per pixel — and the two raw fields stay raw. Without it,
+    nothing changes.
 
     Returns one ``{intensity_signal, intensity_background, intensity_minus_bg}``
     dict per entry of ``point_lists``, in the same order. ``intensity_signal`` is
@@ -447,21 +597,37 @@ def tracks_intensity(
             continue
         polylines_xy.append(np.ascontiguousarray(arr[:, ::-1], dtype=np.float32))
 
-    geom = mt_measure.frame_geometry(polylines_xy, T, X, width, margin_multiplier)
     image = np.asarray(kymo, dtype=np.float64)
-    for i, (band, ring) in enumerate(zip(geom.bands, geom.vicinities)):
-        sig = mt_measure.region_stats(image, band)
-        bg = mt_measure.region_stats(image, ring)
+    F = None
+    if flat is not None:
+        F = np.asarray(flat, dtype=np.float64)
+        if F.shape != image.shape:
+            raise ValueError(
+                f"flat-field matrix {F.shape} does not match the kymograph {image.shape}")
+    regions = mt_measure.iter_frame_regions(
+        polylines_xy, T, X, width, margin_multiplier
+    )
+    for i, region in enumerate(regions):
+        if region is None:
+            continue
+        window, band, ring = region
+        sig = mt_measure.region_stats(image[window], band)
+        bg = mt_measure.region_stats(image[window], ring)
         signal = sig.mean if sig.n else None
         background = bg.median if bg.n else None
+        contrast: Optional[float] = None
+        if signal is not None and background is not None:
+            if F is None:
+                contrast = signal - background
+            else:
+                sel = band.astype(bool)
+                contrast = float(np.mean(
+                    (image[window][sel] - background) / F[window][sel]))
+            contrast = polarity * contrast
         out[i] = {
             "intensity_signal": signal,
             "intensity_background": background,
-            "intensity_minus_bg": (
-                polarity * (signal - background)
-                if (signal is not None and background is not None)
-                else None
-            ),
+            "intensity_minus_bg": contrast,
         }
     return out
 
@@ -522,6 +688,101 @@ def flag_bright_outliers(
             tr["bright"] = True
 
 
+def enrich_tracks(
+    kymo: np.ndarray,
+    tracks: List[Dict[str, Any]],
+    *,
+    n_samples: int,
+    intensity_width: int,
+    margin_multiplier: float,
+    polarity: float,
+    flat: Optional[np.ndarray] = None,
+) -> int:
+    """Add the edge flags (position and time) and the intensities (track and
+    phase) to ``tracks``.
+
+    In place, on every trajectory of one kymograph at once. Returns how many of
+    them carry no measured intensity. ``flat``: see :func:`tracks_intensity`.
+    """
+    # Enrich each track with the edge-touch flag + background-subtracted
+    # intensity along its trajectory, both read off the same kymo.
+    #
+    # The intensity is measured for ALL trajectories in ONE call, never
+    # one at a time: each background ring is that trajectory's band
+    # dilated by ``intensity_width * margin_multiplier`` MINUS the
+    # union of every trajectory's band, so a neighbouring streak a few
+    # columns away can never be averaged in as background. That is the
+    # per-microtubule geometry (``mt_measure``), and it is not separable
+    # per track.
+    #
+    # It is therefore also not isolable per track: a failure nulls the
+    # three intensity fields for the whole kymograph rather than for one
+    # trajectory. Those nulls are the fields' documented "not available",
+    # and everything else about the response — the matrix, the
+    # trajectories, their velocities — still comes back.
+    try:
+        intensities = tracks_intensity(
+            kymo,
+            [tr["points"] for tr in tracks],
+            intensity_width,
+            margin_multiplier=margin_multiplier,
+            polarity=polarity,
+            flat=flat,
+        )
+    except Exception:
+        logger.exception(
+            "kymograph intensity measurement failed; nulling fields"
+        )
+        intensities = [dict(EMPTY_INTENSITY) for _ in tracks]
+    for tr, vals in zip(tracks, intensities):
+        tr["edge"] = edge_touch(tr["points"], n_samples)
+        # The rows of THIS kymograph: ``kymo.shape[0]`` is the frame count the
+        # request sampled, so row 0 and the last row are its first and last
+        # frame, whatever their frameIndex.
+        tr["time_edge"] = time_edge_touch(tr["points"], int(kymo.shape[0]))
+        tr.update(vals)
+    # Per-phase intensity, measured by the same estimator. Passing the
+    # phases as if they were tracks is not a shortcut: they tile the
+    # trajectories, so the union of their bands -- which is what the
+    # background ring excludes -- is identical to the union of the full
+    # tracks' bands. Each phase therefore gets the trajectory's own
+    # band restricted to its frames, against the same neighbour-free
+    # ring. Costs one extra pass; a failure nulls the phase fields
+    # without disturbing the track ones.
+    phase_spans: list = []
+    phase_owner: list = []
+    for ti, tr in enumerate(tracks):
+        pts = tr["points"]
+        for ph in tr.get("phases", []):
+            span = [p for p in pts if ph["t0"] <= p[0] <= ph["t1"]]
+            if len(span) >= 2:
+                phase_spans.append(span)
+                phase_owner.append((ti, ph))
+    if phase_spans:
+        try:
+            phase_vals = tracks_intensity(
+                kymo,
+                phase_spans,
+                intensity_width,
+                margin_multiplier=margin_multiplier,
+                polarity=polarity,
+                flat=flat,
+            )
+        except Exception:
+            logger.exception(
+                "kymograph phase intensity failed; nulling phase fields"
+            )
+            phase_vals = [dict(EMPTY_INTENSITY) for _ in phase_spans]
+        for (_ti, ph), vals in zip(phase_owner, phase_vals):
+            ph.update(vals)
+    # Counted BEFORE the filters, so it describes what the measurement
+    # managed rather than what survived the cut-offs. A degenerate
+    # polyline yields EMPTY_INTENSITY on its own, so this is non-zero
+    # for a per-track failure too, not only for the whole-kymograph
+    # except above.
+    return sum(1 for tr in tracks if tr.get("intensity_minus_bg") is None)
+
+
 # --- KymoButler detection core -----------------------------------------------
 #
 # ``import kymobutler`` happens inside each function that needs it rather than at
@@ -544,7 +805,10 @@ def kymograph_polarity(kymo: np.ndarray) -> float:
     """
     import kymobutler  # noqa: E402  (needs the path set above)
 
-    arr = np.asarray(kymo, dtype=np.float64)
+    # The same zero-filled-sample replacement detect_tracks applies before its
+    # own polarity decision, or the two disagree on every kymograph that touches
+    # the frame border (see ``fill_out_of_image``).
+    arr = np.asarray(fill_out_of_image(np.asarray(kymo)), dtype=np.float64)
     lo, hi = float(arr.min()), float(arr.max())
     if hi <= lo:
         return 1.0
@@ -581,71 +845,111 @@ def _kymobutler_device() -> str:
     return "cuda"
 
 
-def detect_tracks(
+def fill_out_of_image(kymo: np.ndarray) -> np.ndarray:
+    """The DETECTOR's copy of the kymograph with zero-filled samples replaced.
+
+    ``_sample_line_profiles`` fills every sample that falls outside the frame
+    with exactly 0, and upload registration zero-fills the border of shifted
+    frames, so a microtubule near the edge carries zeros in some or all of its
+    rows. ``preprocess_array`` rescales from the global minimum and decides the
+    polarity from the result, and those zeros decide it wrongly. Measured
+    2026-11-18 on 50 real kymographs of motors in vitro (TIRF 488, 16-bit):
+    4 had 1-4 out-of-image columns, all 4 were inverted, and KymoButler found 0
+    of their 63 annotated trajectories. Zeroing ONE border column in only the
+    last 10 % of the rows of 17 clean kymographs inverted 15 of them. Replacing
+    the zeros with the median of the other samples inverted none, in either
+    case.
+
+    The sampler reports no validity mask, and registration padding lies INSIDE
+    the frame anyway, so a zero cannot be told from a genuinely black sample by
+    position. It can by polarity: the decision is taken on the NONZERO samples
+    first. Bright-on-dark (the TIRF case, and every measured failure): a zero is
+    darker than the background, so it is padding or empty background, never a
+    trajectory — fill it. Dark-on-bright (e.g. an 8-bit channel saturating
+    near 255): a zero may BE a trajectory — keep every zero, which is the
+    behaviour before this fix. Only the detector input is filled: SNR, polarity
+    of the reported metrics and the intensity measurements keep reading the
+    original matrix.
+    """
+    import kymobutler  # noqa: E402  (needs the path set above)
+
+    zero = kymo == 0
+    if not zero.any() or zero.all():
+        return kymo
+    nonzero = kymo[~zero].astype(np.float64)
+    lo, hi = float(nonzero.min()), float(nonzero.max())
+    if hi > lo and kymobutler.is_negated((nonzero - lo) / (hi - lo)):
+        return kymo
+    filled = kymo.copy()
+    filled[zero] = np.median(nonzero)
+    return filled
+
+
+def resolve_binet_weights(weights: Optional[str] = None) -> str:
+    """The BiNet variant a request runs: its own choice, else the server default.
+
+    Raises ``ValueError`` for an unknown name, including a mistyped
+    ``KYMOBUTLER_DEFAULT_WEIGHTS`` — a typo must surface as ``velocity_error``,
+    not quietly fall back to the stock weights.
+    """
+    import kymobutler  # noqa: E402  (needs the path set above)
+
+    name = weights if weights is not None else kymobutler.DEFAULT_BINET_WEIGHTS
+    if name not in kymobutler.BINET_WEIGHTS:
+        raise ValueError(
+            f"unknown KymoButler BiNet weights {name!r}; "
+            f"known: {sorted(kymobutler.BINET_WEIGHTS)}"
+        )
+    return name
+
+
+def detect_track_points(
     kymo: np.ndarray,
     *,
     mode: str = "bidirectional",
     device: Optional[str] = None,
     min_size: Optional[int] = None,
     min_frames: Optional[int] = None,
-    pause_thresh: float = 0.10,
-) -> List[Dict[str, Any]]:
-    """Detect moving particles on a kymograph with KymoButler.
+    weights: Optional[str] = None,
+) -> Tuple[List[List[List[float]]], float]:
+    """The detection half of :func:`detect_tracks`: where the particles are.
 
-    Args:
-        kymo: ``(F, X)`` float array — F frames (time, top = first) x X
-            arc-length positions. The raw sampled intensity, NOT normalised.
-        mode: ``"bidirectional"`` (BiNet + decision module; resolves crossings)
-            or ``"unidirectional"`` (two-headed UniNet + connected components).
-        device: ``"cpu"`` / ``"cuda"``; auto-detected when None.
-        min_size: minimum skeleton pixel count per component. Defaults to
-            KymoButler's own per-mode value (10 bidirectional, 3 unidirectional).
-        min_frames: minimum frame span per trajectory. Same defaulting.
-        pause_thresh: column/frame speed below which a trajectory counts as
-            paused, for the run segmentation.
-
-    Returns:
-        One dict per detected track, sorted fastest-net-velocity first. The keys
-        are exactly the ones ``KymographTrack`` accepts before enrichment::
-
-            {
-              "points":      [[frame, x], ...]   # sub-pixel, time-ordered; x in
-                                                 #   kymograph COLUMNS (not px)
-              "net_pxframe": float               # (x_last-x_first)/t span, col/frame
-              "snr":         float
-              "total_run_time_frames":    float  # Sum of directed-run durations
-              "total_run_displacement_px": float # Sum |slope|*duration, COLUMNS
-            }
-
-        ``net_pxframe`` / ``total_run_displacement_px`` are in kymograph columns,
-        NOT image pixels — the Node backend scales by px-per-column (= arc length
-        / (n_samples-1)) before applying the µm calibration.
-
-        Per-run detail is intentionally NOT exposed — the run segmentation is an
-        internal step used only to aggregate the two totals above.
-        ``total_run_time`` counts only directed runs of >=6 frames; pauses AND
-        sub-6-frame directed flickers are excluded.
+    Takes the same arguments; see there. Returns ``(point_lists, polarity)``.
+    Each list is ``[[int row, float column], ...]`` in kymograph columns,
+    sub-pixel, rows strictly increasing but not necessarily every row, and the
+    lists stay in KymoButler's own order. ``polarity`` is the detector's reading
+    of the kymograph, ``-1.0`` when it inverted it and ``1.0`` otherwise.
     """
     import kymobutler  # noqa: E402  (needs the path set above)
 
     if kymo.ndim != 2 or kymo.shape[0] < 4 or kymo.shape[1] < 4:
-        return []
+        return [], 1.0
     if mode not in ("bidirectional", "unidirectional"):
         raise ValueError(f"unknown KymoButler mode: {mode!r}")
 
     kymo = kymo.astype(np.float32, copy=False)
     X = kymo.shape[1]
     dev = device or _kymobutler_device()
+    # Resolved for bidirectional only: UniNet has no variants, so a bad
+    # KYMOBUTLER_DEFAULT_WEIGHTS must not take the unidirectional path down too.
+    binet_weights = resolve_binet_weights(weights) if mode == "bidirectional" else "stock"
 
-    # KymoButler consumes a row-normalised, polarity-corrected copy. The SNR and
-    # the sub-pixel refinement below read the RAW matrix instead, because that is
-    # what the DoG detector this replaced reported and what the intensity
-    # metrics still measure — so the `snr` column stays comparable across the
-    # detector swap.
-    preprocessed, _raw, negated = kymobutler.preprocess_array(kymo)
+    # KymoButler consumes a row-normalised, polarity-corrected copy. The sub-pixel
+    # refinement below and the SNR (``track_kinematics``) read the RAW matrix
+    # instead, because that is what the DoG detector this replaced reported and
+    # what the intensity metrics still measure. Zero-filled (out-of-image) samples
+    # are replaced in the detector's copy only; see ``fill_out_of_image``.
+    preprocessed, _raw, negated = kymobutler.preprocess_array(fill_out_of_image(kymo))
 
     if mode == "bidirectional":
-        nets = kymobutler.load_models(("binet", "decnet"), device=dev)
+        if binet_weights == "stock":
+            # Exactly the call this module always made, so anything that patches
+            # ``load_models`` with the original signature keeps working.
+            nets = kymobutler.load_models(("binet", "decnet"), device=dev)
+        else:
+            nets = kymobutler.load_models(
+                ("binet", "decnet"), device=dev, binet_weights=binet_weights
+            )
         pred = kymobutler.segment_bidirectional(preprocessed, nets["binet"], dev)
         # ``track_bidirectional`` takes its OWN ``device=`` and it is NOT
         # optional: the nets already sit on ``dev``, and every tensor this
@@ -658,9 +962,16 @@ def detect_tracks(
             threshold=kymobutler.BIDIRECTIONAL_THRESHOLD,
             vision_threshold=kymobutler.DEFAULT_VISION_THRESHOLD,
             vision_net=nets["decnet"],
-            min_size=kymobutler.DEFAULT_MIN_SIZE if min_size is None else min_size,
+            # Defaults are bound to the weight variant (config.py records why).
+            min_size=(
+                kymobutler.BIDIRECTIONAL_MIN_SIZE_FRAMES[binet_weights][0]
+                if min_size is None
+                else min_size
+            ),
             min_frames=(
-                kymobutler.DEFAULT_MIN_FRAMES if min_frames is None else min_frames
+                kymobutler.BIDIRECTIONAL_MIN_SIZE_FRAMES[binet_weights][1]
+                if min_frames is None
+                else min_frames
             ),
             device=dev,
         )
@@ -680,36 +991,13 @@ def detect_tracks(
         )
         point_lists = [t.points for t in ant + ret]
 
-    # --- amplitude / noise scale, measured exactly as the DoG detector did ----
-    # KymoButler emits no SNR of its own, and ``snr`` is a wire field that both
-    # the Node mapper and the Excel export read. Reproducing the old estimator
-    # at the new trajectory positions keeps that column meaning the same thing:
-    # sigma from the MAD of the high-pass residual, amplitude from the
-    # per-row-baseline-subtracted RAW matrix (not KymoButler's normalised copy,
-    # whose units are arbitrary).
-    #
-    # ``polarity`` is the one thing the old estimator did not need. The DoG
-    # detector peaked on POSITIVE band-pass maxima only, so it could not see a
-    # dark trajectory on a bright background and never had to sign its
-    # amplitudes. KymoButler detects polarity and inverts, so it finds those —
-    # and reading their raw amplitude unsigned reports a NEGATIVE SNR for a
-    # perfectly good trajectory. Measured 2026-08-31 on 10 real production
-    # kymographs: 9 are bright-on-dark (polarity = +1, so this is a no-op and
-    # the column is bit-identical to what the old detector produced), and the
-    # tenth — a 640 nm channel whose raw median sits at 247 of 255 — is
-    # inverted, where all 16 trajectories came out at SNR -6.2..-2.5 before this
-    # sign. A track that runs AGAINST the detected polarity still gets a
-    # negative SNR, which is the honest signal that nothing is under it.
-    #
-    # ``negated`` is what preprocess_array already decided, so this cannot
+    # ``negated`` is what preprocess_array already decided, so the sign here cannot
     # disagree with kymograph_polarity() — which the route calls to sign the
     # intensity metrics measured beside these tracks.
     from scipy.ndimage import gaussian_filter
 
     polarity = -1.0 if negated else 1.0
     S = polarity * (kymo - np.median(kymo, axis=1, keepdims=True))
-    resid = S - gaussian_filter(S, (2.0, 2.0))
-    sig_i = 1.4826 * np.median(np.abs(resid - np.median(resid))) + 1e-9
     # The same DoG band-pass the old detector peaked on, used ONLY to nudge each
     # integer skeleton column onto the sub-pixel intensity maximum (clipped to
     # +/-1 column inside _subpixel_peak). KymoButler tracks a THINNED BINARY
@@ -717,20 +1005,120 @@ def detect_tracks(
     # slow trajectory's velocity to 0 or 1 column per frame.
     dog = gaussian_filter(S, 1.6) - gaussian_filter(S, 4.8)
 
-    out: List[Dict[str, Any]] = []
+    out: List[List[List[float]]] = []
     for pts in point_lists:
         if len(pts) < 2:
             continue
-        t_arr = np.asarray([int(r) for r, _c in pts], dtype=np.float64)
-        if t_arr[-1] <= t_arr[0]:
+        rows = [int(r) for r, _c in pts]
+        if rows[-1] <= rows[0]:
             continue
         cols = [min(max(int(round(c)), 0), X - 1) for _r, c in pts]
-        x_arr = np.asarray(
-            [_subpixel_peak(dog[int(t)], c, X) for t, c in zip(t_arr, cols)],
-            dtype=np.float64,
-        )
-        amps = [float(S[int(t), c]) for t, c in zip(t_arr, cols)]
+        out.append([[t, float(_subpixel_peak(dog[t], c, X))] for t, c in zip(rows, cols)])
+    return out, polarity
 
+
+def _sample_along(S: np.ndarray, rows: np.ndarray, cols: np.ndarray) -> np.ndarray:
+    """``np.interp(cols[i], np.arange(X), S[rows[i]])`` for every ``i``, at once.
+
+    Linear interpolation along a row, columns clipped to ``[0, X - 1]``. It is
+    the expression ``np.interp`` evaluates, in float64 (float32 arithmetic would
+    round ``hi - lo``): bit-identical to the per-point call on 60 000 random
+    points, both ends included.
+    """
+    X = S.shape[1]
+    c = np.clip(np.asarray(cols, dtype=np.float64), 0.0, X - 1)
+    j = np.minimum(np.floor(c).astype(np.int64), X - 2)
+    lo = S[rows, j].astype(np.float64)
+    hi = S[rows, j + 1].astype(np.float64)
+    return (hi - lo) * (c - j) + lo
+
+
+def track_kinematics(
+    kymo: np.ndarray,
+    point_lists: Sequence[Sequence[Sequence[float]]],
+    *,
+    polarity: float,
+    pause_thresh: float = 0.10,
+) -> List[Dict[str, Any]]:
+    """Net velocity, phases, run totals and SNR of trajectories on a kymograph.
+
+    A trajectory's numbers depend on its points, the RAW matrix and the polarity
+    only, so a detected trajectory and the same one supplied by a caller measure
+    the same. One dict per input, in input order and with nothing dropped; the
+    keys are the ones :func:`detect_tracks` documents, and ``points`` come back
+    as given.
+
+    **SNR** is the median, over every row of the trajectory, of the baseline- and
+    polarity-corrected intensity read at the stored sub-pixel column (linear
+    between columns), divided by the MAD noise of the high-pass residual. It used
+    to be read at the integer column of KymoButler's skeleton. The stored point is
+    the sub-pixel peak, up to one column away from that one, so a saved but
+    unedited trajectory could not reproduce its own SNR. A detected trajectory can
+    also skip rows (KymoButler splits a track only at a gap of more than twice its
+    minimum size), which is why the SNR is read along the densified path.
+
+    Measured shift, new minus old SNR per trajectory, on the trajectories the
+    0.05 column/frame cut-off kept, on 30 kymographs of the E2E clone of a
+    300-frame, 3-channel production video (10 MTs x 3 channels, 300 rows,
+    2026-12-03) and the two TIRF dumps of 2026-06-13 (621 rows); n
+    trajectories, then the median, p5 and p95 of the shift. A trajectory whose
+    sub-pixel peak sits exactly on its integer column and whose detector
+    skipped no row is unchanged; 70 of the 200 were, exactly.
+
+    ==========  =========  ===  ======  =======  ======
+    channel     weights      n  median  p5       p95
+    ==========  =========  ===  ======  =======  ======
+    488 nm      stock        6  +0.030  -0.419   +0.189
+    488 nm      finetuned   67  +0.000  -0.420   +0.486
+    640 nm      stock        5  +0.333  +0.020   +0.821
+    640 nm      finetuned   42  +0.022  -0.869   +1.516
+    IRM         stock        1  +0.000  +0.000   +0.000
+    IRM         finetuned   37  +0.000  -0.594   +0.000
+    TIRF 488    stock        6  +0.029  -0.121   +0.821
+    TIRF 488    finetuned   30  +0.000  -0.327   +0.775
+    TIRF 640    stock        0  (all 16 detected are below the cut-off)
+    TIRF 640    finetuned    6  +0.000  -10.066  +0.000
+    ==========  =========  ===  ======  =======  ======
+
+    Raises ``ValueError`` for a trajectory :func:`densify_track_points` refuses.
+    """
+    if not point_lists:
+        return []
+    from scipy.ndimage import gaussian_filter
+
+    # --- amplitude / noise scale, measured as the DoG detector did -------------
+    # KymoButler emits no SNR of its own, and ``snr`` is a wire field that both
+    # the Node mapper and the Excel export read: sigma from the MAD of the
+    # high-pass residual, amplitude from the per-row-baseline-subtracted RAW
+    # matrix (not KymoButler's normalised copy, whose units are arbitrary).
+    #
+    # ``polarity`` is the one thing the old estimator did not need. The DoG
+    # detector peaked on POSITIVE band-pass maxima only, so it could not see a
+    # dark trajectory on a bright background and never had to sign its
+    # amplitudes. KymoButler detects polarity and inverts, so it finds those —
+    # and reading their raw amplitude unsigned reports a NEGATIVE SNR for a
+    # perfectly good trajectory. Measured 2026-08-31 on 10 real production
+    # kymographs: 9 are bright-on-dark (polarity = +1, so this is a no-op), and
+    # the tenth — a 640 nm channel whose raw median sits at 247 of 255 — is
+    # inverted, where all 16 trajectories came out at SNR -6.2..-2.5 before this
+    # sign. A track that runs AGAINST the detected polarity still gets a
+    # negative SNR, which is the honest signal that nothing is under it.
+    k = np.asarray(kymo, dtype=np.float32)
+    S = polarity * (k - np.median(k, axis=1, keepdims=True))
+    resid = S - gaussian_filter(S, (2.0, 2.0))
+    sig_i = 1.4826 * np.median(np.abs(resid - np.median(resid))) + 1e-9
+
+    out: List[Dict[str, Any]] = []
+    for pts in point_lists:
+        dense = densify_track_points(pts)
+        amps = _sample_along(
+            S,
+            np.asarray([r for r, _c in dense], dtype=np.int64),
+            np.asarray([c for _r, c in dense], dtype=np.float64),
+        )
+
+        t_arr = np.asarray([int(r) for r, _c in pts], dtype=np.float64)
+        x_arr = np.asarray([float(c) for _r, c in pts], dtype=np.float64)
         net = float((x_arr[-1] - x_arr[0]) / (t_arr[-1] - t_arr[0]))
         phases = segment_phases(t_arr, x_arr, pause_thresh)
         segs = [p for p in phases if p["direction"] != 0]
@@ -748,6 +1136,101 @@ def detect_tracks(
                 "phases": phases,
             }
         )
+    return out
+
+
+def measure_tracks(
+    kymo: np.ndarray,
+    point_lists: Sequence[Sequence[Sequence[float]]],
+    *,
+    n_samples: int,
+    intensity_width: int,
+    margin_multiplier: float,
+    polarity: float,
+    pause_thresh: float = 0.10,
+    flat: Optional[np.ndarray] = None,
+) -> Tuple[List[Dict[str, Any]], int]:
+    """Measure supplied trajectories the way detected ones are measured.
+
+    ``(tracks, unmeasured_count)``, one track per input in input order. No
+    velocity cut-off, no intensity floor and no ``bright`` flag: what is dropped
+    or flagged is the caller's decision.
+    """
+    tracks = track_kinematics(
+        kymo, point_lists, polarity=polarity, pause_thresh=pause_thresh
+    )
+    unmeasured = enrich_tracks(
+        kymo,
+        tracks,
+        n_samples=n_samples,
+        intensity_width=intensity_width,
+        margin_multiplier=margin_multiplier,
+        polarity=polarity,
+        flat=flat,
+    )
+    return tracks, unmeasured
+
+
+def detect_tracks(
+    kymo: np.ndarray,
+    *,
+    mode: str = "bidirectional",
+    device: Optional[str] = None,
+    min_size: Optional[int] = None,
+    min_frames: Optional[int] = None,
+    pause_thresh: float = 0.10,
+    weights: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """Detect moving particles on a kymograph with KymoButler.
+
+    Args:
+        kymo: ``(F, X)`` float array — F frames (time, top = first) x X
+            arc-length positions. The raw sampled intensity, NOT normalised.
+        mode: ``"bidirectional"`` (BiNet + decision module; resolves crossings)
+            or ``"unidirectional"`` (two-headed UniNet + connected components).
+        weights: BiNet variant (``kymobutler.BINET_WEIGHTS``); None = the server
+            default (``KYMOBUTLER_DEFAULT_WEIGHTS``). Bidirectional mode only —
+            UniNet has no variants.
+        device: ``"cpu"`` / ``"cuda"``; auto-detected when None.
+        min_size: minimum skeleton pixel count per component. Defaults to the
+            per-mode value: bidirectional per BiNet variant
+            (``kymobutler.BIDIRECTIONAL_MIN_SIZE_FRAMES``: stock 10, finetuned 3),
+            unidirectional 3.
+        min_frames: minimum frame span per trajectory. Same defaulting.
+        pause_thresh: column/frame speed below which a trajectory counts as
+            paused, for the run segmentation.
+
+    Returns:
+        One dict per detected track, sorted fastest-net-velocity first. The keys
+        are exactly the ones ``KymographTrack`` accepts before enrichment::
+
+            {
+              "points":      [[frame, x], ...]   # sub-pixel, time-ordered; x in
+                                                 #   kymograph COLUMNS (not px)
+              "net_pxframe": float               # (x_last-x_first)/t span, col/frame
+              "snr":         float
+              "total_run_time_frames":    float  # Sum of directed-run durations
+              "total_run_displacement_px": float # Sum |slope|*duration, COLUMNS
+              "phases":      [{...}, ...]        # see segment_phases
+            }
+
+        ``net_pxframe`` / ``total_run_displacement_px`` are in kymograph columns,
+        NOT image pixels — the Node backend scales by px-per-column (= arc length
+        / (n_samples-1)) before applying the µm calibration.
+
+        ``phases`` tiles each trajectory, pauses included; the two totals are its
+        directed subset. ``total_run_time`` counts only directed runs of >= 6
+        frames.
+    """
+    lists, pol = detect_track_points(
+        kymo,
+        mode=mode,
+        device=device,
+        min_size=min_size,
+        min_frames=min_frames,
+        weights=weights,
+    )
+    out = track_kinematics(kymo, lists, polarity=pol, pause_thresh=pause_thresh)
     out.sort(key=lambda r: -abs(r["net_pxframe"]))
     return out
 
@@ -757,11 +1240,56 @@ _ANTERO = (248, 113, 113)  # net position increasing (+)
 _RETRO = (56, 189, 248)  # net position decreasing (-)
 _STATIC = (163, 163, 163)
 
+# (on, off) lengths of a dashed overlay line, in overlay pixels, so after the
+# vertical stretch. The same numbers as KYMO_SOURCE_DASH in
+# src/lib/kymographGeometry.ts. A source that is not listed is drawn solid.
+_SOURCE_DASH = {"edited": (6, 4), "manual": (2, 3)}
+
 
 def _track_color(net_pxframe: float) -> tuple:
     if abs(net_pxframe) < 0.02:
         return _STATIC
     return _ANTERO if net_pxframe > 0 else _RETRO
+
+
+def _draw_dashed(
+    draw,
+    pts: List[Tuple[float, float]],
+    pattern: Tuple[int, int],
+    fill: tuple,
+    width: int,
+) -> None:
+    """Draw a polyline dashed, the pattern measured along its whole length.
+
+    The phase carries across vertices: a supplied trajectory has one per row, a
+    few pixels apart, and a pattern that restarted at each would never reach its
+    gap. PIL paints both ends of a line, so a dash covers one pixel more than its
+    length and the gap after it one less: 6 on / 4 off comes out as 7 / 3.
+    """
+    on, off = pattern
+    period = on + off
+    s0 = 0.0  # arc length up to the current segment
+    for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+        length = float(np.hypot(x1 - x0, y1 - y0))
+        if length == 0:
+            continue
+        a = 0.0
+        while a < length:
+            phase = (s0 + a) % period
+            if phase < on:
+                b = min(length, a + (on - phase))
+                draw.line(
+                    [
+                        (x0 + (x1 - x0) * a / length, y0 + (y1 - y0) * a / length),
+                        (x0 + (x1 - x0) * b / length, y0 + (y1 - y0) * b / length),
+                    ],
+                    fill=fill,
+                    width=width,
+                )
+            else:
+                b = min(length, a + (period - phase))
+            a = b
+        s0 += length
 
 
 def render_overlay(
@@ -770,12 +1298,29 @@ def render_overlay(
     *,
     y_scale: int = 3,
 ) -> bytes:
-    """Draw detected tracks onto the kymograph as a standalone PNG.
+    """Draw trajectories onto the kymograph as a standalone PNG.
 
     ``base_rgb`` is the already-rendered (F, X, 3) uint8 kymograph. Each track
     is drawn as a direction-coloured polyline. The image is stretched
     vertically by ``y_scale`` so the (usually short) time axis is readable —
     the same trick the offline prototype used. Returns PNG bytes.
+
+    Integer kymograph coordinates are pixel centres, as in matplotlib's
+    ``imshow``, so a point on row ``t`` is drawn on the middle row of the
+    ``y_scale`` overlay rows that row ``t`` becomes,
+    ``t * y_scale + (y_scale - 1) / 2``, not on the top one. A browser view
+    that draws the same trajectories over the kymograph has to place them the
+    same way, or the two pictures disagree by up to half a row.
+
+    The line style says where the trajectory comes from (``tr["source"]``):
+
+    ===================  ==========================================
+    source               line (overlay pixels, after ``y_scale``)
+    ===================  ==========================================
+    ``"auto"`` or none   solid
+    ``"edited"``         dashed, 6 on / 4 off
+    ``"manual"``         dashed, 2 on / 3 off
+    ===================  ==========================================
     """
     import io
 
@@ -787,11 +1332,18 @@ def render_overlay(
         (X, T * y_scale), PILImage.NEAREST
     )
     draw = ImageDraw.Draw(img)
+    # The centre of a row's band; its top row would put every point a third
+    # of a row above the frame it belongs to.
+    centre = (y_scale - 1) / 2
     for tr in tracks:
         color = _track_color(tr["net_pxframe"])
-        pts = [(float(x), float(t) * y_scale) for t, x in tr["points"]]
+        pts = [(float(x), float(t) * y_scale + centre) for t, x in tr["points"]]
         if len(pts) > 1:
-            draw.line(pts, fill=color, width=2)
+            dash = _SOURCE_DASH.get(tr.get("source"))
+            if dash is None:
+                draw.line(pts, fill=color, width=2)
+            else:
+                _draw_dashed(draw, pts, dash, color, 2)
     buf = io.BytesIO()
     img.save(buf, format="PNG")
     return buf.getvalue()

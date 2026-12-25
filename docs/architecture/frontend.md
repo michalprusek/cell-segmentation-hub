@@ -63,8 +63,11 @@ than to carry authoritative data.
 | `ImageDisplayContext` | Per-channel window/level, colours, opacities, Smooth image (editor only)  |
 
 `ImageDisplayContext` is the one with non-obvious rules — window/level is
-**per channel**, session-only (as are brightness and contrast); colours and
-opacities are persisted per user in browser storage; and `smoothImage` — the
+**per channel**, and it, brightness, contrast and the active Min/Max channel are
+persisted per user × image on the server by `DisplaySettingsPersistence`
+(only windows with `userSet`; a video is one image, keyed by its container);
+colours and opacities are persisted per user in browser storage; and
+`smoothImage` — the
 `image-rendering` mode of the canvas bitmap — is persisted once per browser
 (`spheroseg.editor.smoothImage`) and is not reset by Reset or by a container
 switch. See

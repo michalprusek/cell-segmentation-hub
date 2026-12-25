@@ -16,6 +16,10 @@ import { logger } from '@/lib/logger';
 interface HandlerEditor {
   polygons: Polygon[];
   selectedPolygonId: string | null;
+  /** Rises each time the canvas is filled from outside: another frame, or this
+   *  one read again. That empties the selection; the user's own change of it
+   *  leaves the number alone. */
+  seed: number;
   handleDeletePolygon: (
     polygonId: string,
     options?: { silent?: boolean }
@@ -42,9 +46,9 @@ interface UsePolygonHandlersParams {
  *   - hoveredPolygonId
  *   - persistedSelectionTrackId
  *
- * Owns the MT cross-frame selection-remap effect (stage 4): when polygons
- * load for a new frame, finds the polygon whose trackId matches the persisted
- * selection and re-selects it in the editor.
+ * Owns the cross-frame selection effect (stage 4): it remembers the track of
+ * whatever is selected, by whichever gesture, and when polygons load for a new
+ * frame it selects the one with that trackId.
  */
 export function usePolygonHandlers({
   editor,
@@ -66,9 +70,38 @@ export function usePolygonHandlers({
   const [hiddenPolygonIds, setHiddenPolygonIds] = useState<Set<PolygonKey>>(
     new Set()
   );
-  // Cross-frame selection persistence: when the user picks an MT
-  // polyline, remember its trackId so frame scrubs can re-select the
-  // same MT instance on the new frame. null = no persistent selection.
+  // A polyline hidden before it had a track is hidden under its id. Once it
+  // receives a trackId (a save on a shared frame, or a propagate, mints one)
+  // its key is the trackId, and without this it would reappear — and become a
+  // target for the delete scribble again. Called where the ids are handed out,
+  // BEFORE the canvas has them, so each polygon is looked up under the key it
+  // has now: an id that already has a track here is another microtubule than
+  // the one hidden under it on another frame (ids are per-frame ordinals).
+  const renameHiddenKeys = useCallback(
+    (trackIds: ReadonlyMap<string, string>) => {
+      const receiving = editorRef.current
+        .getPolygons()
+        .filter(p => trackIds.has(p.id));
+      setHiddenPolygonIds(hidden => {
+        const renamed = receiving.filter(p => hidden.has(polygonKey(p)));
+        if (renamed.length === 0) return hidden;
+        const next = new Set(hidden);
+        for (const polygon of renamed) {
+          next.delete(polygonKey(polygon));
+          next.add(
+            polygonKey({ ...polygon, trackId: trackIds.get(polygon.id) })
+          );
+        }
+        return next;
+      });
+    },
+    []
+  );
+  // Cross-frame selection persistence: the track of the selected polygon, so
+  // frame scrubs can re-select the same instance on the new frame. While
+  // something is selected this is ITS track, or null when it has none. With
+  // nothing selected it is a track this frame lacks: carried over from another
+  // frame, or picked in the track list. null = no persistent selection.
   const [persistedSelectionTrackId, setPersistedSelectionTrackId] = useState<
     string | null
   >(null);
@@ -137,55 +170,95 @@ export function usePolygonHandlers({
     }
   }, []);
 
-  // Capture trackId at click so frame scrubbing re-attaches selection
-  // to the same MT instance on the new frame.
-  const handleSelectPolygon = useCallback((polygonId: string | null) => {
-    if (polygonId === null) {
-      setPersistedSelectionTrackId(null);
-    } else {
-      const p = editorRef.current.polygons.find(x => x.id === polygonId);
-      setPersistedSelectionTrackId(p?.trackId ?? null);
+  // Lets go of a track that this frame lacks. With nothing selected here, the
+  // effect below cannot see that the user wants nothing: Escape says so.
+  const forgetTrack = useCallback(() => setPersistedSelectionTrackId(null), []);
+
+  // Its track is remembered by the effect below, once the editor has selected
+  // it: what a press does depends on the edit mode.
+  const handleSelectPolygon = useCallback(
+    (polygonId: string | null) => {
+      if (polygonId === null) forgetTrack();
+      editorRef.current.handlePolygonSelection(polygonId);
+    },
+    [forgetTrack]
+  );
+
+  // Select a track by its id, on this frame if it is here and otherwise on the
+  // next frame that has it (the effect below). Not through
+  // `handlePolygonSelection`, which deletes in delete mode: a row of the track
+  // list is not a shape the user pressed.
+  const handleSelectTrack = useCallback((trackId: string | null) => {
+    setPersistedSelectionTrackId(trackId);
+    // Hidden with the eye, it would be selected, and deleted, unseen.
+    if (trackId) {
+      const key = trackId as PolygonKey;
+      setHiddenPolygonIds(prev => {
+        if (!prev.has(key)) return prev;
+        const next = new Set(prev);
+        next.delete(key);
+        return next;
+      });
     }
-    editorRef.current.handlePolygonSelection(polygonId);
+    const here = trackId
+      ? editorRef.current.polygons.find(p => p.trackId === trackId)
+      : undefined;
+    editorRef.current.setSelectedPolygonId(here?.id ?? null);
   }, []);
 
-  // Cross-frame selection remap. When polygons load for a new frame
-  // (initialPolygons replaces editor.polygons), find the polygon that
-  // shares the persisted trackId and re-select it. If no sibling exists
-  // on this frame (track wasn't matched here), selection is left null
-  // by the editor's own image-change reset and we don't fight it — but
-  // we log so a missing match is debuggable when a user reports
-  // "selection lost".
+  // Keeps `persistedSelectionTrackId` and the editor's selection together.
+  //
+  // Which of the two leads depends on what changed. When the canvas was filled
+  // from outside (`seed`), the editor has just dropped its selection and the
+  // remembered track puts it back. Otherwise the user changed the selection and
+  // it is the track that follows, whatever they did it with: a click on the
+  // canvas, a row of a panel, the context menu, Escape. Restoring the track on
+  // every change instead undid all of those that did not announce themselves,
+  // and picked the other one of two polygons sharing a trackId.
+  const seenRef = useRef<{
+    seed: number | undefined;
+    selected: string | null;
+    here: boolean;
+  }>({ seed: undefined, selected: null, here: false });
   useEffect(() => {
-    if (!persistedSelectionTrackId) return;
-    const match = editor.polygons.find(
-      p => p.trackId === persistedSelectionTrackId
-    );
-    if (match) {
-      if (editor.selectedPolygonId !== match.id) {
-        editor.setSelectedPolygonId(match.id);
-      }
-    } else if (editor.polygons.length > 0) {
-      // Polygons loaded but no match — track is not present on this
-      // frame. Surface via debug log so support can correlate user
-      // reports; UI deliberately stays quiet (toast on every scrub past
-      // a gap would be obnoxious).
-      logger.debug('Selected MT track not present on current frame', {
+    const { polygons, selectedPolygonId, seed } = editor;
+    const before = seenRef.current;
+    const seeded = before.seed !== seed;
+    const ofTrack = persistedSelectionTrackId
+      ? polygons.filter(p => p.trackId === persistedSelectionTrackId)
+      : [];
+    // The same shape if it is still here: a save fills this frame again, and
+    // two shapes may share a track.
+    const match = ofTrack.find(p => p.id === before.selected) ?? ofTrack[0];
+    seenRef.current = { seed, selected: selectedPolygonId, here: !!match };
+
+    if (selectedPolygonId) {
+      const selected = polygons.find(p => p.id === selectedPolygonId);
+      if (selected) setPersistedSelectionTrackId(selected.trackId ?? null);
+    } else if (match && (seeded || (!before.here && !before.selected))) {
+      // Without a seed: undo brought the shape back.
+      editor.setSelectedPolygonId(match.id);
+    } else if (match && before.selected) {
+      // Deselected while its shape is still there. A DELETED shape leaves its
+      // track remembered: the next frame selects it again.
+      setPersistedSelectionTrackId(null);
+    } else if (seeded && persistedSelectionTrackId && polygons.length > 0) {
+      // The track is not on this frame. Debug log only, so support can
+      // correlate a "selection lost" report; a toast on every scrub past a gap
+      // would be obnoxious.
+      logger.debug('Selected track not present on current frame', {
         trackId: persistedSelectionTrackId,
         frameImageId: imageId,
       });
     }
-    // Intentionally narrow deps: passing the whole `editor` object
-    // would re-fire on every render of useEnhancedSegmentationEditor
-    // (cursor moves, hovers). The destructured fields capture
-    // exactly the state this effect needs to react to.
+    // Intentionally narrow deps: the whole `editor` object would re-fire on
+    // every render of useEnhancedSegmentationEditor (cursor moves, hovers).
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
+    editor.seed,
     editor.polygons,
-    persistedSelectionTrackId,
     editor.selectedPolygonId,
-    editor.setSelectedPolygonId,
-    imageId,
+    persistedSelectionTrackId,
   ]);
 
   // Context menu handlers for polygon right-click. `silent` is forwarded for
@@ -260,6 +333,7 @@ export function usePolygonHandlers({
   return {
     hiddenPolygonIds,
     setHiddenPolygonIds,
+    renameHiddenKeys,
     hoveredPolygonId,
     setHoveredPolygonId,
     persistedSelectionTrackId,
@@ -270,6 +344,8 @@ export function usePolygonHandlers({
     handleTogglePolygonVisibility,
     handleDeletePolygonFromPanel,
     handleSelectPolygon,
+    handleSelectTrack,
+    forgetTrack,
     handleDeletePolygonFromContextMenu,
     handleSlicePolygonFromContextMenu,
     handleEditPolygonFromContextMenu,

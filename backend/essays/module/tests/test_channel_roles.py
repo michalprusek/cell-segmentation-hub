@@ -31,6 +31,7 @@ if str(PKG_ROOT) not in sys.path:
 
 import mt_pipeline  # noqa: E402
 from mt_pipeline.nd2_io import Position, read_acquisition_time  # noqa: E402
+import layout_fakes as fakes  # noqa: E402
 
 # Constant-valued frames, one distinct value per channel: any mix-up shows up as
 # a wrong number rather than as a shape error that a fake could accidentally
@@ -44,7 +45,7 @@ def _frame(value: int) -> np.ndarray:
 
 
 def _position(index: int = 0) -> Position:
-    return Position(
+    return Position.from_single(
         well_id="D03",
         position=index,
         irm=_frame(IRM_VALUE),
@@ -108,17 +109,15 @@ def run_evaluate(tmp_path, monkeypatch):
 
     overlay = _Recorder()
     data_dir = tmp_path / "data"
-    data_dir.mkdir()
-    fake_nd2 = data_dir / "WellD03_ChannelIRM_TIRF_488_Seq0000.nd2"
-    fake_nd2.touch()
+    fakes.patch_layout(monkeypatch, mt_pipeline, [
+        fakes.fh("WellD03_ChannelIRM_TIRF_488_Seq0000.nd2", ["IRM", "TIRF 488", "488 InSol"])])
 
-    iter_kwargs: dict = {}
+    plans: list = []
 
-    def _fake_iter_positions(path, **kwargs):
-        iter_kwargs.update(kwargs)
+    def _fake_iter_positions(source, plan):
+        plans.append(plan)
         yield _position(0)
 
-    monkeypatch.setattr(mt_pipeline, "find_nd2_files", lambda p: [fake_nd2])
     monkeypatch.setattr(mt_pipeline, "iter_positions", _fake_iter_positions)
     monkeypatch.setattr(mt_pipeline, "measure_frame", _fake_measure_frame)
     monkeypatch.setattr(mt_pipeline, "save_overlay", overlay)
@@ -133,7 +132,7 @@ def run_evaluate(tmp_path, monkeypatch):
         assert evaluate.main() == 0
         return types.SimpleNamespace(
             predicted=predicted, measured=measured, overlay=overlay,
-            out_dir=out_dir, iter_kwargs=iter_kwargs)
+            out_dir=out_dir, plans=plans)
 
     return _run
 
@@ -152,11 +151,12 @@ def test_readout_receives_the_tirf_channel(run_evaluate):
     assert int(result.measured[0].flat[0]) == TIRF_VALUE
 
 
-def test_channel_name_flags_reach_the_reader(run_evaluate):
-    """``--irm-name`` is plumbed through, so a differently-named channel works."""
-    result = run_evaluate("--irm-name", "reflect", "--tirf-name", "epi")
-    assert result.iter_kwargs["irm_match"] == ("reflect",)
-    assert result.iter_kwargs["tirf_match"] == ("epi",)
+def test_channel_name_flags_become_user_answers(run_evaluate):
+    """``--irm-name`` and ``--tirf-name`` reach the reader as roles the user gave."""
+    result = run_evaluate("--irm-name", "irm", "--tirf-name", "tirf")
+    (plan,) = result.plans
+    assert {c.key: (c.role, c.by) for c in plan.channels} == {
+        "IRM": ("trace", "user"), "TIRF_488": ("measure", "user"), "488_InSol": ("solution", "rule")}
 
 
 def test_one_overlay_per_channel(run_evaluate):
@@ -258,7 +258,8 @@ class _FakeND2File(_FakeND2):
     @property
     def metadata(self):
         return types.SimpleNamespace(channels=[
-            types.SimpleNamespace(channel=types.SimpleNamespace(name=n))
+            types.SimpleNamespace(channel=types.SimpleNamespace(name=n),
+                                  volume=types.SimpleNamespace(axesCalibrated=(True, True, False)))
             for n in self.names])
 
     def voxel_size(self):
@@ -274,12 +275,14 @@ class _FakeND2File(_FakeND2):
 
 
 @pytest.fixture
-def fake_nd2_reader(monkeypatch):
+def fake_nd2_reader(monkeypatch, tmp_path):
+    """Installs a fake recording behind ``tmp_path / "WellD03_x.nd2"``; returns its positions."""
     def _install(channel_names):
         holder = _FakeND2File(channel_names)
         monkeypatch.setattr(mt_pipeline.nd2_io.nd2, "ND2File",
                             lambda _path: holder)
-        return holder
+        (tmp_path / "WellD03_x.nd2").touch()
+        return fakes.read_positions([tmp_path / "WellD03_x.nd2"], tmp_path)
 
     return _install
 
@@ -291,8 +294,7 @@ def test_iter_positions_maps_real_world_channel_names(fake_nd2_reader,
     Worth pinning because ``irm`` and ``tirf`` are matched as substrings and the
     two names share the letters ``irf``; a sloppier match would collapse them.
     """
-    fake_nd2_reader(["IRM", "TIRF 488", "488 InSol"])
-    positions = list(mt_pipeline.iter_positions(tmp_path / "WellD03_x.nd2"))
+    positions = fake_nd2_reader(["IRM", "TIRF 488", "488 InSol"])
 
     assert len(positions) == 2                      # two fields of view
     p = positions[0]
@@ -306,30 +308,38 @@ def test_iter_positions_maps_real_world_channel_names(fake_nd2_reader,
 
 def test_iter_positions_survives_reordered_channels(fake_nd2_reader, tmp_path):
     """Channels are matched by name, so acquisition order must not matter."""
-    fake_nd2_reader(["488 InSol", "TIRF 488", "IRM"])
-    p = next(iter(mt_pipeline.iter_positions(tmp_path / "WellD03_x.nd2")))
+    p = fake_nd2_reader(["488 InSol", "TIRF 488", "IRM"])[0]
     assert int(p.irm.flat[0]) == 300                # IRM is now channel 2
     assert int(p.tirf.flat[0]) == 200
     assert int(p.solution.flat[0]) == 100
 
 
-def test_missing_irm_channel_raises_instead_of_substituting(fake_nd2_reader,
-                                                            tmp_path):
-    """No IRM means no valid segmentation input — fail the well, loudly.
-
-    evaluate.py counts this as a read failure and the essays worker turns a
-    non-zero failure count into a partial-run warning. Silently segmenting
-    whatever else is present is the behaviour being fixed.
-    """
-    fake_nd2_reader(["TIRF 488", "488 InSol"])
-    with pytest.raises(KeyError, match="irm"):
-        list(mt_pipeline.iter_positions(tmp_path / "WellD03_x.nd2"))
+def _main(tmp_path, monkeypatch, headers, *args):
+    import evaluate
+    fakes.patch_layout(monkeypatch, mt_pipeline, headers)
+    calls = fakes.patch_model(monkeypatch)
+    monkeypatch.setattr(sys, "argv", ["evaluate.py", "--data", str(tmp_path / "data"), "--out",
+                                      str(tmp_path / "out"), "--weights", str(tmp_path / "fake.pt"), *args])
+    return evaluate.main(), calls
 
 
-def test_overlapping_role_names_warn(fake_nd2_reader, tmp_path, capsys):
-    """Pointing both roles at one channel is legal, but never silent."""
-    fake_nd2_reader(["TIRF 488", "488 InSol"])
-    positions = list(mt_pipeline.iter_positions(tmp_path / "WellD03_x.nd2",
-                                                irm_match=("tirf",)))
-    assert int(positions[0].irm.flat[0]) == int(positions[0].tirf.flat[0])
-    assert "both resolve to channel" in capsys.readouterr().err
+def test_missing_irm_channel_stops_the_run_with_a_question(tmp_path, monkeypatch, capsys):
+    """No IRM means no valid segmentation input. The run stops before the model
+    and asks, rather than segmenting whatever else is present - the behaviour
+    being fixed - and rather than failing well by well."""
+    code, calls = _main(tmp_path, monkeypatch, [fakes.fh("WellD03_x.nd2", ["TIRF 488", "488 InSol"])])
+    assert code == 3 and calls == []
+    questions = [json.loads(line[len("[question] "):]) for line in capsys.readouterr().out.splitlines()
+                 if line.startswith("[question] ")]
+    assert {(q["target"], q["params"]["reason"]) for q in questions} == {
+        ("TIRF_488", "no_trace"), ("488_InSol", "no_trace")}
+
+
+def test_one_channel_cannot_take_two_roles(tmp_path, monkeypatch, capsys):
+    """Segmenting and measuring the same channel is exactly the defect this file
+    exists to prevent, so two flags naming one channel are refused."""
+    code, calls = _main(tmp_path, monkeypatch, [fakes.fh("WellD03_x.nd2", ["IRM", "TIRF 488", "488 InSol"])],
+                        "--irm-name", "tirf", "--tirf-name", "tirf")
+    assert code == 2 and calls == []
+    err = capsys.readouterr().err
+    assert "[error]" in err and "two roles" in err

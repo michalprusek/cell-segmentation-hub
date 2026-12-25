@@ -211,7 +211,26 @@ const DETAILS: Record<KnownModelId, V1Model> = {
       'Images over 64 megapixels are refused.',
     ],
   },
+  // Restricted module: never offered or accepted here (`PUBLIC_MODEL_IDS`,
+  // `isKnownModel`). The entry exists only so the record stays total.
+  medusa: {
+    name: 'MEDUSA (filopodia)',
+    description: 'Restricted.',
+    geometry: 'polygon',
+    classes: ['filopodium'],
+    threshold: null,
+    detectHoles: false,
+    inputDepth: 'native',
+  },
 };
+
+/** Models the public API never offers nor accepts (restricted modules). */
+const NON_PUBLIC_MODELS: ReadonlySet<string> = new Set(['medusa']);
+
+/** Model ids the public API offers, in registry order. */
+export const PUBLIC_MODEL_IDS: readonly KnownModelId[] = (
+  Object.keys(MODEL_REGISTRY) as KnownModelId[]
+).filter(id => !NON_PUBLIC_MODELS.has(id));
 
 /** YOLO segmentation labels are closed polygons; a centerline has no area. */
 export function outputFormatsFor(model: V1Model): OutputFormat[] {
@@ -223,7 +242,10 @@ export function outputFormatsFor(model: V1Model): OutputFormat[] {
 export const V1_MODELS: Readonly<Record<KnownModelId, V1Model>> = DETAILS;
 
 export function isKnownModel(id: string): id is KnownModelId {
-  return Object.prototype.hasOwnProperty.call(MODEL_REGISTRY, id);
+  return (
+    Object.prototype.hasOwnProperty.call(MODEL_REGISTRY, id) &&
+    !NON_PUBLIC_MODELS.has(id)
+  );
 }
 
 /** The `GET /api/v1/models` representation of one model. */

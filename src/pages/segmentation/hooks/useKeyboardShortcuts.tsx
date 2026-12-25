@@ -1,10 +1,11 @@
-import { logger } from '@/lib/logger';
 import { useEffect, useCallback, useRef } from 'react';
 import { EditMode } from '../types';
 import {
   annotationGeometryForProjectType,
   type AnnotationGeometry,
 } from '@/lib/polylineSemantics';
+import { isMicrotubuleProject } from '@/types';
+import { ownsKeyboard } from '../utils/ownsKeyboard';
 
 interface UseKeyboardShortcutsProps {
   /** Project type. `N`/`P` — and Tab-cycling — only reach the create mode this
@@ -34,6 +35,8 @@ interface UseKeyboardShortcutsProps {
   onEnter?: () => void;
   onKeyDown?: (key: string, event: KeyboardEvent) => void;
   onShowHelp?: () => void;
+  /** `[` / `]` while the eraser is armed: a smaller / larger radius. */
+  onEraserRadiusStep?: (direction: 1 | -1) => void;
 }
 
 /**
@@ -58,9 +61,11 @@ export const useKeyboardShortcuts = ({
   onEnter,
   onKeyDown,
   onShowHelp,
+  onEraserRadiusStep,
   projectType,
 }: UseKeyboardShortcutsProps) => {
   const geometry = annotationGeometryForProjectType(projectType);
+  const isMicrotubule = isMicrotubuleProject(projectType);
   const isShiftPressed = useRef(false);
   const isCtrlPressed = useRef(false);
   const isAltPressed = useRef(false);
@@ -76,12 +81,7 @@ export const useKeyboardShortcuts = ({
       // Update Space key state - only when not in input fields
       if (event.code === 'Space') {
         // Don't process Space when typing in inputs
-        const target = event.target as HTMLElement;
-        if (
-          target.tagName !== 'INPUT' &&
-          target.tagName !== 'TEXTAREA' &&
-          !target.isContentEditable
-        ) {
+        if (!ownsKeyboard(event)) {
           isSpacePressed.current = true;
           // Prevent space from scrolling the page when used for panning
           event.preventDefault();
@@ -89,20 +89,30 @@ export const useKeyboardShortcuts = ({
       }
 
       // Don't process shortcuts when typing in inputs
-      const target = event.target as HTMLElement;
-      if (
-        target.tagName === 'INPUT' ||
-        target.tagName === 'TEXTAREA' ||
-        target.isContentEditable
-      ) {
-        return;
-      }
+      if (ownsKeyboard(event)) return;
 
       const key = event.key.toLowerCase();
 
       // Call optional callback
       if (onKeyDown) {
         onKeyDown(key, event);
+      }
+
+      // The eraser's radius. By the key AND by its physical position: on a
+      // Czech (or German) layout `[` and `]` need AltGr, and the keys where a
+      // US keyboard has them type "ú" and ")". No modifier gate either — on
+      // Windows AltGr arrives as Ctrl+Alt.
+      if (editMode === EditMode.ErasePolyline && onEraserRadiusStep) {
+        if (key === '[' || event.code === 'BracketLeft') {
+          event.preventDefault();
+          onEraserRadiusStep(-1);
+          return;
+        }
+        if (key === ']' || event.code === 'BracketRight') {
+          event.preventDefault();
+          onEraserRadiusStep(1);
+          return;
+        }
       }
 
       // Handle shortcuts
@@ -274,8 +284,17 @@ export const useKeyboardShortcuts = ({
               selectedPolygonId,
               isShiftPressed.current,
               geometry,
-              projectType === 'neurite'
+              projectType === 'neurite',
+              isMicrotubule
             );
+          }
+          break;
+
+        // The microtubule eraser. Microtubule projects only, like its button.
+        case 'x':
+          if (!isCtrlPressed.current && isMicrotubule) {
+            event.preventDefault();
+            setEditMode(EditMode.ErasePolyline);
           }
           break;
 
@@ -291,13 +310,15 @@ export const useKeyboardShortcuts = ({
         // Help shortcut
         case 'h':
         case '?':
-          if (!isCtrlPressed.current) {
+          // Not from inside another dialog: the sheet would cover it.
+          if (
+            !isCtrlPressed.current &&
+            !(event.target as HTMLElement).closest?.(
+              '[role="dialog"], [role="alertdialog"]'
+            )
+          ) {
             event.preventDefault();
-            if (onShowHelp) {
-              onShowHelp();
-            } else {
-              showKeyboardHelp();
-            }
+            onShowHelp?.();
           }
           break;
       }
@@ -319,8 +340,10 @@ export const useKeyboardShortcuts = ({
       onEnter,
       onKeyDown,
       onShowHelp,
+      onEraserRadiusStep,
       geometry,
       projectType,
+      isMicrotubule,
     ]
   );
 
@@ -367,7 +390,8 @@ function cycleEditMode(
   selectedPolygonId: string | null,
   reverse: boolean = false,
   geometry: AnnotationGeometry | null = null,
-  isNeuriteProject: boolean = false
+  isNeuriteProject: boolean = false,
+  isMicrotubule: boolean = false
 ) {
   // Built in RAIL ORDER, so Tab walks the toolbar top to bottom. The two
   // selection-gated tools are interleaved rather than appended, which is why
@@ -385,6 +409,8 @@ function cycleEditMode(
     // would reach a tool that is not on the toolbar and whose gesture has
     // nothing to click, which is exactly the hole the geometry gate closed.
     ...(isNeuriteProject ? [EditMode.AssignNeurite] : []),
+    // Microtubule projects only, and just above Delete as on the rail.
+    ...(isMicrotubule ? [EditMode.ErasePolyline] : []),
     EditMode.DeletePolygon,
   ];
 
@@ -403,19 +429,4 @@ function cycleEditMode(
   }
 
   setEditMode(allModes[nextIndex]);
-}
-
-/**
- * Show keyboard shortcuts help modal
- * This function should be overridden by the consuming component
- * to show the KeyboardShortcutsModal
- */
-function showKeyboardHelp() {
-  // Default implementation logs to console in development
-  // This should be overridden by passing onShowHelp callback
-  if (process.env.NODE_ENV === 'development') {
-    logger.debug(
-      'Keyboard Shortcuts Help requested. Override showKeyboardHelp or provide onShowHelp callback.'
-    );
-  }
 }

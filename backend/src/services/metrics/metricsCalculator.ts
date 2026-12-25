@@ -189,7 +189,7 @@ interface PaperPanel {
   largest_core_component_frac?: number | null;
   core_centroid_shift?: number | null;
   core_fragmented?: number | null;
-  // Read-outs stored before 2026-11-11 also carry below_validated_regime and an
+  // Read-outs stored before 2026-12-26 also carry below_validated_regime and an
   // unvalidated_regime under an older rule; neither is read (see regimeFlags).
   unvalidated_regime?: number | null;
 }
@@ -208,7 +208,7 @@ export const UNVALIDATED_COLUMN_HEADER =
 // Derived here from Index B instead of being read from the panel, so that a
 // read-out stored under an older rule is exported under the current one
 // without recomputing anything. Until 2026-10 the flags keyed on Index B in
-// [0.15, 0.30) and on DI < 0.6; until 2026-11-11 an unvalidated range
+// [0.15, 0.30) and on DI < 0.6; until 2026-12-26 an unvalidated range
 // ([0.08, 0.47), then [0.08, 0.61)) stood beside a separate below-floor flag.
 // Now one flag: every Index B below the floor is unvalidated, because below it
 // the value screens for gross disintegration and is not a ranking.

@@ -166,6 +166,10 @@ export const cleanupQueueSchema = z.object({
  * Project workflow type — drives metric export format and editor behavior.
  * Mirrors the `type` column on the projects table.
  */
+// `filopodia` (MEDUSA) is restricted to accounts holding the module `medusa`:
+// only they may create, share or segment it (services/moduleAccess.ts). It is
+// not listed in the error message below (the module is not secret: the
+// frontend bundle names it).
 export const PROJECT_TYPES = [
   'spheroid',
   'spheroid_invasive',
@@ -174,10 +178,33 @@ export const PROJECT_TYPES = [
   'microtubules',
   'microcapsule',
   'neurite',
+  'filopodia',
 ] as const;
 export type ProjectType = (typeof PROJECT_TYPES)[number];
 
-const projectTypeSchema = z.enum(PROJECT_TYPES);
+/** Project types named in user-facing messages; restricted types omitted. */
+const PUBLIC_PROJECT_TYPES: readonly ProjectType[] = PROJECT_TYPES.filter(
+  t => t !== 'filopodia'
+);
+
+/** The message for an unknown project type. Also sent when a user without the
+ *  module asks for a restricted type, so both answers are indistinguishable. */
+export const INVALID_PROJECT_TYPE_MESSAGE = `Neplatný typ projektu. Povolené hodnoty: ${PUBLIC_PROJECT_TYPES.join(', ')}`;
+
+/**
+ * The one project-type validator; every schema that takes a type uses it. The
+ * error map keeps the messages Czech like the rest of this file (zod's own are
+ * English: "Expected 'spheroid' | …, received null") and tells a MISSING type
+ * apart from a wrong one.
+ */
+const projectTypeSchema = z.enum(PROJECT_TYPES, {
+  errorMap: issue => ({
+    message:
+      issue.code === 'invalid_type' && issue.received === 'undefined'
+        ? 'Typ projektu je povinný'
+        : INVALID_PROJECT_TYPE_MESSAGE,
+  }),
+});
 
 /**
  * Narrow an arbitrary string (e.g. `Project.type` from Prisma, where the
@@ -258,29 +285,40 @@ export const isModelCompatibleWithType = (
  * Schema for creating a new project
  */
 export const createProjectSchema = z.object({
+  // `.trim()` FIRST: zod runs string checks in order, so `.min(1).trim()`
+  // measured '   ' as three characters and then stored an empty title.
   title: z
     .string()
+    .trim()
     .min(1, 'Název projektu je povinný')
-    .max(255, 'Název projektu může mít maximálně 255 znaků')
-    .trim(),
+    .max(255, 'Název projektu může mít maximálně 255 znaků'),
   description: z
     .string()
     .max(1000, 'Popis může mít maximálně 1000 znaků')
     .trim()
     .optional()
     .nullable(),
-  type: projectTypeSchema.optional(),
+  // REQUIRED, deliberately. It was optional, and the column's
+  // `@default("spheroid")` then filled in whatever the client left out, so a
+  // project the user never typed came out as a spheroid project — and the
+  // type decides the model, the editor mode and the export format. The create
+  // dialog now starts with nothing selected; this is the same rule for any
+  // other client. The DB default stays (no migration) but is unreachable
+  // through the API.
+  type: projectTypeSchema,
 });
 
 /**
  * Schema for updating a project
  */
 export const updateProjectSchema = z.object({
+  // Trimmed before measuring, as in `createProjectSchema`: a rename to '   '
+  // must be refused, not stored as ''.
   title: z
     .string()
+    .trim()
     .min(1, 'Název projektu je povinný')
     .max(255, 'Název projektu může mít maximálně 255 znaků')
-    .trim()
     .optional(),
   description: z
     .string()

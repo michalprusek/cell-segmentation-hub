@@ -1,6 +1,6 @@
 # Optimized multi-stage build for backend with advanced caching
 # Stage 1: Base runtime dependencies
-FROM node:20-alpine AS base
+FROM node:22.23.5-alpine AS base
 RUN apk add --no-cache dumb-init curl openssl
 
 # Stage 2: Build dependencies
@@ -46,7 +46,10 @@ FROM base AS production
 # script-shell helpers spawned via child_process — they don't need the
 # full ML stack. Keeping them on the slim alpine production image
 # adds ~120 MB but lets the backend handle microscopy file uploads
-# without round-tripping to the ML container.
+# without round-tripping to the ML container. nd2's floor is the essays
+# image's (backend/essays/module/requirements.txt): build_flat_field.py reads
+# the light path through text_info and unstructured_metadata() as
+# mt_pipeline.layout does there.
 RUN apk add --no-cache \
     cairo pango jpeg giflib librsvg \
     ttf-dejavu ttf-liberation ttf-freefont \
@@ -54,7 +57,7 @@ RUN apk add --no-cache \
     python3 py3-pip py3-numpy py3-pillow \
     && fc-cache -fv \
     && pip3 install --no-cache-dir --break-system-packages \
-       'tifffile>=2024.1.30' 'nd2>=0.10.0'
+       'tifffile>=2024.1.30' 'nd2>=0.12.0'
 
 # Add build dependencies temporarily for canvas compilation
 RUN apk add --no-cache --virtual .build-deps \

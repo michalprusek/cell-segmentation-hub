@@ -1,7 +1,7 @@
 /**
- * The two propagate routes over real HTTP: the real router, the real
+ * The propagate routes over real HTTP: the real router, the real
  * validation chain, the real controller and the real `ResponseHelper`. Only
- * the service's two methods are stubbed — and `VideoAccessError` is kept
+ * the service's methods are stubbed — and `VideoAccessError` is kept
  * real, because the controller maps it to 404 by `instanceof`.
  */
 import request from 'supertest';
@@ -12,6 +12,7 @@ import type { MockedFunction } from 'vitest';
 const stubs = vi.hoisted(() => ({
   batch: vi.fn(),
   single: vi.fn(),
+  toImages: vi.fn(),
 }));
 
 vi.mock('../../../middleware/auth');
@@ -25,6 +26,7 @@ vi.mock('../../../services/segmentationService', async importOriginal => ({
   SegmentationService: class {
     propagateTracksGeometryForward = stubs.batch;
     propagateTrackGeometryForward = stubs.single;
+    propagateTracksToImages = stubs.toImages;
   },
 }));
 vi.mock('../../../utils/config', () => ({
@@ -49,7 +51,10 @@ vi.mock('../../../utils/config', () => ({
 
 import { segmentationRoutes } from '../segmentationRoutes';
 import { authenticate } from '../../../middleware/auth';
-import { VideoAccessError } from '../../../services/segmentationService';
+import {
+  PropagateTargetError,
+  VideoAccessError,
+} from '../../../services/segmentationService';
 
 const videoId = 'a1b2c3d4-e5f6-7890-abcd-ef1234567890';
 const BATCH = `/api/segmentation/videos/${videoId}/tracks/propagate-batch`;
@@ -79,6 +84,7 @@ describe('propagate routes', () => {
   beforeEach(() => {
     stubs.batch.mockReset();
     stubs.single.mockReset();
+    stubs.toImages.mockReset();
     (authenticate as MockedFunction<typeof authenticate>).mockImplementation(
       async (req, _res, next) => {
         (req as express.Request & { user?: unknown }).user = {
@@ -247,4 +253,105 @@ describe('propagate routes', () => {
       expect(stubs.single).toHaveBeenCalledTimes(1);
     });
   });
+
+  describe('POST /images/:imageId/tracks/propagate-to-images', () => {
+    const imageId = 'b2c3d4e5-f6a7-4901-bcde-f23456789012';
+    const target = (n: number) =>
+      `c3d4e5f6-a7b8-4012-8def-${String(n).padStart(12, '0')}`;
+    const URL = `/api/segmentation/images/${imageId}/tracks/propagate-to-images`;
+    const line = (key: unknown) => ({ key, points: bent().points });
+    const typed = { ...line('mt_1'), mtType: 'label-1', name: 'a' };
+    const body = (over: object = {}) => ({
+      targetIds: [target(1), target(2)],
+      polylines: [typed, line('mt_2')],
+      ...over,
+    });
+
+    it('hands the service the source, the targets and every polyline, and answers { targets }', async () => {
+      const targets = [
+        { targetId: target(1), outcome: 'changed', imageIds: [target(1)], skippedFrames: 0, skippedOriginals: 0 },
+        { targetId: target(2), outcome: 'busy', imageIds: [], skippedFrames: 0, skippedOriginals: 0 },
+      ];
+      stubs.toImages.mockResolvedValue(targets);
+      const res = await request(app)
+        .post(URL)
+        .send(body({ emptyTargetIds: [target(2)] }))
+        .expect(200);
+      expect(stubs.toImages.mock.calls).toEqual([
+        [imageId, body().targetIds, body().polylines, 'test-user-id', [target(2)]],
+      ]);
+      expect(res.body.data).toEqual({ targets });
+    });
+
+    it('takes a request that says nothing about empty targets, names or labels', async () => {
+      stubs.toImages.mockResolvedValue([]);
+      await request(app)
+        .post(URL)
+        .send(body({ polylines: [{ ...typed, name: null, mtType: null }] }))
+        .expect(200);
+      expect(stubs.toImages.mock.calls[0]?.[4]).toBeUndefined();
+    });
+
+    it.each<[string, object]>([
+      ['targetIds missing', body({ targetIds: undefined })],
+      ['targetIds empty', body({ targetIds: [] })],
+      ['targetIds not an array', body({ targetIds: target(1) })],
+      ['a target that is no UUID', body({ targetIds: [target(1), 'nope'] })],
+      ['a target that is an array', body({ targetIds: [[target(1)]] })],
+      ['emptyTargetIds not an array', body({ emptyTargetIds: target(1) })],
+      ['an empty target that is no UUID', body({ emptyTargetIds: ['nope'] })],
+      ['an empty target that is an array', body({ emptyTargetIds: [[target(1)]] })],
+      ['polylines missing', body({ polylines: undefined })],
+      ['polylines empty', body({ polylines: [] })],
+      ['an element that is null', body({ polylines: [null] })],
+      ['a single point', body({ polylines: [{ ...typed, points: [{ x: 1, y: 1 }] }] })],
+      ['x a numeric STRING', body({ polylines: [{ ...typed, points: [{ x: '5', y: 1 }, { x: 2, y: 2 }] }] })],
+      ['y missing', body({ polylines: [{ ...typed, points: [{ x: 5 }, { x: 2, y: 2 }] }] })],
+      // Known by nothing, the same request sent twice would leave two copies.
+      ['no key', body({ polylines: [line(undefined)] })],
+      ['an empty key', body({ polylines: [line('')] })],
+      ['a key that is null', body({ polylines: [line(null)] })],
+      ['a key that is a number', body({ polylines: [line(1)] })],
+      ['a key that is an array', body({ polylines: [line(['mt_1'])] })],
+      ['a key of 201 characters', body({ polylines: [line('x'.repeat(201))] })],
+      ['an mtType that is a number', body({ polylines: [{ ...typed, mtType: 3 }] })],
+      ['an mtType that is an array', body({ polylines: [{ ...typed, mtType: ['a'] }] })],
+      ['an mtType of 201 characters', body({ polylines: [{ ...typed, mtType: 'x'.repeat(201) }] })],
+      ['a name that is a number', body({ polylines: [{ ...typed, name: 3 }] })],
+      ['a name that is an array', body({ polylines: [{ ...typed, name: ['a'] }] })],
+    ])('refuses %s with 400 and never reaches the service', async (_n, sent) => {
+      const res = await request(app).post(URL).send(sent);
+      expect(res.status).toBe(400);
+      expect(stubs.toImages).not.toHaveBeenCalled();
+    });
+
+    it('refuses a non-UUID source', async () => {
+      await request(app)
+        .post('/api/segmentation/images/nope/tracks/propagate-to-images')
+        .send(body())
+        .expect(400);
+      expect(stubs.toImages).not.toHaveBeenCalled();
+    });
+
+    it('takes 2000 targets and refuses 2001', async () => {
+      stubs.toImages.mockResolvedValue([]);
+      const many = (n: number) =>
+        body({ targetIds: Array.from({ length: n }, (_, i) => target(i)) });
+      await request(app).post(URL).send(many(2000)).expect(200);
+      await request(app).post(URL).send(many(2001)).expect(400);
+      expect(stubs.toImages).toHaveBeenCalledTimes(1);
+    });
+
+    it.each<[string, Error, number]>([
+      ['a source the user cannot reach', new VideoAccessError(), 404],
+      ['a target it cannot have', new PropagateTargetError('not in this project'), 400],
+      ['a degenerate polyline', new Error('Propagated polyline needs at least 2 points'), 400],
+      ['anything else', new Error('db gone'), 500],
+    ])('answers %s with its own status', async (_n, error, status) => {
+      stubs.toImages.mockRejectedValue(error);
+      const res = await request(app).post(URL).send(body());
+      expect(res.status).toBe(status);
+    });
+  });
+
 });

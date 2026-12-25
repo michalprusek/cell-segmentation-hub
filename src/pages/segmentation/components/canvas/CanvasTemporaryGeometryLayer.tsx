@@ -12,6 +12,7 @@ import {
   dotRadiusStyle,
   screenPx,
 } from '../../utils/overlayScale';
+import { SCRIBBLE_TRAIL_WIDTH_PX } from '../../utils/scribbleErase';
 
 /** `on off` dash pattern in screen px. A CSS declaration, like every size in
  *  this layer, so it follows the overlay's inverse-zoom property. */
@@ -30,6 +31,11 @@ interface CanvasTemporaryGeometryLayerProps {
   selectedPolygonId: string | null;
   polygons: Polygon[];
   hoveredJoinTarget: { polygonId: string; endpoint: 'head' | 'tail' } | null;
+  /** The delete tool's held scribble, image coordinates. */
+  scribblePoints?: Point[];
+  /** The microtubule eraser's radius, IMAGE pixels: drawn as a circle around
+   *  the cursor while the eraser is armed. */
+  eraserRadius?: number;
 }
 
 /**
@@ -47,6 +53,8 @@ const CanvasTemporaryGeometryLayer: React.FC<
   selectedPolygonId,
   polygons,
   hoveredJoinTarget,
+  scribblePoints,
+  eraserRadius,
 }) => {
   // Every size here is in SCREEN pixels, through the same custom property
   // the committed shapes use (`utils/overlayScale.ts`). The preview line used
@@ -455,8 +463,72 @@ const CanvasTemporaryGeometryLayer: React.FC<
     );
   };
 
+  // The delete scribble. Its width is chosen so that it visibly touches a
+  // shape exactly when the hit test says it does (see SCRIBBLE_TRAIL_WIDTH_PX).
+  // A click is a one-point stroke; repeating the point gives the round cap
+  // something to draw, so the click shows the dot it tested.
+  const renderScribbleTrail = () => {
+    if (!scribblePoints || scribblePoints.length === 0) return null;
+    const pts =
+      scribblePoints.length === 1
+        ? [scribblePoints[0], scribblePoints[0]]
+        : scribblePoints;
+    return (
+      <polyline
+        data-testid="scribble-trail"
+        points={pts.map(pt => `${pt.x},${pt.y}`).join(' ')}
+        fill="none"
+        stroke="#ef4444"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        pointerEvents="none"
+        style={{
+          strokeWidth: screenPx(SCRIBBLE_TRAIL_WIDTH_PX),
+          opacity: 0.45,
+        }}
+      />
+    );
+  };
+
+  // The eraser: exactly the disc it erases, so its size reads in image
+  // pixels and follows the zoom. Two rings (dark under light) so it shows on
+  // a bright IRM background and on a dark one alike.
+  const renderEraserCursor = () => {
+    if (
+      editMode !== EditMode.ErasePolyline ||
+      !cursorPosition ||
+      !eraserRadius
+    ) {
+      return null;
+    }
+    return (
+      <g data-testid="eraser-cursor" pointerEvents="none">
+        <circle
+          cx={cursorPosition.x}
+          cy={cursorPosition.y}
+          r={eraserRadius}
+          fill="#f97316"
+          fillOpacity={0.15}
+          stroke="#000000"
+          strokeOpacity={0.55}
+          style={{ strokeWidth: screenPx(3) }}
+        />
+        <circle
+          cx={cursorPosition.x}
+          cy={cursorPosition.y}
+          r={eraserRadius}
+          fill="none"
+          stroke="#fdba74"
+          style={{ strokeWidth: screenPx(1.5) }}
+        />
+      </g>
+    );
+  };
+
   return (
     <g className="temporary-geometry-layer">
+      {renderScribbleTrail()}
+      {renderEraserCursor()}
       {renderCreatePolygonPreview()}
       {renderCreatePolylinePreview()}
       {renderSlicePreview()}

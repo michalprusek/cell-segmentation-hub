@@ -38,7 +38,7 @@ from scipy import ndimage
 
 # SHA-256 of the compute_di.py the functions below were copied from.
 ALGORITHM_SOURCE = "spheroid_seg/compute_di.py"
-ALGORITHM_SOURCE_SHA256 = "b84d9e7ff63b62fd2485fbb6d537086e75f1180645f01cbbac217cd747e48db3"
+ALGORITHM_SOURCE_SHA256 = "1672139d7ddb72fe0aebe5c4c959ecd415e87640d820c768dd59175851a4c860"
 
 # ---------------------------------------------------------------------------
 # VERBATIM from compute_di.py (constants and the four functions).
@@ -62,13 +62,17 @@ _S8 = np.ones((3, 3), dtype=int)
 # One regime flag, keyed on the outside-core fraction (Index B), the read-out of the paper. A predicted fraction
 # below VALIDATED_FRACTION_FLOOR is flagged `unvalidated_regime`; at and above it the read-out is returned unflagged.
 #
-# 0.61 is the lowest expert fraction of a dispersed released image (0.6137; 247 of the 263 expert 48 h masks lie at
-# or above it, and on those the model's fraction follows the expert's). Below it the release holds expert masks of
-# intact and compact spheroids and of three spheroids of intermediate expert fraction (0.48 to 0.55), and the
-# model reads all three at 0.0 to 0.08 (held-out model of run v7, analysis/di_core/di_core_heldout_lobo2026_v7.csv),
-# two of them within the values of the intact spheroids (at most 0.05 on the 265 held-out 0 h images). An
-# intermediate spheroid can therefore read anywhere below 0.61, and a value below it is a screen for gross
-# disintegration, not a ranking. The flag marks the read-out; it does not change it.
+# 0.61 is the lowest expert fraction of a dispersed released image (0.6131; 246 of the 263 expert 48 h masks lie at
+# or above it). Below it the release holds expert masks of intact and compact spheroids and of four spheroids of
+# intermediate expert fraction (0.48 to 0.59). Three are B5 wells, which the held-out model of run v7
+# (analysis/di_core/di_core_heldout_lobo2026_v7.csv) reads at 0.00 to 0.08, two of them within the values of the
+# intact spheroids (at most 0.051 on the 265 held-out 0 h images). The fourth, B2 G8, fell from 0.83 to 0.59 with the
+# cell-level B2 masks. Its share of corona 4-connected to the core (0.46) lies within the IQR of the dispersed B2
+# images (0.40 to 0.48), so its cells are scattered rather than attached as a rim, and its
+# fraction depends on the core boundary (0.60 to 0.91 over the core rule's 3 to 5 classes); run v7's B2 model, trained
+# without B2, reads it at 0.79. An intermediate spheroid of the B5 kind can therefore read anywhere below 0.61, and a
+# value below it is a screen for gross disintegration, not a ranking. The flag marks the read-out; it does not change
+# it.
 VALIDATED_FRACTION_FLOOR = 0.61
 
 

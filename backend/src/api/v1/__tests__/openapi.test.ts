@@ -6,7 +6,14 @@
  */
 import { describe, it, expect } from 'vitest';
 import { MODEL_REGISTRY, SEGMENTATION_MODELS } from '../../../constants/modelRegistry';
-import { OUTPUT_FORMATS, V1_MODELS, describeModel, outputFormatsFor } from '../models';
+import {
+  OUTPUT_FORMATS,
+  PUBLIC_MODEL_IDS,
+  V1_MODELS,
+  describeModel,
+  isKnownModel,
+  outputFormatsFor,
+} from '../models';
 import { JOB_PROBLEMS, SEGMENT_PROBLEMS, buildOpenApi } from '../openapi';
 import { PROBLEM_TYPES } from '../problem';
 import {
@@ -20,15 +27,28 @@ const doc = buildOpenApi() as any;
 const schemas = doc.components.schemas;
 
 describe('models', () => {
-  it('describes exactly the models in the registry — all fourteen', () => {
+  it('describes every model in the registry — all fifteen', () => {
+    // Total over the registry, restricted models included, so `V1_MODELS[id]`
+    // never misses for an id the app itself can hold.
     expect(Object.keys(V1_MODELS).sort()).toEqual([...SEGMENTATION_MODELS].sort());
-    expect(Object.keys(V1_MODELS)).toHaveLength(14);
-    expect(schemas.ModelId.enum).toEqual(Object.keys(MODEL_REGISTRY));
+    expect(Object.keys(V1_MODELS)).toHaveLength(15);
+  });
+
+  it('publishes every model except the restricted medusa, in registry order', () => {
+    // MEDUSA is a restricted module: the public API neither lists nor accepts
+    // it, and the document must not name it either.
+    expect(PUBLIC_MODEL_IDS).toEqual(SEGMENTATION_MODELS.filter(id => id !== 'medusa'));
+    expect(PUBLIC_MODEL_IDS).toHaveLength(14);
+    expect(schemas.ModelId.enum).toEqual([...PUBLIC_MODEL_IDS]);
+    expect(schemas.ModelId.enum).not.toContain('medusa');
+    expect(JSON.stringify(doc)).not.toMatch(/medusa|filopod/i);
+    expect(isKnownModel('medusa')).toBe(false);
+    expect(PUBLIC_MODEL_IDS.every(id => isKnownModel(id))).toBe(true);
   });
 
   it('every model description satisfies the Model schema it is published under', () => {
     const { required, properties } = schemas.Model;
-    for (const id of SEGMENTATION_MODELS) {
+    for (const id of PUBLIC_MODEL_IDS) {
       const model = describeModel(id) as Record<string, any>;
       for (const key of required) {
         expect(model, `${id}.${key}`).toHaveProperty(key);
@@ -80,7 +100,13 @@ describe('models', () => {
     // Mirrors NATIVE_DEPTH_MODELS in backend/segmentation/api/input_depth.py.
     expect(
       SEGMENTATION_MODELS.filter(id => V1_MODELS[id].inputDepth === 'native').sort()
-    ).toEqual(['microtubule', 'neurite_soma', 'neurite_soma_classical', 'neurite_soma_merged']);
+    ).toEqual([
+      'medusa',
+      'microtubule',
+      'neurite_soma',
+      'neurite_soma_classical',
+      'neurite_soma_merged',
+    ]);
   });
 });
 

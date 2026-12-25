@@ -1,9 +1,16 @@
 import dotenv from 'dotenv';
+import path from 'path';
 import { z } from 'zod';
 import { logger } from './logger';
 
 // Load environment variables
 dotenv.config();
+
+/** `dir` is `root` or below it, both resolved against the working directory. */
+function isInsideDir(dir: string, root: string): boolean {
+  const rel = path.relative(path.resolve(root), path.resolve(dir));
+  return rel === '' || (rel.split(path.sep)[0] !== '..' && !path.isAbsolute(rel));
+}
 
 // Configuration schema for validation
 const configSchema = z
@@ -102,6 +109,11 @@ const configSchema = z
         ? z.string().url()
         : z.string().url().default('http://localhost:8000'),
 
+    // Requests the backend lets occupy the ML's inference slot at once, all
+    // callers together (services/mlInferenceSlots.ts). 1 = the ML's own slot
+    // count; raise it only together with the ML's executor.
+    ML_INFERENCE_CONCURRENCY: z.coerce.number().int().min(1).default(1),
+
     // Microtubule temporal vote before tracking (services/tracking/temporalVote.ts).
     // `off` keeps every video frame's per-frame curves, without a rebuild.
     MT_TEMPORAL_VOTE: z.enum(['on', 'off']).default('on'),
@@ -125,6 +137,23 @@ const configSchema = z
     RATE_LIMIT_MAX: z.coerce.number().default(5000), // 5000 requests per minute for development
   })
   .refine(data => {
+    // EXPORT_DIR and UPLOAD_DIR must not contain each other. Exports inside
+    // UPLOAD_DIR are public: nginx and express.static serve it at /uploads/
+    // and an export zip is named after its project's title (the CERIT-SC copy
+    // set EXPORT_DIR=/app/uploads/exports on 2026-12-16 and a test export
+    // downloaded with no login to the app). Uploads inside EXPORT_DIR are at
+    // risk: the storage GC removes every entry of EXPORT_DIR older than its
+    // grace period, checks none of them against the database, and leaves
+    // them out of its mass-deletion breaker.
+    if (
+      isInsideDir(data.EXPORT_DIR, data.UPLOAD_DIR) ||
+      isInsideDir(data.UPLOAD_DIR, data.EXPORT_DIR)
+    ) {
+      throw new Error(
+        `EXPORT_DIR (${path.resolve(data.EXPORT_DIR)}) and UPLOAD_DIR (${path.resolve(data.UPLOAD_DIR)}) must not contain each other`
+      );
+    }
+
     // S3 storage validation
     if (data.STORAGE_TYPE === 's3') {
       if (!data.S3_ACCESS_KEY || data.S3_ACCESS_KEY.trim() === '') {

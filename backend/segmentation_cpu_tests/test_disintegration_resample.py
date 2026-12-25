@@ -192,16 +192,25 @@ def test_the_back_map_keeps_class_labels_and_shape():
 
 
 @pytest.mark.parametrize("um", [1.024, 1.6])  # factors 0.8 and 1.25
-def test_the_back_map_is_centred(um):
+def test_the_back_map_is_centred(um, monkeypatch):
     # cv2.INTER_NEAREST samples floor(x * scale), which moves a back-mapped
-    # disk by ~0.4 px; the centred variant by < 0.05 px (see _NEAREST).
+    # disk by 0.37-0.42 px; the centred variant by at most 0.11 px on the
+    # ML image's OpenCV 4.11 and 0.04 px on OpenCV 5 (see _NEAREST). The
+    # bound sits between the two, and the test checks that on the OpenCV it
+    # runs on: INTER_NEAREST must land outside it.
     plan, _ = dsc.plan_resample(1000, 1000, um)
     mh, mw = plan.model_height, plan.model_width
     yy, xx = np.ogrid[:mh, :mw]
     disk = (((yy - (mh - 1) / 2) ** 2 + (xx - (mw - 1) / 2) ** 2)
             <= (0.3 * mw) ** 2).astype(np.uint8)
-    ys, xs = np.nonzero(dsc.mask_to_original_grid(disk, plan))
-    assert abs(xs.mean() - 499.5) < 0.1 and abs(ys.mean() - 499.5) < 0.1
+
+    def offset():
+        ys, xs = np.nonzero(dsc.mask_to_original_grid(disk, plan))
+        return max(abs(xs.mean() - 499.5), abs(ys.mean() - 499.5))
+
+    assert offset() < 0.2
+    monkeypatch.setattr(dsc, "_NEAREST", cv2.INTER_NEAREST)
+    assert offset() > 0.2
 
 
 @pytest.mark.parametrize("um", [0.5 * 1.28 * 0.99, 2.0 * 1.28 * 1.01, 0.032, 40.0])
@@ -599,10 +608,19 @@ def test_dispatch_hands_the_pixel_size_to_the_disintegration_model_only():
     assert "um_per_px" not in loader.calls[-1][2]
 
 
+class _StaysConnected:
+    """The request `segment_image` watches for its client leaving; this
+    client never does."""
+
+    async def receive(self):
+        await asyncio.Event().wait()
+
+
 def _segment(loader, model: str, pixel_size_um, max_pixels=None):
     from fastapi import UploadFile
 
     return routes.segment_image(
+        request=_StaysConnected(),
         file=UploadFile(file=io.BytesIO(_png()), filename="frame.png"),
         model=model,
         threshold=0.5,
@@ -611,6 +629,7 @@ def _segment(loader, model: str, pixel_size_um, max_pixels=None):
         max_pixels=max_pixels,
         extra_channels=None,
         pixel_size_um=pixel_size_um,
+        frame_shifts=None,
         loader=loader,
     )
 

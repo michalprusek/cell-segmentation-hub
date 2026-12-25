@@ -114,6 +114,8 @@ const ANNOTATION_GEOMETRY: Record<ProjectType, AnnotationGeometry> = {
   // `type='external'` by `predict_neurite_soma` (`ml/model_loader.py`). A
   // hand-drawn polyline here would produce something no metric reads.
   neurite: 'polygon',
+  // MEDUSA emits one closed polygon per filopodium (class `filopodium`).
+  filopodia: 'polygon',
   sperm: 'polyline',
   microtubules: 'polyline',
 };

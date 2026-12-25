@@ -3,6 +3,7 @@ import { segmentationTimeoutMs } from '../constants/imageLimits';
 import axios, { AxiosInstance, AxiosError } from 'axios';
 import FormData from 'form-data';
 import { v4 as uuidv4 } from 'uuid';
+import { isDeepStrictEqual } from 'util';
 import { Agent as HttpAgent } from 'http';
 import { Agent as HttpsAgent } from 'https';
 import { logger } from '../utils/logger';
@@ -34,9 +35,20 @@ import {
 } from '../utils/polygonValidation';
 import { ImageService } from './imageService';
 import { previewService } from './previews/previewService';
+import { isWriteConflict, nextVersion } from './segmentationVersion';
 import { getStorageProvider } from '../storage/index';
 import { safeMlFilename } from '../utils/mlFilename';
-import { mapWithConcurrency } from '../utils/concurrency';
+import { multipartBody } from '../utils/multipartBody';
+import { mapWithConcurrency, type SemaphorePermit } from '../utils/concurrency';
+import {
+  ML_PROBE_HTTP_AGENT,
+  ML_PROBE_HTTPS_AGENT,
+  ML_PROBE_TIMEOUT_MS,
+  PermitRevokedError,
+  assertSlotHeld,
+  runMlInference,
+} from './mlInferenceSlots';
+import { inContainerOrder } from './containerOrder';
 import {
   findStaticChannel,
   withMintedTrackIds,
@@ -48,10 +60,19 @@ import { resolveSegmentationSource } from './video/types';
 import { serialiseImageMetricsForStorage } from './metrics/rasterImageMetrics';
 import {
   modelReadsPixelSize,
+  modelRequiresPixelSize,
+  PIXEL_SIZE_REQUIRED_MESSAGE,
   pixelSizeFormValue,
   resolveSegmentationPixelSizeUm,
 } from './segmentationPixelSize';
+import {
+  canUseModel,
+  canUseProjectType,
+  moduleForModel,
+} from './moduleAccess';
 import { toDbPolygon, toStoredPolygon } from '../utils/storedPolygon';
+import { confirmShiftsApplied, frameShiftsFor } from './video/frameShifts';
+import type { FrameShift } from './video/frameShifts';
 
 export interface SegmentationPoint {
   x: number;
@@ -96,9 +117,17 @@ export interface SegmentationPolygon {
    *  Neurite projects only; see OPTIONAL_POLYGON_FIELDS. */
   somaId?: string;
   somaIds?: string[];
+  /** A microtubule copied here from another image: what it is a copy of (see
+   *  `CopiedPolyline.key`). Its own ids are its own. */
+  copyOf?: string;
   /** The model's own semantic class (`microcapsule`, `membrane`, `sperm`, ...).
    *  `metricsCalculator` splits membranes from capsules on it. */
   class?: string;
+  /** MEDUSA (filopodia): index of the growth cone this filopodium was found
+   *  in, within its frame. Registered in OPTIONAL_POLYGON_FIELDS. */
+  coneIndex?: number;
+  /** MEDUSA (filopodia): a tiling seam cut this outline during inference. */
+  seamCut?: boolean;
 }
 
 /**
@@ -179,6 +208,9 @@ export function extractTrackedPolys(
   return m;
 }
 
+/** Prefix of the track ids the MEDUSA tracker mints (`filopodia.py`). */
+const FILOPODIA_TRACK_ID_PREFIX = 'filo_';
+
 export function diffTrackOps(
   previousPolys: unknown[],
   newPolys: unknown[]
@@ -238,6 +270,9 @@ export interface PropagatedPolyline {
   name?: string | null;
   geometry?: 'polygon' | 'polyline';
   points: Array<{ x: number; y: number }>;
+  /** What the microtubule is a copy of (see `CopiedPolyline.key`). The server
+   *  reads it off the source frame; a client's is not looked at. */
+  copyOf?: string;
 }
 
 /** What a propagate did with ONE microtubule — see
@@ -264,6 +299,200 @@ export class VideoAccessError extends Error {
   }
 }
 
+/** A microtubule to copy into other images of the project. */
+export interface CopiedPolyline {
+  /**
+   * The one microtubule all its copies are copies of: its `instanceId` or, when
+   * it is itself a copy, its `copyOf`. The model names every instance at random,
+   * and nothing renames one afterwards. Not its `trackId`: the tracker replaces
+   * those, and joins two microtubules in one when it takes them for the same; a
+   * propagate that went by them would overwrite or drop somebody else's copy.
+   */
+  key: string;
+  name?: string | null;
+  /** The type label; null or absent clears it on an earlier copy. */
+  mtType?: string | null;
+  points: Array<{ x: number; y: number }>;
+}
+
+/** What happened to ONE image (or video) microtubules were copied into. */
+export interface PropagateTargetResult {
+  targetId: string;
+  /**
+   * - `changed`: at least one image was written
+   * - `unchanged`: it already held exactly these microtubules
+   * - `original`: the microtubules come from there; an original is never
+   *   replaced by its own copy, nor doubled
+   * - `segmented`: the caller took it for empty, and it is not any more
+   * - `size_differs`: not the source's width and height, so the coordinates
+   *   mean another place there (also when either size is unknown)
+   * - `missing`: not (or no longer) an image of the source's project
+   * - `busy`: a segmentation is waiting or running; its result would replace
+   *   what was written
+   * - `unreadable`: its stored polygons cannot be parsed
+   * - `conflict`: somebody else kept writing it
+   * - `failed`: the write failed; nothing is known about the reason here
+   *
+   * Only `changed` wrote anything.
+   */
+  outcome:
+    | 'changed'
+    | 'unchanged'
+    | 'original'
+    | 'segmented'
+    | 'size_differs'
+    | 'missing'
+    | 'busy'
+    | 'unreadable'
+    | 'conflict'
+    | 'failed';
+  /** The rows that hold the microtubules now, written or already: the image
+   *  itself, or the frames of a video. */
+  imageIds: string[];
+  /** Frames of a video left alone: another size, or unreadable. */
+  skippedFrames: number;
+  /** Microtubules left alone, because this is where they come from. */
+  skippedOriginals: number;
+}
+
+/** A propagate to other images that makes no sense as asked: a target that is a
+ *  single frame or the source itself, or two microtubules known by one id. */
+export class PropagateTargetError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'PropagateTargetError';
+  }
+}
+
+/**
+ * A save was built on a read the database has since moved past.
+ *
+ * Why it exists: every save diffs the stored trackIds against the payload and
+ * mirrors a "deleted" track onto every other frame of the video. Reproduced on
+ * a real backend (2026-11-30): an editor that loaded a frame before a tracker
+ * pass re-minted the trackIds saved it afterwards, the re-minted ids were
+ * absent from its payload, and the save removed every polyline from every
+ * sibling frame — 2 → 0 per frame, HTTP 200, no warning. Refusing the save is
+ * the only safe answer: the client reloads and redoes its edit on the current
+ * state. The controller answers it with 409 and this `code`.
+ */
+export class SegmentationConflictError extends Error {
+  readonly code = 'SEGMENTATION_STALE' as const;
+  constructor(
+    message = 'Segmentation changed on the server since it was loaded'
+  ) {
+    super(message);
+    this.name = 'SegmentationConflictError';
+  }
+}
+
+/** Another writer holds rows that a propagate is about to write. */
+class RowsInUseError extends SegmentationConflictError {}
+
+/**
+ * HTTP statuses with which the ML service judges the REQUEST itself — the
+ * file, the model or a parameter — rather than its own state: the same image
+ * gets the same answer on every attempt. 400 is a file that will not decode
+ * (`input_depth.decode_or_400`), an unknown model or a refused field; 413 a
+ * frame over a model's pixel ceiling; 415 a media type it does not take; 422
+ * FastAPI's request validation. Timeouts, 5xx and connection errors are not
+ * here: those can pass.
+ */
+const DETERMINISTIC_ML_STATUSES: ReadonlySet<number> = new Set([
+  400, 413, 415, 422,
+]);
+
+/**
+ * The ML service refused the request (a status in `DETERMINISTIC_ML_STATUSES`).
+ * The message is the ML service's own `detail`, so it is what the user sees as
+ * the reason; the queue fails such an item at once instead of retrying it. On
+ * 2026-12-04 seven JPEGs that PIL refuses ("The file could not be decoded as
+ * an image: OSError") were each sent four times.
+ */
+export class MlRequestRejectedError extends Error {
+  constructor(
+    readonly status: number,
+    message: string
+  ) {
+    super(message);
+    this.name = 'MlRequestRejectedError';
+  }
+}
+
+/**
+ * The ML service's `detail` as one readable line, or null for none. It comes
+ * in three shapes: a string (`HTTPException(detail="…")`), an object (the 413
+ * ceiling, the 500/504 envelopes with `error` and `message`) and FastAPI's
+ * validation list of `{ loc, msg }`.
+ */
+export function mlDetailText(detail: unknown): string | null {
+  if (typeof detail === 'string') {
+    return detail.trim() || null;
+  }
+  if (Array.isArray(detail)) {
+    const parts = detail.map(entry => {
+      const { loc, msg } = (entry ?? {}) as { loc?: unknown; msg?: unknown };
+      if (typeof msg !== 'string') {
+        return JSON.stringify(entry);
+      }
+      return Array.isArray(loc) ? `${loc.join('.')}: ${msg}` : msg;
+    });
+    return parts.join('; ') || null;
+  }
+  if (detail && typeof detail === 'object') {
+    const d = detail as Record<string, unknown>;
+    if (
+      typeof d.width === 'number' &&
+      typeof d.height === 'number' &&
+      typeof d.max_pixels === 'number'
+    ) {
+      return `The image is ${d.width} x ${d.height} px, more than the ${d.max_pixels} px this model accepts`;
+    }
+    if (typeof d.message === 'string') {
+      return typeof d.error === 'string'
+        ? `${d.error}: ${d.message}`
+        : d.message;
+    }
+    return JSON.stringify(detail);
+  }
+  return null;
+}
+
+/** One sibling write of a cross-frame propagation: the new polygons, plus the
+ *  `updatedAt` the propagation READ them at, so the write can be
+ *  compare-and-set — a sibling the tracker rewrote in between must not be
+ *  overwritten with polygons derived from its older state. */
+export interface SiblingWrite {
+  /** The sibling frame's image id — reported back so the editor can evict
+   *  its cached copy, whose version this write moves. */
+  imageId: string;
+  /** Orders the save's writes the way the tracker orders its own. */
+  frameIndex: number | null;
+  segmentationId: string;
+  readUpdatedAt: Date;
+  polygonsJson: string;
+  /** This write removes a track the sibling held (a delete-by-track), as
+   *  opposed to only renaming / reclassifying one. */
+  removesTracks: boolean;
+}
+
+/** What a track op did to the frame the editor is showing: the version it
+ *  read and the version it wrote. The editor adopts `after` as its save
+ *  precondition only when `before` is the version it holds — otherwise the
+ *  frame had already moved under it, and its next save must still be refused.
+ *  Absent when the op did not write that frame. */
+export interface WatchedFrameVersion {
+  imageId: string;
+  before: Date;
+  after: Date;
+}
+
+/** Interactive-transaction options for a save. The same values the tracker
+ *  write-back uses: a delete-by-track rewrites every frame of a video (up to
+ *  ~56 MB of polygon JSON on a 300-frame container), which the 5 s Prisma
+ *  default does not reliably cover. */
+const SAVE_TX_OPTIONS = { timeout: 60_000, maxWait: 10_000 } as const;
+
 /**
  * Parse a frame's polygons for a WRITE path. Unlike `parsePolygonsJsonForDiff`
  * (lenient — returns `[]` on corrupt/non-array, which is safe only for a
@@ -277,7 +506,10 @@ export function parsePolygonsForWrite(json: string): {
 } {
   try {
     const parsed = JSON.parse(json);
-    return Array.isArray(parsed)
+    // An entry that is no polygon is as unreadable as broken JSON: the writers
+    // look into every entry, and dropping it would be a guess.
+    return Array.isArray(parsed) &&
+      parsed.every(p => typeof p === 'object' && p !== null)
       ? { polygons: parsed, corrupt: false }
       : { polygons: [], corrupt: true };
   } catch {
@@ -347,7 +579,8 @@ export function setPolygonsTrackType(
  * Write the neurite -> soma assignment onto one frame's polygons.
  *
  * `assignments` maps a NEURITE polygon's id to the id of the soma polygon that
- * owns it; a polygon absent from the map has its `somaId` CLEARED. That is the
+ * owns it; a polygon absent from the map has its `somaId` CLEARED (unless
+ * `keepAssigned`, the automatic run: it only fills in). That is the
  * right default rather than "leave it alone": the map is a whole-frame answer
  * from one pipeline run, so a polygon the run did not attribute is one the
  * pipeline could not attribute, and keeping a stale value from an earlier run
@@ -359,7 +592,8 @@ export function setPolygonsTrackType(
  */
 export function setPolygonsSomaId(
   polys: unknown[],
-  assignments: ReadonlyMap<string, string>
+  assignments: ReadonlyMap<string, string>,
+  options: { keepAssigned?: boolean } = {}
 ): { polygons: unknown[]; changed: number } {
   let changed = 0;
   const polygons = polys.map(p => {
@@ -380,6 +614,9 @@ export function setPolygonsSomaId(
       : typeof rec.somaId === 'string' && rec.somaId.length > 0
         ? [rec.somaId]
         : [];
+    if (options.keepAssigned && current.length > 0) {
+      return p;
+    }
     const owner = id ? assignments.get(id) : undefined;
     const next = owner === undefined ? [] : [owner];
 
@@ -410,8 +647,8 @@ export function setPolygonsSomaId(
 
 /**
  * Overwrite-or-insert a propagated polyline into one frame's polygon list: drop
- * any existing polyline already carrying `trackId` (overwrite), then append a
- * fresh copy that shares the trackId (add where missing). `makeId` supplies a
+ * any existing polyline already carrying `trackId` (overwrite) and put a fresh
+ * copy that shares the trackId in its place (or at the end, where missing). `makeId` supplies a
  * unique per-polygon id so the frame's ids stay distinct.
  */
 export function upsertTrackPolyline(
@@ -432,6 +669,12 @@ export function upsertTrackPolyline(
     throw new Error('Propagated polyline needs at least 2 finite points');
   }
   const { polygons } = removePolygonsWithTrackId(polys, trackId);
+  // A copy that replaces one takes its PLACE in the list: the exports number the
+  // microtubules of a picture in list order, so moving it to the end would make
+  // "MT1" here another microtubule than on the frame it was propagated from.
+  const place = polys.findIndex(
+    p => (p as Record<string, unknown>).trackId === trackId
+  );
   // The type label is the one per-polygon field the track owns that the source
   // frame does not send. The editor and the exports resolve it from EACH
   // frame's own polygon, so dropping it here un-typed the microtubule on every
@@ -461,7 +704,214 @@ export function upsertTrackPolyline(
   if (typeof priorMtType === 'string' && priorMtType) {
     copy.mtType = priorMtType;
   }
-  polygons.push(copy);
+  // It follows the microtubule that is propagated, not the one it replaces: a
+  // native would become a "copy" and be overwritten by the next propagate from
+  // the other image, a copy would no longer be found by it.
+  if (polyline.copyOf) {
+    copy.copyOf = polyline.copyOf;
+  }
+  // (Nothing before the first of them was removed, so its index still holds.)
+  polygons.splice(place === -1 ? polygons.length : place, 0, copy);
+  return polygons;
+}
+
+/** Every propagated polyline is at least two finite points. Checked before any
+ *  frame is read, so a bad one cannot cost the read and then fail half way, and
+ *  the answer does not depend on whether there is a frame to write. */
+function assertPropagatable(
+  polylines: ReadonlyArray<{ points: Array<{ x: number; y: number }> }>
+): void {
+  for (const { points } of polylines) {
+    if (!Array.isArray(points) || points.length < 2) {
+      throw new Error('Propagated polyline needs at least 2 points');
+    }
+    if (!points.every(p => Number.isFinite(p?.x) && Number.isFinite(p?.y))) {
+      throw new Error('Propagated polyline needs at least 2 finite points');
+    }
+  }
+}
+
+/** A microtubule on its way to other frames, and how many took it. */
+interface StampedTrack {
+  polyline: PropagatedPolyline;
+  trackId: string;
+  framesChanged: number;
+  framesUnchanged: number;
+}
+
+/**
+ * One frame's polygons with the microtubules written in, in order, or null when
+ * it already holds every one of them exactly. Counts per microtubule.
+ */
+function stampTracks(
+  stored: unknown[],
+  tracks: readonly StampedTrack[]
+): unknown[] | null {
+  let polygons = stored;
+  let changed = false;
+  for (const track of tracks) {
+    if (trackPolylineMatches(polygons, track.trackId, track.polyline)) {
+      track.framesUnchanged++;
+      continue;
+    }
+    polygons = upsertTrackPolyline(
+      polygons,
+      track.trackId,
+      track.polyline,
+      uuidv4
+    );
+    track.framesChanged++;
+    changed = true;
+  }
+  return changed ? polygons : null;
+}
+
+/** A long video is megabytes of JSON a frame at a time: let others in between. */
+const breathe = async (n: number): Promise<void> => {
+  if (n % 20 === 19) {
+    await new Promise(resolve => setImmediate(resolve));
+  }
+};
+
+const nothingCopied = (
+  targetId: string,
+  outcome: PropagateTargetResult['outcome']
+): PropagateTargetResult => ({
+  targetId,
+  outcome,
+  imageIds: [],
+  skippedFrames: 0,
+  skippedOriginals: 0,
+});
+
+/** The ids a copy gets in one target, the same on every frame of a video. */
+interface CopyIdentity {
+  instanceId: string;
+  /** Only in a video of several frames, where it joins the copies to a track. */
+  trackId?: string;
+}
+
+const nonEmpty = (value: unknown): value is string =>
+  typeof value === 'string' && value.length > 0;
+
+/** What this polygon is a copy of, if it is one. */
+const copyOf = (polygon: unknown): string | undefined => {
+  const key = (polygon as Record<string, unknown>).copyOf;
+  return nonEmpty(key) ? key : undefined;
+};
+
+/** The microtubule this polygon IS: what its copies would be copies of. */
+const originalKey = (polygon: unknown): string | undefined => {
+  const { instanceId } = polygon as Record<string, unknown>;
+  return copyOf(polygon) === undefined && nonEmpty(instanceId)
+    ? instanceId
+    : undefined;
+};
+
+/**
+ * The ids that the copies of a microtubule have in a target and that are theirs
+ * ALONE there, for one that a frame lacks to take: it belongs to the others. Not an
+ * id that any other polygon of the target goes by: the tracker joins a copy with
+ * the same filament where the model found it, or with another copy, and two
+ * polylines of a frame in one track are deleted together. Judged over the whole
+ * target, so that all its frames get the same ids.
+ */
+function copyIdentities(
+  held: readonly unknown[]
+): (key: string) => Partial<CopyIdentity> {
+  const FIELDS = ['instanceId', 'trackId'] as const;
+  const holders = new Map<unknown, Set<string | undefined>>();
+  for (const polygon of held) {
+    for (const field of FIELDS) {
+      const id = (polygon as Record<string, unknown>)[field];
+      const who = holders.get(id) ?? new Set();
+      holders.set(id, who.add(copyOf(polygon)));
+    }
+  }
+  const identities = new Map<string, Partial<CopyIdentity>>();
+  for (const polygon of held) {
+    const key = copyOf(polygon);
+    if (key !== undefined) {
+      const identity = identities.get(key) ?? {};
+      for (const field of FIELDS) {
+        const id = (polygon as Record<string, unknown>)[field];
+        if (nonEmpty(id) && holders.get(id)?.size === 1) {
+          identity[field] ??= id;
+        }
+      }
+      identities.set(key, identity);
+    }
+  }
+  return key => identities.get(key) ?? {};
+}
+
+/**
+ * One frame's polygons with a copy of each microtubule in them, or the same array
+ * when it already holds exactly that. Pure.
+ *
+ * An earlier copy is changed where it stands: it keeps its ids (the editor's
+ * hidden state, the track) and its place in the list, because the exports number
+ * the microtubules of a picture in list order. Other copies of the same one are
+ * dropped. The ids of one that is new here come with it (`copyIdentities`).
+ *
+ * One pass over the frame: 146 microtubules into 300 frames is ordinary.
+ */
+export function placeCopies(
+  stored: unknown[],
+  copies: ReadonlyMap<
+    string,
+    { polyline: CopiedPolyline; identity: CopyIdentity }
+  >,
+  makeId: () => string
+): unknown[] {
+  let changed = false;
+  const placed = new Set<string>();
+  const contents = (polyline: CopiedPolyline): Record<string, unknown> => ({
+    geometry: 'polyline',
+    points: polyline.points.map(pt => ({ x: pt.x, y: pt.y })),
+    ...(polyline.name ? { name: polyline.name } : {}),
+    ...(polyline.mtType ? { mtType: polyline.mtType } : {}),
+    copyOf: polyline.key,
+  });
+
+  const polygons = stored.flatMap(polygon => {
+    const key = copyOf(polygon);
+    const found = key === undefined ? undefined : copies.get(key);
+    if (key === undefined || !found) {
+      return [polygon];
+    }
+    if (placed.has(key)) {
+      changed = true;
+      return [];
+    }
+    placed.add(key);
+    const prior = polygon as Record<string, unknown>;
+    // (Taken out first, so a name or label the source no longer has goes too.)
+    const { name: _name, mtType: _mtType, ...kept } = prior;
+    const copy = { ...kept, ...contents(found.polyline) };
+    if (isDeepStrictEqual(prior, copy)) {
+      return [polygon];
+    }
+    changed = true;
+    return [copy];
+  });
+
+  if (placed.size === copies.size) {
+    return changed ? polygons : stored;
+  }
+  for (const [key, { polyline, identity }] of copies) {
+    if (!placed.has(key)) {
+      polygons.push({
+        id: makeId(),
+        type: 'external',
+        class: 'microtubule',
+        area: 0,
+        confidence: 1,
+        ...identity,
+        ...contents(polyline),
+      });
+    }
+  }
   return polygons;
 }
 
@@ -478,8 +928,8 @@ export function upsertTrackPolyline(
  *    equality. No tolerance: both sides are JSON round-trips of the same
  *    doubles, and a false "different" only costs one redundant write whereas
  *    a false "same" would silently refuse the user's edit.
- *  - the same name and instanceId, compared the way the upsert writes them
- *    (an empty or missing value is "none"). A propagate after a rename with
+ *  - the same name, instanceId and `copyOf`, compared the way the upsert writes
+ *    them (an empty or missing value is "none"). A propagate after a rename with
  *    untouched geometry must still land.
  *
  * Fields the upsert does not write from the request (`id`, `mtType`, ...) are
@@ -506,7 +956,8 @@ export function trackPolylineMatches(
   if (
     storedGeometry !== nextGeometry ||
     text(rec.name) !== text(polyline.name) ||
-    text(rec.instanceId) !== text(polyline.instanceId)
+    text(rec.instanceId) !== text(polyline.instanceId) ||
+    text(rec.copyOf) !== text(polyline.copyOf)
   ) {
     return false;
   }
@@ -606,12 +1057,127 @@ export interface ImageForSegmentation {
   height?: number | null;
 }
 
+/** What a save answers. */
+export interface StoredSegmentation {
+  id: string;
+  imageId: string;
+  polygons: SegmentationPolygon[];
+  model: string;
+  threshold: number;
+  confidence: number | null;
+  imageWidth: number | null;
+  imageHeight: number | null;
+  status: string;
+  createdAt: Date;
+  updatedAt: Date;
+  /** Present ONLY when this save was shared onto a static channel's other
+   *  frames — see `resolveStaticShareChannel`. Omitted otherwise, so the
+   *  response shape is unchanged for every image that is not a frame of a
+   *  static-source container.
+   *
+   *  The frame ids, not just a count: the client has to invalidate exactly
+   *  the frames that changed. A channel with partial coverage, or a frame
+   *  whose alignment shift was never recorded, is deliberately left alone,
+   *  and telling the editor those rows are now `segmented` would send its
+   *  loader after segmentation that does not exist. */
+  staticShare?: { frameIds: string[] };
+  /** Present ONLY when a rename / reclassify / delete-by-track propagated
+   *  onto sibling frames: the frames it rewrote. Their cached copies hold
+   *  the version from before this save, and the editor's next save on one
+   *  of them would otherwise be refused as stale. */
+  propagated?: { frameIds: string[] };
+}
+
+/** Statuses of an image whose segmentation is waiting or running. */
+const BUSY_STATUSES = ['queued', 'processing'];
+
+/** How long a cancelled segmentation can still be at the ML service. */
+const CANCELLED_RUN_MAX_MS = 15 * 60_000;
+
+/** A propagate is read and tried again when the frames moved under it, or when
+ *  somebody else was writing them; that one is given time to finish. */
+const MAX_PROPAGATE_ATTEMPTS = 3;
+const ROWS_IN_USE_WAIT_MS = 300;
+
+async function withPropagateAttempts<T>(write: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await write();
+    } catch (err) {
+      if (
+        !(err instanceof SegmentationConflictError) ||
+        attempt === MAX_PROPAGATE_ATTEMPTS
+      ) {
+        throw err;
+      }
+      logger.info('A propagate starts over', 'SegmentationService', {
+        attempt,
+        reason: err.constructor.name,
+      });
+      if (err instanceof RowsInUseError) {
+        await new Promise(resolve =>
+          setTimeout(resolve, attempt * ROWS_IN_USE_WAIT_MS)
+        );
+      }
+    }
+  }
+}
+
+/**
+ * Takes every row a propagate writes (the images, and their segmentations) before
+ * it writes the first, and without waiting. Writing them one after another, it
+ * would wait for rows of somebody who waits for those it holds: deleting images
+ * takes an image before its segmentation, a forced re-segmentation the other way
+ * round, so no order suits both. The deadlock ended whichever Postgres picked, the
+ * deletion and the enqueueing included.
+ */
+async function lockRows(
+  tx: Prisma.TransactionClient,
+  imageIds: string[]
+): Promise<void> {
+  await tx.$queryRaw`SELECT 1 FROM "images" WHERE "id" IN (${Prisma.join(imageIds)}) FOR NO KEY UPDATE NOWAIT`;
+  await tx.$queryRaw`SELECT 1 FROM "segmentations" WHERE "imageId" IN (${Prisma.join(imageIds)}) FOR NO KEY UPDATE NOWAIT`;
+}
+
+/** Postgres 55P03, what NOWAIT answers; a raw query's error is P2010 to Prisma. */
+const isLockNotAvailable = (err: unknown): boolean =>
+  err instanceof Prisma.PrismaClientKnownRequestError &&
+  err.code === 'P2010' &&
+  err.meta?.code === '55P03';
+
+const shortId = (): string => uuidv4().replace(/-/g, '').slice(0, 8);
+
+/** Options of one ML call that are not part of what is asked. */
+export interface MlCallOptions {
+  /** A slot of `mlInferenceSlots` the caller already holds: the queue takes
+   *  it before it claims a row. The call runs under it, and releases it once
+   *  the ML service has answered, or after a client timeout once the ML is
+   *  free again (`runMlInference`). Without it the call waits for a slot.
+   *  A slot released before it is used was revoked by the queue's watchdog:
+   *  the call then writes nothing and throws `PermitRevokedError`. */
+  slot?: SemaphorePermit;
+}
+
+/**
+ * ONE keep-alive pool to the ML service for the whole process, shared by every
+ * `SegmentationService` (the queue worker, both controllers and server.ts each
+ * build one). No socket cap: `mlInferenceSlots` bounds the inference requests
+ * in flight, and a cap here would only be a second, unlogged queue — until
+ * 2026-12 every instance had 4 sockets of its own.
+ */
+const mlAgentOptions = {
+  keepAlive: true,
+  maxFreeSockets: 2,
+  timeout: 60000,
+  keepAliveMsecs: 1000,
+};
+const ML_HTTP_AGENT = new HttpAgent(mlAgentOptions);
+const ML_HTTPS_AGENT = new HttpsAgent(mlAgentOptions);
+
 export class SegmentationService {
   private httpClient: AxiosInstance;
+  private probeClient: AxiosInstance;
   private pythonServiceUrl: string;
-  private concurrentRequestsPool: Map<string, Promise<SegmentationResponse>> =
-    new Map(); // Track concurrent requests
-  private maxConcurrentRequests = 4; // Limit concurrent ML service requests
 
   constructor(
     private prisma: PrismaClient,
@@ -620,32 +1186,30 @@ export class SegmentationService {
     // Python microservice URL - can be configured via environment
     this.pythonServiceUrl = config.SEGMENTATION_SERVICE_URL;
 
-    // Configure HTTP client for Python microservice with connection pooling
+    // Inference and other work. Every inference request passes
+    // `mlInferenceSlots` first; each sets its own timeout.
     this.httpClient = axios.create({
       baseURL: this.pythonServiceUrl,
-      timeout: 300000, // 5 minutes timeout for segmentation
+      timeout: 300000, // 5 minutes, for a call that sets none
       headers: {
         Accept: 'application/json',
       },
       maxBodyLength: Infinity,
       maxContentLength: Infinity,
-      // Enable connection pooling for concurrent requests
       maxRedirects: 5,
       decompress: true,
-      httpAgent: new HttpAgent({
-        keepAlive: true,
-        maxSockets: 4, // Support up to 4 concurrent connections
-        maxFreeSockets: 2,
-        timeout: 60000, // 60 seconds
-        keepAliveMsecs: 1000,
-      }),
-      httpsAgent: new HttpsAgent({
-        keepAlive: true,
-        maxSockets: 4,
-        maxFreeSockets: 2,
-        timeout: 60000,
-        keepAliveMsecs: 1000,
-      }),
+      httpAgent: ML_HTTP_AGENT,
+      httpsAgent: ML_HTTPS_AGENT,
+    });
+
+    // The liveness probe: connections of its own, a short timeout
+    // (mlInferenceSlots.ts ML_PROBE_*).
+    this.probeClient = axios.create({
+      baseURL: this.pythonServiceUrl,
+      timeout: ML_PROBE_TIMEOUT_MS,
+      headers: { Accept: 'application/json' },
+      httpAgent: ML_PROBE_HTTP_AGENT,
+      httpsAgent: ML_PROBE_HTTPS_AGENT,
     });
 
     // Add request/response interceptors for logging (only if httpClient is properly initialized)
@@ -739,7 +1303,7 @@ export class SegmentationService {
    */
   async checkServiceHealth(): Promise<boolean> {
     try {
-      const response = await this.httpClient.get('/api/v1/health');
+      const response = await this.probeClient.get('/api/v1/health');
       return response.data.status === 'healthy';
     } catch (error) {
       logger.error(
@@ -770,78 +1334,6 @@ export class SegmentationService {
     }
   }
 
-  /**
-   * Manage concurrent ML requests to prevent overloading the service
-   */
-  private async manageConcurrentRequest<T>(
-    requestId: string,
-    requestFn: () => Promise<T>
-  ): Promise<T> {
-    // Check if we're at the concurrent request limit
-    if (this.concurrentRequestsPool.size >= this.maxConcurrentRequests) {
-      logger.warn(
-        'ML service concurrent request limit reached, waiting for slot',
-        'SegmentationService',
-        {
-          currentRequests: this.concurrentRequestsPool.size,
-          maxConcurrentRequests: this.maxConcurrentRequests,
-          requestId,
-        }
-      );
-
-      // Wait for an available slot by monitoring the pool
-      while (this.concurrentRequestsPool.size >= this.maxConcurrentRequests) {
-        await new Promise(resolve => setTimeout(resolve, 100)); // Check every 100ms
-      }
-    }
-
-    // Create and track the request
-    const requestPromise = requestFn().finally(() => {
-      // Clean up when request completes
-      this.concurrentRequestsPool.delete(requestId);
-    });
-
-    this.concurrentRequestsPool.set(
-      requestId,
-      requestPromise as Promise<SegmentationResponse>
-    );
-
-    logger.debug('ML service request started', 'SegmentationService', {
-      requestId,
-      activeRequests: this.concurrentRequestsPool.size,
-      maxConcurrentRequests: this.maxConcurrentRequests,
-    });
-
-    return requestPromise;
-  }
-
-  /**
-   * Get current concurrent request metrics
-   */
-  getConcurrentRequestMetrics(): {
-    activeRequests: number;
-    maxConcurrentRequests: number;
-    utilizationPercentage: number;
-  } {
-    const activeRequests = this.concurrentRequestsPool.size;
-    return {
-      activeRequests,
-      maxConcurrentRequests: this.maxConcurrentRequests,
-      utilizationPercentage:
-        (activeRequests / this.maxConcurrentRequests) * 100,
-    };
-  }
-
-  /**
-   * Check if ML service has available capacity for new requests
-   */
-  hasAvailableCapacity(): boolean {
-    return this.concurrentRequestsPool.size < this.maxConcurrentRequests;
-  }
-
-  /**
-   * Request segmentation for an image
-   */
   /**
    * Storage keys of the channels to merge for one image, in the order asked.
    *
@@ -884,8 +1376,16 @@ export class SegmentationService {
     return paths;
   }
 
+  /**
+   * Segment one image through `POST /api/v1/segment` and store the result.
+   *
+   * The request waits for a slot of `mlInferenceSlots` (or runs under
+   * `options.slot`), and only then is it built and sent, so its timeout
+   * covers its own upload and inference and never another caller's.
+   */
   async requestSegmentation(
-    request: SegmentationRequest
+    request: SegmentationRequest,
+    options: MlCallOptions = {}
   ): Promise<SegmentationResponse> {
     const requestId = `req_${Date.now()}_${Math.random().toString(36).substring(2, 11)}`;
 
@@ -910,6 +1410,11 @@ export class SegmentationService {
       channels,
     } = request;
     const startTime = Date.now();
+    // Whether this attempt got as far as its ML request. A failure before that
+    // with a slot that is no longer held means the watchdog took the attempt
+    // over while it was stuck (`PermitRevokedError`'s case): its 'failed'
+    // would land on an image a newer attempt has claimed.
+    let mlPhaseStarted = false;
 
     try {
       logger.info('Starting segmentation request', 'SegmentationService', {
@@ -944,6 +1449,21 @@ export class SegmentationService {
           `Model '${model}' is not compatible with project type '${projectType}'. Allowed models: ${allowed}.`
         );
       }
+
+      // Restricted module (MEDUSA): the requester must hold it for both the
+      // model and the project type. Every single-frame path ends here (queue
+      // worker, editor resegment); `requestBatchSegmentation` refuses
+      // restricted models instead. Answered like a missing image.
+      if (
+        !(await canUseModel(userId, model)) ||
+        !(await canUseProjectType(userId, projectType))
+      ) {
+        throw new Error('Image not found or no access');
+      }
+
+      // Nothing is written for an attempt whose slot was taken from it: the
+      // image is the newer attempt's now (`PermitRevokedError`).
+      assertSlotHeld(options.slot);
 
       // Update image status to processing
       await this.imageService.updateSegmentationStatus(
@@ -1005,11 +1525,12 @@ export class SegmentationService {
       formData.append('model', model);
       formData.append('threshold', threshold.toString());
       formData.append('detect_holes', (detectHoles ?? true).toString());
-      // The image's pixel size, for the one model that reads it: the spheroid
-      // disintegration model resamples the frame to the 1.28 µm/px it was
-      // validated at. Every other model's /segment answers 400 to the field,
-      // so it is appended only here, and only with a usable value. The
-      // container lookup runs only for a frame of this model.
+      // The image's pixel size, for the models that read it: spheroid
+      // disintegration resamples the frame to the 1.28 µm/px it was validated
+      // at, MEDUSA to 0.09678 µm/px and requires it. Every other model's
+      // /segment answers 400 to the field, so it is appended only here, and
+      // only with a usable value. The container lookup runs only for a frame
+      // of these models.
       let pixelSizeUm: number | null = null;
       if (modelReadsPixelSize(model)) {
         const container = image.parentVideoId
@@ -1024,9 +1545,29 @@ export class SegmentationService {
           project: projectRecord?.pixelSizeUm,
         });
       }
+      // MEDUSA cannot run without a scale; never send it a frame without one.
+      if (modelRequiresPixelSize(model) && pixelSizeUm === null) {
+        throw new Error(PIXEL_SIZE_REQUIRED_MESSAGE);
+      }
       const pixelSizeField = pixelSizeFormValue(model, pixelSizeUm);
       if (pixelSizeField !== null) {
         formData.append('pixel_size_um', pixelSizeField);
+      }
+      // A drift-corrected or registered frame carries a zero-filled border
+      // the microtubule model would trace as microtubules: send the shifts it
+      // went through, and the ML hides that border and cuts the centerlines
+      // to it. Only this model accepts the field (400 otherwise), and only a
+      // frame that was shifted sends it, so every other body is unchanged.
+      let frameShifts: FrameShift[] | null = null;
+      if (model === 'microtubule' && image.parentVideoId) {
+        const container = await this.prisma.image.findUnique({
+          where: { id: image.parentVideoId },
+          select: { channels: true },
+        });
+        frameShifts = await frameShiftsFor(resolvedPath, container?.channels);
+        if (frameShifts) {
+          formData.append('frame_shifts', JSON.stringify(frameShifts));
+        }
       }
       extraChannelBuffers.forEach((buffer, i) => {
         formData.append('extra_channels', buffer, {
@@ -1051,11 +1592,15 @@ export class SegmentationService {
         }
       );
 
-      // Use concurrent request management for ML service calls
-      const response = await this.manageConcurrentRequest(
-        requestId,
-        async () => {
-          return await this.httpClient.post('/api/v1/segment', formData, {
+      // `post()` is CALLED inside the slot: axios arms the timeout only then
+      // (see mlInferenceSlots.ts), so waiting for the slot costs no budget.
+      // The body is BYTES, not the form-data stream, built inside the slot so
+      // only the request being sent holds it (utils/multipartBody.ts).
+      const timeoutMs = segmentationTimeoutMs(image.width, image.height);
+      mlPhaseStarted = true;
+      const response = await runMlInference(
+        () =>
+          this.httpClient.post('/api/v1/segment', multipartBody(formData), {
             headers: {
               ...formData.getHeaders(),
               'x-request-id': requestId,
@@ -1064,9 +1609,9 @@ export class SegmentationService {
             },
             maxBodyLength: Infinity,
             maxContentLength: Infinity,
-            timeout: segmentationTimeoutMs(image.width, image.height),
-          });
-        }
+            timeout: timeoutMs,
+          }),
+        { slot: options.slot, timeoutMs }
       );
 
       // Validate response data exists before assignment
@@ -1084,14 +1629,25 @@ export class SegmentationService {
       }
 
       const segmentationResult: SegmentationResponse = response.data;
+      // An ML older than `frame_shifts` drops the field without an error and
+      // traces the border again: say so (the answer is saved as before).
+      confirmShiftsApplied(frameShifts, response.data, '/segment', {
+        imageId,
+        requestId,
+      });
 
-      // Validate segmentation results
+      // Validate segmentation results. A polyline model (microtubule, sperm)
+      // answers under `polylines` with `polygons: []`, and both are saved
+      // (saveSegmentationResultsInternal merges them): empty means neither.
+      // Counting `polygons` alone warned on every microtubule frame (76 times
+      // for one film, 2026-12-18) and flagged each healthy result as empty.
       const polygonCount = segmentationResult.polygons?.length || 0;
+      const polylineCount = segmentationResult.polylines?.length || 0;
       const totalDuration = Date.now() - startTime;
 
-      if (polygonCount === 0) {
+      if (polygonCount === 0 && polylineCount === 0) {
         logger.warn(
-          'Segmentation returned 0 polygons - this may indicate an issue',
+          'Segmentation returned 0 polygons and 0 polylines - this may indicate an issue',
           'SegmentationService',
           {
             imageId,
@@ -1152,7 +1708,42 @@ export class SegmentationService {
       );
 
       return segmentationResult;
-    } catch (error) {
+    } catch (caught) {
+      let error = caught;
+      if (
+        !(error instanceof PermitRevokedError) &&
+        !mlPhaseStarted &&
+        options.slot?.released
+      ) {
+        // Failed BEFORE its ML request (an image or project read that
+        // rejected late) after the watchdog had already revoked the slot:
+        // superseded as well. After the ML phase the slot is released by
+        // the request itself (an ordinary timeout among them), which stays
+        // this attempt's own failure to settle and retry.
+        logger.warn(
+          'Segmentation attempt failed after its slot was revoked; superseded',
+          'SegmentationService',
+          {
+            imageId,
+            userId,
+            requestId,
+            cause: caught instanceof Error ? caught.message : String(caught),
+          }
+        );
+        error = new PermitRevokedError();
+      }
+      if (error instanceof PermitRevokedError) {
+        // Superseded, not failed: the queue's watchdog took this attempt's
+        // slot and put its row back, and a newer attempt may be segmenting
+        // the image right now. Writing 'failed' here would overwrite that
+        // attempt's 'processing'. Rethrown as it is, so the queue knows too.
+        logger.warn(
+          'Segmentation attempt superseded; its image is left to the newer attempt',
+          'SegmentationService',
+          { imageId, userId, requestId }
+        );
+        throw error;
+      }
       const totalDuration = Date.now() - startTime;
       const axiosError = error as AxiosError;
 
@@ -1191,13 +1782,19 @@ export class SegmentationService {
         }
       );
 
-      if (axiosError.response?.status === 400) {
-        throw new Error(
-          `Invalid image or segmentation parameters: ${(axiosError.response?.data as Record<string, unknown>)?.detail || 'Unknown error'}`
+      const status = axiosError.response?.status;
+      const detail = mlDetailText(
+        (axiosError.response?.data as { detail?: unknown } | undefined)?.detail
+      );
+      if (status !== undefined && DETERMINISTIC_ML_STATUSES.has(status)) {
+        // The ML's own words are the reason the user is shown.
+        throw new MlRequestRejectedError(
+          status,
+          detail ?? `The ML service refused the image (HTTP ${status})`
         );
-      } else if (axiosError.response?.status === 500) {
+      } else if (status === 500) {
         throw new Error(
-          `Segmentation service error: ${(axiosError.response?.data as Record<string, unknown>)?.detail || 'Internal ML service error'}`
+          `Segmentation service error: ${detail ?? 'Internal ML service error'}`
         );
       } else if (axiosError.code === 'ECONNREFUSED') {
         throw new Error('ML service unavailable - connection refused');
@@ -1539,7 +2136,8 @@ export class SegmentationService {
     images: ImageForSegmentation[],
     model = 'hrnet',
     threshold = 0.5,
-    detectHoles = true
+    detectHoles = true,
+    options: MlCallOptions = {}
   ): Promise<SegmentationResponse[]> {
     logger.info('Starting batch segmentation request', 'SegmentationService', {
       batchSize: images.length,
@@ -1547,6 +2145,14 @@ export class SegmentationService {
       threshold,
       imageIds: images.map(img => img.id),
     });
+
+    // The batch endpoint checks no grant and sends no pixel size: a model that
+    // needs either must go through `requestSegmentation`, one frame at a time.
+    if (moduleForModel(model) !== null || modelRequiresPixelSize(model)) {
+      throw new Error(
+        `Model '${model}' is segmented one frame at a time, not in a batch`
+      );
+    }
 
     try {
       // Create FormData for batch request
@@ -1595,18 +2201,24 @@ export class SegmentationService {
         }
       );
 
-      // Send request to ML service batch endpoint
-      const response = await this.httpClient.post(
-        '/api/v1/batch-segment',
-        formData,
-        {
-          headers: {
-            ...formData.getHeaders(),
-          },
-          timeout: 300000, // 5 minute timeout for batch processing
-          maxBodyLength: 100 * 1024 * 1024, // 100MB
-          maxContentLength: 100 * 1024 * 1024,
-        }
+      // Send request to ML service batch endpoint, inside the inference slot
+      // like every request that occupies it (mlInferenceSlots.ts).
+      const timeoutMs = 300000; // 5 minute timeout for batch processing
+      const response = await runMlInference(
+        () =>
+          this.httpClient.post(
+            '/api/v1/batch-segment',
+            multipartBody(formData),
+            {
+              headers: {
+                ...formData.getHeaders(),
+              },
+              timeout: timeoutMs,
+              maxBodyLength: 100 * 1024 * 1024, // 100MB
+              maxContentLength: 100 * 1024 * 1024,
+            }
+          ),
+        { slot: options.slot, timeoutMs }
       );
 
       if (!response.data || !response.data.results) {
@@ -1756,6 +2368,11 @@ export class SegmentationService {
 
       return results;
     } catch (error) {
+      if (error instanceof PermitRevokedError) {
+        // Not a failure of these images: the attempt was superseded, and
+        // the queue must see that to leave their rows alone.
+        throw error;
+      }
       // Enhanced error logging for debugging ML service issues
       const axiosError = error as AxiosError;
       if (axiosError.isAxiosError) {
@@ -1898,32 +2515,64 @@ export class SegmentationService {
     polygons: SegmentationPolygon[],
     userId: string,
     imageWidth?: number,
-    imageHeight?: number
-  ): Promise<{
-    id: string;
-    imageId: string;
-    polygons: SegmentationPolygon[];
-    model: string;
-    threshold: number;
-    confidence: number | null;
-    imageWidth: number | null;
-    imageHeight: number | null;
-    status: string;
-    createdAt: Date;
-    updatedAt: Date;
-    /** Present ONLY when this save was shared onto a static channel's other
-     *  frames — see `resolveStaticShareChannel`. Omitted otherwise, so the
-     *  response shape is unchanged for every image that is not a frame of a
-     *  static-source container.
-     *
-     *  The frame ids, not just a count: the client has to invalidate exactly
-     *  the frames that changed. A channel with partial coverage, or a frame
-     *  whose alignment shift was never recorded, is deliberately left alone,
-     *  and telling the editor those rows are now `segmented` would send its
-     *  loader after segmentation that does not exist. */
-    staticShare?: { frameIds: string[] };
-  }> {
-    // Verify image ownership
+    imageHeight?: number,
+    /** The `updatedAt` of the segmentation the client's edit is based on.
+     *  `undefined` = no precondition (old clients); `null` = "I loaded no
+     *  segmentation"; an ISO string = "I loaded this version". A mismatch
+     *  throws `SegmentationConflictError` before anything is read or written
+     *  beyond the frame itself. */
+    expectedUpdatedAt?: string | null
+  ): Promise<StoredSegmentation> {
+    // The saves of one video run one at a time, in the order they came. A save
+    // can rewrite every other frame: a propagated rename or delete, and on a
+    // static channel the whole annotation. A save of another frame that is
+    // checked meanwhile passes (its row is not rewritten yet) and commits first;
+    // then the long one finds that row moved and is refused, although it was the
+    // earlier one and its canvas is already gone (executed 2026-12-01: for 0.5 s
+    // on 300 frames, 2.5 s on 1000). Two static shares do not even notice, and
+    // each frame ends up with the other's annotation. In turn, it is the later
+    // save that finds its row rewritten, and it is still on screen.
+    const videoId = await this.readParentVideoId(imageId);
+    const store = (): Promise<StoredSegmentation> =>
+      this.storeSegmentationResults(
+        imageId,
+        polygons,
+        userId,
+        imageWidth,
+        imageHeight,
+        expectedUpdatedAt
+      );
+    return videoId ? inContainerOrder(videoId, store) : store();
+  }
+
+  /** Which video a frame belongs to, for ordering its saves and nothing else:
+   *  failing to read it must not fail the save. */
+  private async readParentVideoId(imageId: string): Promise<string | null> {
+    try {
+      const frame = await this.prisma.image.findUnique({
+        where: { id: imageId },
+        select: { parentVideoId: true },
+      });
+      return frame?.parentVideoId ?? null;
+    } catch (err) {
+      logger.warn(
+        `Could not read which video a frame belongs to: ${(err as Error).message}`,
+        'SegmentationService',
+        { imageId }
+      );
+      return null;
+    }
+  }
+
+  private async storeSegmentationResults(
+    imageId: string,
+    polygons: SegmentationPolygon[],
+    userId: string,
+    imageWidth: number | undefined,
+    imageHeight: number | undefined,
+    expectedUpdatedAt: string | null | undefined
+  ): Promise<StoredSegmentation> {
+    // Verify image ownership (here, not before the wait: it can end meanwhile)
     const image = await this.imageService.getImageById(imageId, userId);
     if (!image) {
       throw new Error('Image not found or no access');
@@ -1942,6 +2591,39 @@ export class SegmentationService {
     const existingSegmentation = await this.prisma.segmentation.findUnique({
       where: { imageId },
     });
+
+    // The client's precondition, checked before the sibling read so a stale
+    // save costs one query. The writes below are compare-and-set against the
+    // `updatedAt` read HERE, which also closes the read → write window for a
+    // caller that sends no precondition at all.
+    if (expectedUpdatedAt !== undefined) {
+      // `null` = "I hold no polygons": stale only if the stored row HAS some
+      // (a row the queue wrote as `[]` hides nothing from the client).
+      const stale =
+        expectedUpdatedAt === null
+          ? existingSegmentation !== null &&
+            parsePolygonsJsonForDiff(existingSegmentation.polygons, {
+              currentImageId: imageId,
+              parentVideoId: image.parentVideoId,
+            }).length > 0
+          : existingSegmentation === null ||
+            existingSegmentation.updatedAt.getTime() !==
+              new Date(expectedUpdatedAt).getTime();
+      if (stale) {
+        logger.info(
+          'Refusing a segmentation save built on a stale read',
+          'SegmentationService',
+          {
+            imageId,
+            userId,
+            expectedUpdatedAt,
+            storedUpdatedAt:
+              existingSegmentation?.updatedAt.toISOString() ?? null,
+          }
+        );
+        throw new SegmentationConflictError();
+      }
+    }
 
     // On a shared (static-source) frame, give every untracked polyline a
     // `trackId` before it is stored.
@@ -1991,7 +2673,7 @@ export class SegmentationService {
       const updateData: Prisma.SegmentationUpdateInput = {
         polygons: polygonsJson,
         confidence: avgConfidence,
-        updatedAt: new Date(),
+        updatedAt: nextVersion(existingSegmentation.updatedAt),
       };
 
       // Update image dimensions if provided
@@ -2023,17 +2705,94 @@ export class SegmentationService {
           dbPolygons
         );
 
-      const txOps: Prisma.PrismaPromise<unknown>[] = [
-        this.prisma.segmentation.update({
-          where: { id: existingSegmentation.id },
-          data: updateData,
-        }),
-        ...siblingUpdateOps,
-      ];
-      const txResults = await this.prisma.$transaction(txOps);
-      const updated = txResults[0] as Awaited<
-        ReturnType<typeof this.prisma.segmentation.update>
+      // A save without a precondition may still write — but it may not take
+      // tracked microtubules away from OTHER frames, because nothing shows it
+      // ever saw them. The editor sends no token for a frame it did not fetch,
+      // and an old bundle sends none at all. Reproduced on a real backend
+      // after the token check alone was in place: a token-less stale save still
+      // took the siblings 2 → 0. Judged on the sibling write PLAN, not on the
+      // frame's own diff: a track no sibling holds costs nothing elsewhere.
+      // The deliberate whole-track delete has its own route.
+      if (
+        expectedUpdatedAt === undefined &&
+        siblingUpdateOps.some(op => op.removesTracks)
+      ) {
+        logger.info(
+          'Refusing a save without a precondition that would delete tracks across the video',
+          'SegmentationService',
+          {
+            imageId,
+            userId,
+            siblings: siblingUpdateOps.filter(op => op.removesTracks).length,
+          }
+        );
+        throw new SegmentationConflictError(
+          'A save that removes tracked microtubules from the whole video must say which version it was built on'
+        );
+      }
+
+      // Every write is compare-and-set against the `updatedAt` it was derived
+      // from: the frame against the row read above, each sibling against the
+      // row the propagation read. A zero count means someone (the tracker, a
+      // second tab) wrote in between; throwing INSIDE the callback rolls back
+      // whatever this transaction already wrote, so a half-propagated delete
+      // can never be committed.
+      //
+      // All rows are written in ASCENDING frameIndex — the order the tracker's
+      // write-back takes its locks in. Writing this frame first and then the
+      // siblings in query order could take two rows' locks in the opposite
+      // order to a concurrent tracker chunk and deadlock against it.
+      const unordered = Number.MAX_SAFE_INTEGER;
+      const writes = [
+        {
+          segmentationId: existingSegmentation.id,
+          readUpdatedAt: existingSegmentation.updatedAt,
+          data: updateData as Prisma.SegmentationUpdateManyMutationInput,
+          frameIndex: image.frameIndex ?? unordered,
+          isFrame: true,
+        },
+        ...siblingUpdateOps.map(op => ({
+          segmentationId: op.segmentationId,
+          readUpdatedAt: op.readUpdatedAt,
+          data: {
+            polygons: op.polygonsJson,
+            updatedAt: nextVersion(op.readUpdatedAt),
+          } as Prisma.SegmentationUpdateManyMutationInput,
+          frameIndex: op.frameIndex ?? unordered,
+          isFrame: false,
+        })),
+      ].sort((a, b) => a.frameIndex - b.frameIndex);
+
+      let updated: Awaited<
+        ReturnType<typeof this.prisma.segmentation.findUniqueOrThrow>
       >;
+      try {
+        updated = await this.prisma.$transaction(async tx => {
+          for (const w of writes) {
+            const written = await tx.segmentation.updateMany({
+              where: { id: w.segmentationId, updatedAt: w.readUpdatedAt },
+              data: w.data,
+            });
+            if (written.count !== 1) {
+              throw new SegmentationConflictError(
+                w.isFrame
+                  ? undefined
+                  : 'A sibling frame changed on the server during the save'
+              );
+            }
+          }
+          return tx.segmentation.findUniqueOrThrow({
+            where: { id: existingSegmentation.id },
+          });
+        }, SAVE_TX_OPTIONS);
+      } catch (err) {
+        // Postgres aborted the transaction on a write conflict or deadlock
+        // with another writer: the same situation as a moved row.
+        if (isWriteConflict(err)) {
+          throw new SegmentationConflictError();
+        }
+        throw err;
+      }
 
       if (siblingUpdateOps.length > 0) {
         logger.info(
@@ -2041,6 +2800,35 @@ export class SegmentationService {
           'SegmentationService',
           { imageId, parentVideoId: image.parentVideoId }
         );
+      }
+
+      // A frame whose segmentation found nothing (or failed) has an empty row,
+      // and the editor loads `segmented` frames only: without this what was
+      // just drawn is gone from the canvas on the next visit. A frame that is
+      // queued or processing keeps its status — that run settles it. The
+      // polygons are committed, so a failure here must not fail the save.
+      // Decided by the status as it is NOW, not as this save read it: a run can
+      // have failed since, and one that was queued since keeps its own.
+      if (savedPolygons.length > 0) {
+        try {
+          await this.imageService.updateSegmentationStatus(
+            imageId,
+            'segmented',
+            userId,
+            {
+              from: ['no_segmentation', 'failed'],
+              // Not if the annotations were deleted, or a run found nothing,
+              // between this save's commit and here.
+              segmentationAt: updated.updatedAt,
+            }
+          );
+        } catch (err) {
+          logger.warn(
+            `Could not mark a hand-annotated frame as segmented: ${(err as Error).message}`,
+            'SegmentationService',
+            { imageId }
+          );
+        }
       }
 
       previewService.notifyChanged([imageId]);
@@ -2086,6 +2874,9 @@ export class SegmentationService {
         createdAt: updated.createdAt,
         updatedAt: updated.updatedAt,
         ...(staticShare ? { staticShare } : {}),
+        ...(siblingUpdateOps.length > 0
+          ? { propagated: { frameIds: siblingUpdateOps.map(op => op.imageId) } }
+          : {}),
       };
     } else {
       // Create new segmentation record.
@@ -2120,16 +2911,39 @@ export class SegmentationService {
         );
       }
 
-      const created = await this.prisma.segmentation.create({
-        data: createData,
-      });
+      // `imageId` is unique: a second first-save racing this one (two tabs, or
+      // the queue finishing a segmentation meanwhile) loses here. That is the
+      // same stale-read situation as above, not a server error.
+      let created: Awaited<ReturnType<typeof this.prisma.segmentation.create>>;
+      try {
+        created = await this.prisma.segmentation.create({
+          data: createData,
+        });
+      } catch (err) {
+        if (
+          err instanceof Prisma.PrismaClientKnownRequestError &&
+          err.code === 'P2002'
+        ) {
+          throw new SegmentationConflictError();
+        }
+        throw err;
+      }
 
-      // Update image segmentation status
-      await this.imageService.updateSegmentationStatus(
-        imageId,
-        'segmented',
-        userId
-      );
+      // The row is committed: a status that cannot be written must not fail the
+      // save, whose repetition ("I hold no polygons") would now be refused.
+      try {
+        await this.imageService.updateSegmentationStatus(
+          imageId,
+          'segmented',
+          userId
+        );
+      } catch (err) {
+        logger.warn(
+          `Could not mark a hand-annotated frame as segmented: ${(err as Error).message}`,
+          'SegmentationService',
+          { imageId }
+        );
+      }
 
       previewService.notifyChanged([imageId]);
 
@@ -2595,7 +3409,7 @@ export class SegmentationService {
     try {
       const frames = await this.prisma.image.findMany({
         where: { id: { in: segmentedImageIds }, parentVideoId: { not: null } },
-        select: { parentVideoId: true },
+        select: { parentVideoId: true, project: { select: { type: true } } },
       });
       // The SQL predicate above already excludes null parents; this narrows
       // Prisma's `string | null` for the compiler and is the gate that a
@@ -2617,7 +3431,20 @@ export class SegmentationService {
       const { scheduleTrackingForContainer } = await import(
         './tracking/trackerService'
       );
+      const { markTrackingOwed, tracksVideosOf } = await import(
+        './tracking/trackingDebt'
+      );
+      // Containers whose project type the tracker gives track ids: what an
+      // export must wait for (tracking/trackingDebt.ts).
+      const owing = new Set(
+        frames
+          .filter(f => tracksVideosOf(f.project?.type))
+          .map(f => f.parentVideoId)
+      );
       for (const containerId of containerIds) {
+        if (owing.has(containerId)) {
+          await markTrackingOwed(containerId);
+        }
         scheduleTrackingForContainer(containerId);
       }
       logger.info(
@@ -2745,15 +3572,15 @@ export class SegmentationService {
   /**
    * Mirrors metadata-only mutations (rename, partClass, delete-by-trackId)
    * from this frame onto sibling frames of the same video. Geometry,
-   * confidence, and type stay per-frame. Returns Prisma update ops to
-   * run in the caller's transaction.
+   * confidence, and type stay per-frame. Returns the sibling writes for the
+   * caller to apply compare-and-set inside its transaction.
    */
   private async computeCrossFrameTrackPropagation(
     parentVideoId: string | null,
     currentImageId: string,
     previousPolygonsJson: string,
     newDbPolygons: Array<Record<string, unknown>>
-  ): Promise<Prisma.PrismaPromise<unknown>[]> {
+  ): Promise<SiblingWrite[]> {
     if (!parentVideoId) {
       return []; // Standalone image — nothing to propagate.
     }
@@ -2766,9 +3593,35 @@ export class SegmentationService {
       previousParsed,
       newDbPolygons as unknown[]
     );
+    // MEDUSA track ids (`filo_...`, `_TRACK_ID_PREFIX` in
+    // segmentation/api/filopodia.py) never propagate, judged by the stored id
+    // so it holds after the project's type was switched away from filopodia.
+    for (const tid of Array.from(deletes)) {
+      if (tid.startsWith(FILOPODIA_TRACK_ID_PREFIX)) {
+        deletes.delete(tid);
+      }
+    }
+    for (const tid of Array.from(renames.keys())) {
+      if (tid.startsWith(FILOPODIA_TRACK_ID_PREFIX)) {
+        renames.delete(tid);
+      }
+    }
     // Fresh trackIds (in new but not previous) intentionally don't
     // propagate — they're user-painted on this frame only.
     if (renames.size === 0 && deletes.size === 0) {
+      return [];
+    }
+
+    // MEDUSA (`filopodia`) frames carry a `trackId` on closed polygons, but a
+    // filopodium deleted or relabelled on ONE frame is an edit of that frame's
+    // detection, not of the whole track. Identities are re-derived the next
+    // time the film is tracked (queue completion or resegment). Mirroring the
+    // delete would wipe the filopodium from every frame of the film.
+    const container = await this.prisma.image.findUnique({
+      where: { id: parentVideoId },
+      select: { project: { select: { type: true } } },
+    });
+    if (container?.project?.type === 'filopodia') {
       return [];
     }
 
@@ -2780,11 +3633,15 @@ export class SegmentationService {
       },
       select: {
         id: true,
-        segmentation: { select: { id: true, polygons: true } },
+        frameIndex: true,
+        segmentation: {
+          select: { id: true, polygons: true, updatedAt: true },
+        },
       },
+      orderBy: { frameIndex: 'asc' },
     });
 
-    const ops: Prisma.PrismaPromise<unknown>[] = [];
+    const ops: SiblingWrite[] = [];
     for (const sib of siblings) {
       if (!sib.segmentation) {
         continue;
@@ -2819,11 +3676,13 @@ export class SegmentationService {
       }
 
       let mutated = false;
+      let removesTracks = false;
       const updatedPolys = parsed
         .filter(p => {
           const tid = (p as Record<string, unknown>).trackId;
           if (typeof tid === 'string' && deletes.has(tid)) {
             mutated = true;
+            removesTracks = true;
             return false;
           }
           return true;
@@ -2853,18 +3712,67 @@ export class SegmentationService {
         });
 
       if (mutated) {
-        ops.push(
-          this.prisma.segmentation.update({
-            where: { id: sib.segmentation.id },
-            data: {
-              polygons: JSON.stringify(updatedPolys),
-              updatedAt: new Date(),
-            },
-          })
-        );
+        ops.push({
+          imageId: sib.id,
+          frameIndex: sib.frameIndex,
+          segmentationId: sib.segmentation.id,
+          readUpdatedAt: sib.segmentation.updatedAt,
+          polygonsJson: JSON.stringify(updatedPolys),
+          removesTracks,
+        });
       }
     }
     return ops;
+  }
+
+  /**
+   * Write frames a track op computed from an earlier read, compare-and-set:
+   * every row only if it still carries the `updatedAt` the op read it at, in
+   * ascending frameIndex (the save's and the tracker's lock order), in one
+   * interactive transaction. A row that moved — a save or a tracker chunk in
+   * between — rolls the whole op back as a `SegmentationConflictError`, instead
+   * of overwriting that write with the op's older copy (failure pattern 24).
+   * Returns the `updatedAt` every written row now carries.
+   */
+  private async writeFramesCompareAndSet(
+    writes: Array<{
+      segmentationId: string;
+      readUpdatedAt: Date;
+      polygonsJson: string;
+      frameIndex: number | null;
+    }>
+  ): Promise<Date> {
+    // One stamp for every row, strictly after every version read.
+    const writtenAt = nextVersion(...writes.map(w => w.readUpdatedAt));
+    if (writes.length === 0) {
+      return writtenAt;
+    }
+    const ordered = [...writes].sort(
+      (a, b) =>
+        (a.frameIndex ?? Number.MAX_SAFE_INTEGER) -
+        (b.frameIndex ?? Number.MAX_SAFE_INTEGER)
+    );
+    try {
+      await this.prisma.$transaction(async tx => {
+        for (const w of ordered) {
+          const written = await tx.segmentation.updateMany({
+            where: { id: w.segmentationId, updatedAt: w.readUpdatedAt },
+            data: { polygons: w.polygonsJson, updatedAt: writtenAt },
+          });
+          if (written.count !== 1) {
+            throw new SegmentationConflictError(
+              'A frame changed on the server during the track operation'
+            );
+          }
+        }
+      }, SAVE_TX_OPTIONS);
+    } catch (err) {
+      if (isWriteConflict(err)) {
+        throw new SegmentationConflictError();
+      }
+      throw err;
+    }
+    return writtenAt;
   }
 
   /**
@@ -2880,8 +3788,10 @@ export class SegmentationService {
   async deleteTrackAcrossVideo(
     videoId: string,
     trackId: string,
-    userId: string
-  ): Promise<{ framesAffected: number }> {
+    userId: string,
+    /** The frame the editor shows; see {@link WatchedFrameVersion}. */
+    watchImageId?: string
+  ): Promise<{ framesAffected: number; watchedFrame?: WatchedFrameVersion }> {
     // Ownership: the video container is an Image row the user must be able to access.
     const container = await this.imageService.getImageById(videoId, userId);
     if (!container) {
@@ -2892,12 +3802,22 @@ export class SegmentationService {
       where: { parentVideoId: videoId },
       select: {
         id: true,
-        segmentation: { select: { id: true, polygons: true } },
+        frameIndex: true,
+        segmentation: {
+          select: { id: true, polygons: true, updatedAt: true },
+        },
       },
     });
 
-    const ops: Prisma.PrismaPromise<unknown>[] = [];
+    const writes: Array<{
+      segmentationId: string;
+      readUpdatedAt: Date;
+      polygonsJson: string;
+      frameIndex: number | null;
+    }> = [];
     let framesAffected = 0;
+    let watchedBefore: Date | undefined;
+    let watchedId: string | undefined;
     for (const frame of frames) {
       if (!frame.segmentation) {
         continue;
@@ -2909,26 +3829,37 @@ export class SegmentationService {
       const { polygons, removed } = removePolygonsWithTrackId(parsed, trackId);
       if (removed > 0) {
         framesAffected++;
-        ops.push(
-          this.prisma.segmentation.update({
-            where: { id: frame.segmentation.id },
-            data: { polygons: JSON.stringify(polygons), updatedAt: new Date() },
-          })
-        );
+        // UUIDs compare by value: the caller's letter case is not the stored one.
+        if (frame.id.toLowerCase() === watchImageId?.toLowerCase()) {
+          watchedBefore = frame.segmentation.updatedAt;
+          watchedId = frame.id;
+        }
+        writes.push({
+          segmentationId: frame.segmentation.id,
+          readUpdatedAt: frame.segmentation.updatedAt,
+          polygonsJson: JSON.stringify(polygons),
+          frameIndex: frame.frameIndex,
+        });
       }
     }
 
-    if (ops.length > 0) {
-      await this.prisma.$transaction(ops);
+    const writtenAt = await this.writeFramesCompareAndSet(writes);
+    if (writes.length > 0) {
       previewService.notifyContainerChanged(videoId);
     }
+    // Reported only after the commit, and `before` is exact: the write was
+    // conditional on it.
+    const watchedFrame: WatchedFrameVersion | undefined =
+      watchedId && watchedBefore
+        ? { imageId: watchedId, before: watchedBefore, after: writtenAt }
+        : undefined;
 
     logger.info('Deleted microtubule track across video', 'SegmentationService', {
       videoId,
       trackId,
       framesAffected,
     });
-    return { framesAffected };
+    return { framesAffected, ...(watchedFrame ? { watchedFrame } : {}) };
   }
 
   /**
@@ -2955,7 +3886,7 @@ export class SegmentationService {
     imageId: string,
     trackId: string,
     userId: string
-  ): Promise<{ removed: number }> {
+  ): Promise<{ removed: number; watchedFrame?: WatchedFrameVersion }> {
     // Ownership: the frame is an Image row the user must be able to access.
     const image = await this.imageService.getImageById(imageId, userId);
     if (!image) {
@@ -2964,7 +3895,7 @@ export class SegmentationService {
 
     const segmentation = await this.prisma.segmentation.findUnique({
       where: { imageId },
-      select: { id: true, polygons: true },
+      select: { id: true, polygons: true, updatedAt: true },
     });
     if (!segmentation) {
       return { removed: 0 };
@@ -2990,10 +3921,18 @@ export class SegmentationService {
       return { removed: 0 };
     }
 
-    await this.prisma.segmentation.update({
-      where: { id: segmentation.id },
-      data: { polygons: JSON.stringify(polygons), updatedAt: new Date() },
+    // Compare-and-set: a tracker chunk or a save that rewrote this frame since
+    // the read above must not be overwritten with this older copy.
+    const writtenAt = nextVersion(segmentation.updatedAt);
+    const written = await this.prisma.segmentation.updateMany({
+      where: { id: segmentation.id, updatedAt: segmentation.updatedAt },
+      data: { polygons: JSON.stringify(polygons), updatedAt: writtenAt },
     });
+    if (written.count !== 1) {
+      throw new SegmentationConflictError(
+        'The frame changed on the server before the delete'
+      );
+    }
     previewService.notifyChanged([imageId]);
 
     logger.info(
@@ -3001,7 +3940,14 @@ export class SegmentationService {
       'SegmentationService',
       { imageId, trackId, removed }
     );
-    return { removed };
+    return {
+      removed,
+      watchedFrame: {
+        imageId,
+        before: segmentation.updatedAt,
+        after: writtenAt,
+      },
+    };
   }
 
   /**
@@ -3017,8 +3963,10 @@ export class SegmentationService {
     videoId: string,
     trackIds: string[],
     mtType: string | null,
-    userId: string
-  ): Promise<{ framesAffected: number }> {
+    userId: string,
+    /** The frame the editor shows; see {@link WatchedFrameVersion}. */
+    watchImageId?: string
+  ): Promise<{ framesAffected: number; watchedFrame?: WatchedFrameVersion }> {
     // Ownership: the video container is an Image row the user must be able to access.
     const container = await this.imageService.getImageById(videoId, userId);
     if (!container) {
@@ -3035,12 +3983,22 @@ export class SegmentationService {
       where: { parentVideoId: videoId },
       select: {
         id: true,
-        segmentation: { select: { id: true, polygons: true } },
+        frameIndex: true,
+        segmentation: {
+          select: { id: true, polygons: true, updatedAt: true },
+        },
       },
     });
 
-    const ops: Prisma.PrismaPromise<unknown>[] = [];
+    const writes: Array<{
+      segmentationId: string;
+      readUpdatedAt: Date;
+      polygonsJson: string;
+      frameIndex: number | null;
+    }> = [];
     let framesAffected = 0;
+    let watchedBefore: Date | undefined;
+    let watchedId: string | undefined;
     for (const frame of frames) {
       if (!frame.segmentation) {
         continue;
@@ -3056,26 +4014,35 @@ export class SegmentationService {
       );
       if (changed > 0) {
         framesAffected++;
-        ops.push(
-          this.prisma.segmentation.update({
-            where: { id: frame.segmentation.id },
-            data: { polygons: JSON.stringify(polygons), updatedAt: new Date() },
-          })
-        );
+        // UUIDs compare by value: the caller's letter case is not the stored one.
+        if (frame.id.toLowerCase() === watchImageId?.toLowerCase()) {
+          watchedBefore = frame.segmentation.updatedAt;
+          watchedId = frame.id;
+        }
+        writes.push({
+          segmentationId: frame.segmentation.id,
+          readUpdatedAt: frame.segmentation.updatedAt,
+          polygonsJson: JSON.stringify(polygons),
+          frameIndex: frame.frameIndex,
+        });
       }
     }
 
-    if (ops.length > 0) {
-      await this.prisma.$transaction(ops);
+    const writtenAt = await this.writeFramesCompareAndSet(writes);
+    if (writes.length > 0) {
       previewService.notifyContainerChanged(videoId);
     }
+    const watchedFrame: WatchedFrameVersion | undefined =
+      watchedId && watchedBefore
+        ? { imageId: watchedId, before: watchedBefore, after: writtenAt }
+        : undefined;
 
     logger.info(
       'Set microtubule track type across video',
       'SegmentationService',
       { videoId, trackCount: trackSet.size, mtType, framesAffected }
     );
-    return { framesAffected };
+    return { framesAffected, ...(watchedFrame ? { watchedFrame } : {}) };
   }
 
   /**
@@ -3162,27 +4129,65 @@ export class SegmentationService {
     if (!container) {
       throw new VideoAccessError();
     }
-    for (const polyline of polylines) {
-      if (!Array.isArray(polyline.points) || polyline.points.length < 2) {
-        throw new Error('Propagated polyline needs at least 2 points');
+    assertPropagatable(polylines);
+    // Chosen once: a second attempt must not name the microtubules anew.
+    const trackIds = polylines.map(polyline =>
+      nonEmpty(polyline.trackId) ? polyline.trackId : `mt_${shortId()}`
+    );
+    // In turn with the saves of the video, and against the versions read, like
+    // them: a save, a tracker chunk or a copy from another image that commits in
+    // between would otherwise be overwritten with the frames as they were before.
+    return inContainerOrder(videoId, async () => {
+      // Once more, like the saves: the share can end while this one waits.
+      if (!(await this.imageService.getImageById(videoId, userId))) {
+        throw new VideoAccessError();
       }
-      // The same rule `upsertTrackPolyline` enforces per frame, applied here
-      // so the answer does not depend on whether a following frame exists.
-      if (
-        !polyline.points.every(
-          p => Number.isFinite(p?.x) && Number.isFinite(p?.y)
+      return withPropagateAttempts(async () =>
+        this.writeForward(
+          videoId,
+          fromFrameIndex,
+          await this.withCopyOf(videoId, fromFrameIndex, polylines),
+          trackIds
         )
-      ) {
-        throw new Error('Propagated polyline needs at least 2 finite points');
-      }
-    }
+      );
+    });
+  }
 
-    const tracks = polylines.map(polyline => ({
+  /** The polylines with what they are copies of, as the source frame has it. */
+  private async withCopyOf(
+    videoId: string,
+    frameIndex: number,
+    polylines: PropagatedPolyline[]
+  ): Promise<PropagatedPolyline[]> {
+    const source = await this.prisma.image.findFirst({
+      where: { parentVideoId: videoId, frameIndex },
+      select: { segmentation: { select: { polygons: true } } },
+      orderBy: { id: 'asc' },
+    });
+    const { polygons } = source?.segmentation
+      ? parsePolygonsForWrite(source.segmentation.polygons)
+      : { polygons: [] };
+    const byTrack = new Map<unknown, string | undefined>();
+    for (const p of polygons) {
+      byTrack.set((p as Record<string, unknown>).trackId, copyOf(p));
+    }
+    return polylines.map(polyline => ({
+      ...polyline,
+      copyOf: nonEmpty(polyline.trackId)
+        ? byTrack.get(polyline.trackId)
+        : undefined,
+    }));
+  }
+
+  private async writeForward(
+    videoId: string,
+    fromFrameIndex: number,
+    polylines: PropagatedPolyline[],
+    trackIds: string[]
+  ): Promise<PropagateTrackResult[]> {
+    const tracks: StampedTrack[] = polylines.map((polyline, i) => ({
       polyline,
-      trackId:
-        typeof polyline.trackId === 'string' && polyline.trackId.length > 0
-          ? polyline.trackId
-          : `mt_${uuidv4().replace(/-/g, '').slice(0, 8)}`,
+      trackId: trackIds[i] as string,
       framesChanged: 0,
       framesUnchanged: 0,
     }));
@@ -3193,16 +4198,19 @@ export class SegmentationService {
         id: true,
         width: true,
         height: true,
-        segmentation: { select: { id: true, polygons: true } },
+        segmentation: { select: { id: true, polygons: true, updatedAt: true } },
       },
+      // One order for every bulk writer, so that two cannot deadlock.
+      orderBy: { frameIndex: 'asc' },
     });
 
-    const ops: Prisma.PrismaPromise<unknown>[] = [];
-    let framesRewritten = 0;
-    let framesCreated = 0;
+    const writes: Array<{
+      frame: (typeof frames)[number];
+      polygonsJson: string;
+    }> = [];
     let corruptFrames = 0;
     for (const frame of frames) {
-      let polygons: unknown[] = [];
+      let stored: unknown[] = [];
       if (frame.segmentation) {
         // Existing row: start from its polygons, so other MTs are preserved.
         // Use the corrupt-aware parse — overwriting an unreadable frame with
@@ -3219,79 +4227,34 @@ export class SegmentationService {
           );
           continue;
         }
-        polygons = parsed;
+        stored = parsed;
       }
 
-      let frameChanged = false;
-      for (const track of tracks) {
-        // Asked of a frame with no row too: its list starts empty, so the
-        // first polyline never matches, and a second one carrying the same
-        // track and shape is counted as unchanged — as it was when each
-        // polyline was its own request and the row existed by then.
-        if (trackPolylineMatches(polygons, track.trackId, track.polyline)) {
-          track.framesUnchanged++;
-          continue;
-        }
-        polygons = upsertTrackPolyline(
-          polygons,
-          track.trackId,
-          track.polyline,
-          uuidv4
-        );
-        track.framesChanged++;
-        frameChanged = true;
-      }
-      if (!frameChanged) {
-        continue;
-      }
-
-      if (frame.segmentation) {
-        ops.push(
-          this.prisma.segmentation.update({
-            where: { id: frame.segmentation.id },
-            data: { polygons: JSON.stringify(polygons), updatedAt: new Date() },
-          })
-        );
-        framesRewritten++;
-      } else {
-        // No segmentation row yet — the frame was never segmented or its
-        // annotations were deleted. Create a row carrying just the propagated
-        // polylines so the microtubules still appear in EVERY following frame
-        // (the whole point of "propagate to following frames"), and mark the
-        // frame segmented.
-        const createData: Prisma.SegmentationCreateInput = {
-          image: { connect: { id: frame.id } },
-          polygons: JSON.stringify(polygons),
-          model: 'manual',
-          threshold: 0.5,
-        };
-        if (frame.width && frame.height) {
-          createData.imageWidth = frame.width;
-          createData.imageHeight = frame.height;
-        }
-        ops.push(this.prisma.segmentation.create({ data: createData }));
-        ops.push(
-          this.prisma.image.update({
-            where: { id: frame.id },
-            data: { segmentationStatus: 'segmented' },
-          })
-        );
-        framesCreated++;
+      // A frame with no row (never segmented, or its annotations were deleted)
+      // starts from an empty list and gets one carrying just the propagated
+      // polylines, so the microtubules appear in EVERY following frame (the
+      // whole point of "propagate to following frames"). A second polyline
+      // carrying the same track and shape is counted as unchanged — as it was
+      // when each polyline was its own request and the row existed by then.
+      const polygons = stampTracks(stored, tracks);
+      if (polygons) {
+        writes.push({ frame, polygonsJson: JSON.stringify(polygons) });
       }
     }
 
-    if (ops.length > 0) {
-      await this.prisma.$transaction(ops);
+    if (writes.length > 0) {
+      await this.commitPropagated(writes, { refuseBusy: false });
       previewService.notifyContainerChanged(videoId);
     }
 
+    const framesRewritten = writes.filter(w => w.frame.segmentation).length;
     logger.info('Propagated microtubule track forward', 'SegmentationService', {
       videoId,
       trackId: tracks.length === 1 ? tracks[0]?.trackId : undefined,
       trackCount: tracks.length,
       fromFrameIndex,
       framesRewritten,
-      framesCreated,
+      framesCreated: writes.length - framesRewritten,
       // Summed over the microtubules: (frame, microtubule) pairs left alone.
       framesUnchanged: tracks.reduce((n, t) => n + t.framesUnchanged, 0),
       corruptFramesSkipped: corruptFrames,
@@ -3303,6 +4266,385 @@ export class SegmentationService {
       framesUnchanged: track.framesUnchanged,
       framesSkipped: corruptFrames,
     }));
+  }
+
+  /**
+   * Copy microtubules into OTHER images of the project: the counterpart of
+   * `propagateTracksGeometryForward` for a field that was uploaded as separate
+   * files. Such a file has no following frame (a one-timepoint stack is a video
+   * of one frame, a plain picture no video at all), so "propagate to following
+   * frames" had nothing to write to and each file had to be segmented again.
+   *
+   * A target is an image, or a video, which gets the copies on every frame.
+   * Coordinates are copied as they are, so only a picture of the source's exact
+   * size is written; that the pictures show the same field, registered, is the
+   * user's statement.
+   *
+   * A copy has ids of its OWN and says what it is a copy of (`copyOf`, see
+   * {@link CopiedPolyline.key}). Sharing the source's ids instead would let a
+   * copy propagated back replace the original on every frame of its video, be
+   * lost on the next tracker pass (which re-mints `trackId`s), and put two files'
+   * microtubules under one name in the exports.
+   *
+   * It ADDS to what a target holds and replaces only its own earlier copies. Each
+   * target is written on its own, compare-and-set, so one that cannot be written
+   * never takes the others down with it; the result says what happened to each.
+   *
+   * @param emptyTargetIds targets the caller believes hold no segmentation. One
+   *   that does by now is left alone (`segmented`).
+   * @throws {VideoAccessError} if the source image is not found / not owned.
+   * @throws {PropagateTargetError} if a target is a single frame or the source,
+   *   or if two polylines share a key (the second would replace the first) —
+   *   before anything is written.
+   */
+  async propagateTracksToImages(
+    sourceImageId: string,
+    targetIds: string[],
+    polylines: CopiedPolyline[],
+    userId: string,
+    emptyTargetIds: string[] = []
+  ): Promise<PropagateTargetResult[]> {
+    const source = await this.imageService.getImageById(sourceImageId, userId);
+    if (!source) {
+      throw new VideoAccessError('Image not found or no access');
+    }
+    assertPropagatable(polylines);
+    if (new Set(polylines.map(({ key }) => key)).size !== polylines.length) {
+      throw new PropagateTargetError('Two polylines have the same key');
+    }
+
+    // By value: the caller's letter case is not the stored one.
+    const ids = [...new Set(targetIds.map(id => id.toLowerCase()))];
+    const empty = new Set(emptyTargetIds.map(id => id.toLowerCase()));
+    const rows = await this.prisma.image.findMany({
+      where: { id: { in: ids }, projectId: source.projectId },
+      select: { id: true, isVideoContainer: true, parentVideoId: true },
+    });
+    const byId = new Map(rows.map(row => [row.id, row]));
+    for (const row of rows) {
+      if (row.parentVideoId) {
+        throw new PropagateTargetError(
+          `Image ${row.id} is a frame; name its video instead`
+        );
+      }
+      if (row.id === source.id || row.id === source.parentVideoId) {
+        throw new PropagateTargetError('The source cannot be its own target');
+      }
+    }
+
+    const results: PropagateTargetResult[] = [];
+    for (const id of ids) {
+      const target = byId.get(id);
+      if (!target) {
+        // Deleted since it was listed, most likely: no reason to fail the others.
+        results.push(nothingCopied(id, 'missing'));
+        continue;
+      }
+      // Asked for each: the share can end while this one waits for its turn, or
+      // while the ones before it are written.
+      const write = async (): Promise<PropagateTargetResult> =>
+        (await this.imageService.getImageById(source.id, userId))
+          ? this.copyToTarget(source, target, polylines, empty.has(target.id))
+          : nothingCopied(id, 'missing');
+      // In turn with the saves of that video, see `updateSegmentationResults`.
+      results.push(
+        target.isVideoContainer
+          ? await inContainerOrder(target.id, write)
+          : await write()
+      );
+    }
+
+    logger.info('Copied microtubules to other images', 'SegmentationService', {
+      sourceImageId,
+      trackCount: polylines.length,
+      targets: results.length,
+      changed: results.filter(r => r.outcome === 'changed').length,
+      notWritten: results
+        .filter(r => !['changed', 'unchanged'].includes(r.outcome))
+        .map(r => `${r.targetId}: ${r.outcome}`),
+    });
+    return results;
+  }
+
+  /** One target of `propagateTracksToImages`; never throws. A lost race is tried
+   *  again: the operation adds to what is stored, so starting over from a fresh
+   *  read is always right. */
+  private async copyToTarget(
+    source: { width: number | null; height: number | null },
+    target: { id: string; isVideoContainer: boolean },
+    polylines: CopiedPolyline[],
+    mustBeEmpty: boolean
+  ): Promise<PropagateTargetResult> {
+    try {
+      return await withPropagateAttempts(() =>
+        this.writeCopies(source, target, polylines, mustBeEmpty)
+      );
+    } catch (err) {
+      if (err instanceof SegmentationConflictError) {
+        return nothingCopied(target.id, 'conflict');
+      }
+      logger.error(
+        'Could not copy microtubules into an image',
+        err instanceof Error ? err : undefined,
+        'SegmentationService',
+        { targetId: target.id }
+      );
+      return nothingCopied(target.id, 'failed');
+    }
+  }
+
+  private async writeCopies(
+    source: { width: number | null; height: number | null },
+    target: { id: string; isVideoContainer: boolean },
+    polylines: CopiedPolyline[],
+    mustBeEmpty: boolean
+  ): Promise<PropagateTargetResult> {
+    const frames = await this.prisma.image.findMany({
+      where: target.isVideoContainer
+        ? { parentVideoId: target.id }
+        : { id: target.id },
+      select: {
+        id: true,
+        width: true,
+        height: true,
+        segmentationStatus: true,
+        segmentation: { select: { id: true, polygons: true, updatedAt: true } },
+      },
+      orderBy: [{ frameIndex: 'asc' }, { id: 'asc' }],
+    });
+    const result = (
+      outcome: PropagateTargetResult['outcome'],
+      over: Partial<PropagateTargetResult> = {}
+    ): PropagateTargetResult => ({
+      ...nothingCopied(target.id, outcome),
+      ...over,
+    });
+
+    if (frames.length === 0) {
+      // Deleted since the request came.
+      return result('missing');
+    }
+    if (await this.isBeingSegmented(frames)) {
+      return result('busy');
+    }
+    const isSameSize = (f: (typeof frames)[number]): boolean =>
+      !!source.width &&
+      !!source.height &&
+      f.width === source.width &&
+      f.height === source.height;
+    if (!frames.some(isSameSize)) {
+      return result('size_differs', { skippedFrames: frames.length });
+    }
+
+    const readable: Array<{
+      frame: (typeof frames)[number];
+      stored: unknown[];
+    }> = [];
+    // What the target holds, also where nothing can be written.
+    const held: unknown[] = [];
+    for (const [n, frame] of frames.entries()) {
+      await breathe(n);
+      const { polygons, corrupt } = frame.segmentation
+        ? parsePolygonsForWrite(frame.segmentation.polygons)
+        : { polygons: [], corrupt: false };
+      held.push(...polygons);
+      if (!isSameSize(frame)) {
+        continue;
+      }
+      if (corrupt) {
+        // Never overwritten with the copies alone.
+        logger.warn(
+          'Skipping image with unreadable polygons during propagate',
+          'SegmentationService',
+          { imageId: frame.id, targetId: target.id }
+        );
+      } else {
+        readable.push({ frame, stored: polygons });
+      }
+    }
+    const skippedFrames = frames.length - readable.length;
+    if (readable.length === 0) {
+      return result('unreadable', { skippedFrames });
+    }
+    const sent = new Set(polylines.map(({ key }) => key));
+    if (mustBeEmpty && held.some(p => !sent.has(copyOf(p) ?? ''))) {
+      return result('segmented');
+    }
+
+    // Judged over the whole target: on the other frames of a video the same
+    // microtubule is another instance.
+    const originals = new Set(held.map(originalKey));
+    const toCopy = polylines.filter(({ key }) => !originals.has(key));
+    const skippedOriginals = polylines.length - toCopy.length;
+    if (toCopy.length === 0) {
+      return result('original', { skippedOriginals });
+    }
+    const idsOf = copyIdentities(held);
+    const copies = new Map(
+      toCopy.map(polyline => {
+        const identity: CopyIdentity = {
+          instanceId: idsOf(polyline.key).instanceId ?? `mt_${shortId()}`,
+        };
+        if (frames.length > 1) {
+          identity.trackId =
+            idsOf(polyline.key).trackId ?? `mt_${shortId()}`;
+        }
+        return [polyline.key, { polyline, identity }] as const;
+      })
+    );
+
+    const writes: Array<{
+      frame: (typeof frames)[number];
+      polygonsJson: string | null;
+    }> = [];
+    for (const [n, { frame, stored }] of readable.entries()) {
+      await breathe(n);
+      const polygons = placeCopies(stored, copies, uuidv4);
+      if (polygons !== stored) {
+        writes.push({ frame, polygonsJson: JSON.stringify(polygons) });
+      } else if (frame.segmentationStatus !== 'segmented') {
+        // It holds them, but says it holds nothing (a re-segmentation that failed
+        // leaves the row and that status), and then the editor does not show them.
+        writes.push({ frame, polygonsJson: null });
+      }
+    }
+    const imageIds = readable.map(({ frame }) => frame.id);
+    if (writes.length === 0) {
+      return result('unchanged', { imageIds, skippedFrames, skippedOriginals });
+    }
+
+    await this.commitPropagated(writes, { refuseBusy: true });
+    if (target.isVideoContainer) {
+      previewService.notifyContainerChanged(target.id);
+    } else {
+      previewService.notifyChanged([target.id]);
+    }
+    return result('changed', { imageIds, skippedFrames, skippedOriginals });
+  }
+
+  /** A segmentation of one of these is waiting or running. A cancelled one that
+   *  was already at the ML service runs on and stores its result, although the
+   *  image no longer says so. */
+  private async isBeingSegmented(
+    frames: ReadonlyArray<{ id: string; segmentationStatus: string }>
+  ): Promise<boolean> {
+    if (frames.some(f => BUSY_STATUSES.includes(f.segmentationStatus))) {
+      return true;
+    }
+    const running = await this.prisma.segmentationQueue.findFirst({
+      where: {
+        imageId: { in: frames.map(f => f.id) },
+        OR: [
+          { status: { in: BUSY_STATUSES } },
+          // Bounded: the row of a run the backend did not live to finish stays.
+          {
+            status: 'cancelled',
+            startedAt: { gt: new Date(Date.now() - CANCELLED_RUN_MAX_MS) },
+          },
+        ],
+      },
+      select: { id: true },
+    });
+    return running !== null;
+  }
+
+  /**
+   * Store frames a propagate has changed, all or none, each against the version
+   * it was read at (`null` polygons: only the status is wrong).
+   *
+   * `refuseBusy`: a frame a segmentation was started on since the read is a
+   * conflict too, because its result would replace this write.
+   *
+   * @throws {SegmentationConflictError} when a frame moved since the read.
+   */
+  private async commitPropagated(
+    writes: ReadonlyArray<{
+      frame: {
+        id: string;
+        width: number | null;
+        height: number | null;
+        segmentation: { id: string; updatedAt: Date } | null;
+      };
+      polygonsJson: string | null;
+    }>,
+    { refuseBusy }: { refuseBusy: boolean }
+  ): Promise<void> {
+    const writtenAt = nextVersion(
+      ...writes.map(w => w.frame.segmentation?.updatedAt)
+    );
+    try {
+      await this.prisma.$transaction(async tx => {
+        await lockRows(
+          tx,
+          writes.map(({ frame }) => frame.id)
+        );
+        for (const { frame, polygonsJson } of writes) {
+          if (frame.segmentation) {
+            // Without polygons only the status is put right. The row it is put
+            // right for is stamped all the same: it has to be there, unchanged,
+            // and nobody may delete it before the status is written.
+            const written = await tx.segmentation.updateMany({
+              where: {
+                id: frame.segmentation.id,
+                updatedAt: frame.segmentation.updatedAt,
+              },
+              data: {
+                ...(polygonsJson !== null ? { polygons: polygonsJson } : {}),
+                updatedAt: writtenAt,
+              },
+            });
+            if (written.count !== 1) {
+              throw new SegmentationConflictError();
+            }
+          } else if (polygonsJson !== null) {
+            // By the scalar id: through the relation Prisma looks for a row
+            // first and reports one that is there as P2014, not P2002.
+            await tx.segmentation.create({
+              data: {
+                imageId: frame.id,
+                polygons: polygonsJson,
+                model: 'manual',
+                threshold: 0.5,
+                ...(frame.width && frame.height
+                  ? { imageWidth: frame.width, imageHeight: frame.height }
+                  : {}),
+              },
+            });
+          }
+        }
+        // The editor loads a segmentation only for an image whose status says
+        // there is one. An image that waits for its segmentation keeps saying so.
+        const marked = writes
+          .filter(({ frame }) => refuseBusy || !frame.segmentation)
+          .map(({ frame }) => frame.id);
+        if (marked.length > 0) {
+          const { count } = await tx.image.updateMany({
+            where: {
+              id: { in: marked },
+              segmentationStatus: { notIn: BUSY_STATUSES },
+            },
+            data: { segmentationStatus: 'segmented' },
+          });
+          if (refuseBusy && count !== marked.length) {
+            throw new SegmentationConflictError();
+          }
+        }
+      }, SAVE_TX_OPTIONS);
+    } catch (err) {
+      if (isLockNotAvailable(err)) {
+        throw new RowsInUseError();
+      }
+      // P2002: somebody segmented the image since the read. P2003: the image is
+      // gone.
+      if (
+        isWriteConflict(err) ||
+        (err instanceof Prisma.PrismaClientKnownRequestError &&
+          (err.code === 'P2002' || err.code === 'P2003'))
+      ) {
+        throw new SegmentationConflictError();
+      }
+      throw err;
+    }
   }
 
   /**
@@ -3321,7 +4663,36 @@ export class SegmentationService {
   async assignNeuriteSomas(
     imageId: string,
     userId: string,
-    options: { classify?: boolean } = {}
+    options: {
+      classify?: boolean;
+      /** For the run nobody asked for, after a segmentation. The model assigns
+       *  nothing, so what a neurite already has there the user gave it while
+       *  this was computing. */
+      keepAssigned?: boolean;
+    } = {}
+  ): Promise<{ assigned: number; unassigned: number; changed: number }> {
+    try {
+      return await this.assignNeuriteSomasOnce(imageId, userId, options);
+    } catch (error) {
+      if (!(error instanceof SegmentationConflictError)) {
+        throw error;
+      }
+      // The frame changed while it was being computed: once more, on what it is
+      // now. Not again after that — each time costs half a minute, and the
+      // refusal says what happened.
+      logger.info(
+        'Neurite assignment: the frame changed while it was computing; computing again',
+        'SegmentationService',
+        { imageId }
+      );
+      return await this.assignNeuriteSomasOnce(imageId, userId, options);
+    }
+  }
+
+  private async assignNeuriteSomasOnce(
+    imageId: string,
+    userId: string,
+    options: { classify?: boolean; keepAssigned?: boolean }
   ): Promise<{ assigned: number; unassigned: number; changed: number }> {
     const image = await this.imageService.getImageById(imageId, userId);
     if (!image) {
@@ -3342,7 +4713,7 @@ export class SegmentationService {
 
     const segmentation = await this.prisma.segmentation.findUnique({
       where: { imageId },
-      select: { id: true, polygons: true },
+      select: { id: true, polygons: true, updatedAt: true },
     });
     if (!segmentation) {
       throw new Error('Image has no segmentation to assign');
@@ -3431,13 +4802,24 @@ export class SegmentationService {
       currentImageId: imageId,
       parentVideoId: image.parentVideoId ?? null,
     });
-    const { polygons, changed } = setPolygonsSomaId(parsed, assignments);
+    const { polygons, changed } = setPolygonsSomaId(parsed, assignments, {
+      keepAssigned: options.keepAssigned,
+    });
 
     if (changed > 0) {
-      await this.prisma.segmentation.update({
-        where: { id: segmentation.id },
-        data: { polygons: JSON.stringify(polygons), updatedAt: new Date() },
+      // Onto the version that was read, 22-38 s ago on a real frame. Plainly
+      // written, this put those polygons over whatever the user had saved (or
+      // another run had found) in the meantime.
+      const written = await this.prisma.segmentation.updateMany({
+        where: { id: segmentation.id, updatedAt: segmentation.updatedAt },
+        data: {
+          polygons: JSON.stringify(polygons),
+          updatedAt: nextVersion(segmentation.updatedAt),
+        },
       });
+      if (written.count !== 1) {
+        throw new SegmentationConflictError();
+      }
       previewService.notifyChanged([imageId]);
     }
 

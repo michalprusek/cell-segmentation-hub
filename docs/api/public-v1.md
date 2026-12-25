@@ -120,7 +120,16 @@ Limits for this synchronous endpoint:
 - at most **4096 × 4096 pixels** (16 777 216) and **64 MiB** per image;
 - at most **2 segmentations in flight** per key, and 120 requests per minute;
 - inference is serial across the whole service (one GPU), so a request can
-  wait behind others. Allow a client timeout of a few minutes.
+  wait behind others — up to **3 minutes** for its turn, after which it is
+  answered `503 server-busy` with `Retry-After`; once it runs it has 3 minutes
+  to finish (`504 segmentation-timeout`). The service does not stop an
+  inference that ran out of time, so before answering 504 the API waits for
+  the service to report itself idle, for at most another 3 minutes. That wait
+  is bounded, not a confirmation: at its limit, or when the service stops
+  answering its status, the 504 is sent while the inference may still be
+  running. A 504 does not mean the service is idle, and a request sent right
+  after it may wait behind that work. Allow a client timeout of about
+  10 minutes. A job waits for its turn as long as it takes.
 
 ## Jobs: larger images and batches
 

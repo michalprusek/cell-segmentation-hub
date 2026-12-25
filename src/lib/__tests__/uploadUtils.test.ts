@@ -346,7 +346,7 @@ describe('isMultiPageTiff', () => {
 
 describe('shouldRouteAsVideo', () => {
   it('routes a small multi-page TIFF to the video pipeline', async () => {
-    // The exact Marika bug: a ~1 MB 2-channel frame slips under the size
+    // The exact reported bug: a ~1 MB 2-channel frame slips under the size
     // cap, so isVideoLikeUpload is false, but the IFD sniff catches it.
     const frame = makeTiff(2);
     expect(isVideoLikeUpload(frame)).toBe(false);

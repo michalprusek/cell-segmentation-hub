@@ -35,6 +35,7 @@ const {
   fsReaddirMock,
   fsAccessMock,
   correctDriftMock,
+  buildFlatFieldMock,
   sharpMock,
   loggerErrorMock,
 } = vi.hoisted(() => ({
@@ -53,6 +54,7 @@ const {
   fsReaddirMock: vi.fn(),
   fsAccessMock: vi.fn(),
   correctDriftMock: vi.fn(),
+  buildFlatFieldMock: vi.fn(),
   sharpMock: vi.fn(),
   loggerErrorMock: vi.fn(),
 }));
@@ -109,6 +111,7 @@ vi.mock('../video/videoExtractor', () => ({
 
 vi.mock('../video/pythonExtractor', () => ({
   correctDriftInContainer: correctDriftMock,
+  buildFlatFieldInContainers: buildFlatFieldMock,
   EXIT_DRIFT_REWRITE_FAILED: 4,
 }));
 
@@ -653,6 +656,35 @@ describe('videoUploadService.uploadVideoFromFile (round-2 GAP-1)', () => {
     ).resolves.toBeTruthy();
   });
 
+  it('does not correct drift on an ffmpeg video (mp4) even in a microtubule project', async () => {
+    // The estimator misplaces intermediate frames on small, fast-drifting
+    // stacks (measured 2026-12-20); mp4 uploads stay uncorrected for now.
+    prismaProjectFindUnique.mockResolvedValue({ type: 'microtubules' });
+    prismaImageCreate.mockResolvedValue({ id: 'container-1' });
+    prismaImageCreateMany.mockResolvedValue({ count: 1 });
+    extractMock.mockResolvedValue({
+      kind: 'single',
+      result: {
+        frameCount: 3,
+        durationMs: 1500,
+        frameIntervalMs: 500,
+        pixelSizeUm: null,
+        channels: [{ name: 'video', type: 'fluorescent', isSegmentationSource: false }],
+        width: 320,
+        height: 256,
+      },
+    });
+
+    await uploadVideoFromFile({
+      projectId: 'proj-1',
+      originalName: 'clip.MP4',
+      mimeType: 'video/mp4',
+      tempFilePath: '/tmp/multer/clip.MP4',
+    });
+
+    expect(correctDriftMock).not.toHaveBeenCalled();
+  });
+
   it('does not correct drift on a non-microtubule project', async () => {
     // The gate is the service's, not the caller's: no argument can turn drift
     // correction on for a project type whose frames are not measured against
@@ -1118,5 +1150,194 @@ describe('videoUploadService — sparse channels', () => {
 
     expect(calls).toBeGreaterThan(5); // the scan found the calls at all
     expect(unkeyed).toEqual([]);
+  });
+});
+
+describe('videoUploadService — flat-field references', () => {
+  // The profile changes no pixel, so it is never allowed to cost the user an
+  // upload; and IRM is never corrected, which is the TypeScript side's rule
+  // (`isIrmChannel`), so it is applied before the helper sees a channel.
+  const REFS = [{ path: '/tmp/multer/ref-1', name: 'InSol 488.nd2' }];
+  const CHANNELS = [
+    { name: 'IRM', type: 'irm', isSegmentationSource: true },
+    {
+      name: 'TIRF_488',
+      displayName: 'TIRF 488',
+      type: 'fluorescent',
+      wavelengthNm: 525,
+      isSegmentationSource: false,
+    },
+    // Typed fluorescent by a stray wavelength, but its name says label-free.
+    {
+      name: 'BF_widefield',
+      type: 'fluorescent',
+      wavelengthNm: 450,
+      isSegmentationSource: false,
+    },
+  ];
+  const single = (channels: unknown[] = CHANNELS) => ({
+    kind: 'single',
+    result: {
+      frameCount: 3,
+      durationMs: null,
+      frameIntervalMs: null,
+      pixelSizeUm: 0.072,
+      channels,
+      width: 512,
+      height: 512,
+    },
+  });
+  const APPLIED = {
+    channels: [
+      {
+        channel: 'TIRF_488',
+        applied: true,
+        id: 'abc123def456',
+        label: 'InSol 488.nd2:488 InSol:abc123def456',
+      },
+    ],
+    references: [{ name: 'InSol 488.nd2', channels: ['488 InSol'] }],
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    fsStatMock.mockResolvedValue({ size: 1024 });
+    fsMkdirMock.mockResolvedValue(undefined);
+    fsRenameMock.mockResolvedValue(undefined);
+    fsRmMock.mockResolvedValue(undefined);
+    installReaddir();
+    prismaProjectFindUnique.mockResolvedValue({ type: 'microtubules' });
+    fsAccessMock.mockRejectedValue(new Error('ENOENT'));
+    correctDriftMock.mockResolvedValue({ corrected: false });
+    sharpMock.mockResolvedValue(undefined);
+    prismaImageCreate.mockResolvedValue({ id: 'container-1' });
+    prismaImageUpdate.mockResolvedValue({});
+    prismaImageCreateMany.mockResolvedValue({ count: 3 });
+    prismaImageDeleteMany.mockResolvedValue({ count: 0 });
+    prismaImageFindMany.mockResolvedValue([]);
+    buildFlatFieldMock.mockResolvedValue(APPLIED);
+  });
+
+  const upload = (
+    extra: Partial<Parameters<typeof uploadVideoFromFile>[0]> = {}
+  ) =>
+    uploadVideoFromFile({
+      projectId: 'proj-1',
+      originalName: 'well.nd2',
+      mimeType: 'image/nd2',
+      tempFilePath: '/tmp/multer/well.nd2',
+      ...extra,
+    });
+
+  it('offers the helper only fluorescent, non-IRM channels, after drift correction', async () => {
+    extractMock.mockResolvedValue(single());
+    const result = await upload({ flatFieldReferences: REFS });
+
+    expect(buildFlatFieldMock).toHaveBeenCalledTimes(1);
+    const spec = buildFlatFieldMock.mock.calls[0][0];
+    expect(spec.containers).toEqual([
+      '/tmp/test-uploads/projects/proj-1/images/container-1',
+    ]);
+    expect(spec.channels).toEqual([
+      { name: 'TIRF_488', displayName: 'TIRF 488', wavelengthNm: 525 },
+    ]);
+    expect(spec.references).toEqual(REFS);
+    // The movie itself, for its acquisition time (a reference recorded far
+    // from it is flagged on the card).
+    expect(spec.video).toBe(
+      '/tmp/test-uploads/projects/proj-1/images/container-1/original.nd2'
+    );
+    // The offset is read from the frames AS STORED, i.e. de-drifted.
+    expect(correctDriftMock.mock.invocationCallOrder[0]).toBeLessThan(
+      buildFlatFieldMock.mock.invocationCallOrder[0]
+    );
+    expect(result.flatField).toEqual({ channels: APPLIED.channels });
+  });
+
+  it('builds nothing without references, and says nothing', async () => {
+    extractMock.mockResolvedValue(single());
+    const result = await upload();
+    expect(buildFlatFieldMock).not.toHaveBeenCalled();
+    expect(result).not.toHaveProperty('flatField');
+  });
+
+  it('builds nothing on a non-microtubule project, even with references', async () => {
+    prismaProjectFindUnique.mockResolvedValue({ type: 'spheroid' });
+    extractMock.mockResolvedValue(single());
+    const result = await upload({ flatFieldReferences: REFS });
+    expect(buildFlatFieldMock).not.toHaveBeenCalled();
+    expect(result).not.toHaveProperty('flatField');
+  });
+
+  it('keeps the upload when the helper fails, and says every channel was left uncorrected', async () => {
+    extractMock.mockResolvedValue(single());
+    buildFlatFieldMock.mockRejectedValue(
+      Object.assign(new Error('python helper build_flat_field.py was killed'), {
+        signal: 'SIGKILL',
+      })
+    );
+    const result = await upload({ flatFieldReferences: REFS });
+    expect(result.containerId).toBe('container-1');
+    expect(fsRmMock).not.toHaveBeenCalledWith(
+      '/tmp/test-uploads/projects/proj-1/images/container-1',
+      expect.anything()
+    );
+    expect(result.flatField).toEqual({
+      channels: [
+        {
+          channel: 'TIRF_488',
+          applied: false,
+          reason: 'other',
+          message: 'the illumination profile could not be built',
+        },
+      ],
+    });
+  });
+
+  it('says there was nothing to correct when every channel is label-free', async () => {
+    extractMock.mockResolvedValue(
+      single([{ name: 'IRM', type: 'irm', isSegmentationSource: true }])
+    );
+    const result = await upload({ flatFieldReferences: REFS });
+    expect(buildFlatFieldMock).not.toHaveBeenCalled();
+    expect(result.flatField).toEqual({ channels: [] });
+  });
+
+  it('builds ONE profile for every position of a multi-position upload', async () => {
+    let nextId = 0;
+    prismaImageCreate.mockImplementation(() =>
+      Promise.resolve({ id: `container-${++nextId}` })
+    );
+    prismaImageCreateMany.mockResolvedValue({ count: 1 });
+    const mkPos = (index: number) => ({
+      positionIndex: index,
+      positionName: `P${index}`,
+      framesSubdir: `pos_${String(index).padStart(4, '0')}`,
+      originalFile: 'original.tif',
+      result: single().result,
+    });
+    extractMock.mockResolvedValue({
+      kind: 'multi',
+      positions: [mkPos(0), mkPos(1), mkPos(2)],
+    });
+
+    const result = await upload({ flatFieldReferences: REFS });
+
+    expect(buildFlatFieldMock).toHaveBeenCalledTimes(1);
+    expect(buildFlatFieldMock.mock.calls[0][0].containers).toEqual(
+      result.containerIds.map(
+        id => `/tmp/test-uploads/projects/proj-1/images/${id}`
+      )
+    );
+    expect(result.containerIds).toHaveLength(3);
+    expect(result.flatField).toEqual({ channels: APPLIED.channels });
+    // The source ND2 is read for its acquisition time, so it goes only after.
+    const source = '/tmp/test-uploads/projects/proj-1/images/container-1/original.nd2';
+    expect(buildFlatFieldMock.mock.calls[0][0].video).toBe(source);
+    const rmOfSource = fsRmMock.mock.calls.findIndex(c => c[0] === source);
+    expect(rmOfSource).toBeGreaterThanOrEqual(0);
+    expect(fsRmMock.mock.invocationCallOrder[rmOfSource]).toBeGreaterThan(
+      buildFlatFieldMock.mock.invocationCallOrder[0]
+    );
   });
 });

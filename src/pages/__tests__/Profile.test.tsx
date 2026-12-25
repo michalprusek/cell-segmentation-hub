@@ -31,6 +31,7 @@ import {
   cleanup,
   fireEvent,
   act,
+  within,
 } from '@testing-library/react/pure';
 import { MemoryRouter } from 'react-router-dom';
 
@@ -41,12 +42,14 @@ const {
   mockNavigate,
   mockGetProjects,
   mockGetProjectImages,
+  mockGetDashboardStats,
   mockUploadAvatar,
   mockRefreshProfile,
 } = vi.hoisted(() => ({
   mockNavigate: vi.fn(),
   mockGetProjects: vi.fn(),
   mockGetProjectImages: vi.fn(),
+  mockGetDashboardStats: vi.fn(),
   mockUploadAvatar: vi.fn(),
   mockRefreshProfile: vi.fn().mockResolvedValue(undefined),
 }));
@@ -93,9 +96,6 @@ const STABLE_T = (key: string): string => {
     'profile.noRecentActivity': 'No recent activity',
     'profile.statistics': 'Statistics',
     'profile.totalImagesProcessed': 'Total Images Processed',
-    'profile.averageProcessingTime': 'Average Processing Time',
-    'profile.storageUsed': 'Storage Used',
-    'profile.apiRequests': 'API Requests',
     'profile.projects': 'Projects',
     'profile.analyses': 'Analyses',
     'profile.joined': 'Joined',
@@ -103,9 +103,6 @@ const STABLE_T = (key: string): string => {
     'profile.today': 'today',
     'profile.yesterday': 'yesterday',
     'profile.daysAgo': 'days ago',
-    'profile.fromLastMonth': 'from last month',
-    'profile.thisMonth': 'this month',
-    'profile.of': 'of',
     'profile.createdProject': 'Created project',
     'profile.completedSegmentation': 'Completed segmentation for',
     'profile.uploadedImage': 'Uploaded image',
@@ -176,6 +173,7 @@ vi.mock('@/lib/api', () => ({
   apiClient: {
     getProjects: mockGetProjects,
     getProjectImages: mockGetProjectImages,
+    getDashboardStats: mockGetDashboardStats,
     uploadAvatar: mockUploadAvatar,
   },
   dtoToProjectImage: (dto: Record<string, unknown>) => ({
@@ -278,8 +276,19 @@ import Profile from '../Profile';
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+let lastRender: ReturnType<typeof render> | null = null;
+
 function renderProfile() {
-  return render(
+  lastRender = render(
+    <MemoryRouter>
+      <Profile />
+    </MemoryRouter>
+  );
+  return lastRender;
+}
+
+function rerenderProfile() {
+  lastRender?.rerender(
     <MemoryRouter>
       <Profile />
     </MemoryRouter>
@@ -300,10 +309,19 @@ function makeFile(name: string, type: string, reportedSize: number): File {
   return f;
 }
 
+const ZERO_STATS = {
+  projectCount: 0,
+  imageCount: 0,
+  processedImageCount: 0,
+  uploadedSinceCount: 0,
+};
+mockGetDashboardStats.mockResolvedValue(ZERO_STATS);
+
 function resetMocks() {
   mockNavigate.mockReset();
   mockGetProjects.mockReset();
   mockGetProjectImages.mockReset();
+  mockGetDashboardStats.mockReset().mockResolvedValue(ZERO_STATS);
   mockUploadAvatar.mockReset();
   mockRefreshProfile.mockReset().mockResolvedValue(undefined);
 }
@@ -372,7 +390,11 @@ describe('Profile — render + loaded (empty) state', () => {
     expect(screen.getByText('I research spheroids.')).toBeInTheDocument();
     expect(screen.getByText('Statistics')).toBeInTheDocument();
     expect(screen.getByText('Total Images Processed')).toBeInTheDocument();
-    expect(screen.getByText('3.2s')).toBeInTheDocument();
+    // Only what the server counted: this page used to print a fixed processing
+    // time, a storage estimate and a request count derived from other numbers.
+    expect(
+      screen.queryByText(/3\.2s|last month|\bMB\b|API|Storage|Processing Time/)
+    ).not.toBeInTheDocument();
 
     // Avatar controls; crop dialog closed
     expect(screen.getByTestId('avatar-upload-btn')).toBeInTheDocument();
@@ -614,19 +636,19 @@ describe('Profile — activity day labels', () => {
     const recentProjs = [
       {
         id: 'pa',
-        title: 'Today Project',
+        name: 'Today Project',
         created_at: now.toISOString(),
         type: 'spheroid',
       },
       {
         id: 'pb',
-        title: 'Yesterday Project',
+        name: 'Yesterday Project',
         created_at: yesterdaySafe.toISOString(),
         type: 'spheroid',
       },
       {
         id: 'pc',
-        title: 'Three Days Project',
+        name: 'Three Days Project',
         created_at: threeDaysAgo.toISOString(),
         type: 'spheroid',
       },
@@ -667,5 +689,195 @@ describe('Profile — activity day labels', () => {
       () => expect(screen.queryAllByText('today').length).toBeGreaterThan(0),
       { timeout: 5000 }
     );
+    expect(
+      screen.getByText("Created project 'Today Project'")
+    ).toBeInTheDocument();
+  });
+});
+
+// ===========================================================================
+// Render N — the image totals come from ONE request, not a walk per project
+// ===========================================================================
+describe('Profile — image totals in one request', () => {
+  // Copied once the page has loaded: the global afterEach(vi.clearAllMocks)
+  // empties `mock.calls` after the first `it`, so later tests reading the
+  // mocks directly would loop over nothing and pass whatever the page did.
+  let projectsCalls: unknown[][] = [];
+  let imagesCalls: unknown[][] = [];
+  let statsCalls: unknown[][] = [];
+  const projects = Array.from({ length: 25 }, (_, i) => ({
+    id: `p${i}`,
+    name: `Project ${i}`,
+    created_at: '2026-11-01T00:00:00Z',
+  }));
+
+  beforeAll(async () => {
+    currentAuth = Object.freeze({
+      user: {
+        id: 'u9',
+        email: 'carol@example.com',
+        created_at: '2025-02-01T00:00:00Z',
+      },
+      profile: {
+        username: 'Carol Stats',
+        title: 'Researcher',
+        organization: 'Lab',
+        bio: 'bio',
+        location: 'Brno',
+        avatarUrl: null,
+      },
+      refreshProfile: mockRefreshProfile,
+    });
+    // Page-aware, so a reintroduced page walk terminates and fails the
+    // assertions below instead of looping on the same first page forever.
+    mockGetProjects.mockImplementation(
+      ({ limit = 10, page = 1 }: { limit?: number; page?: number } = {}) =>
+        Promise.resolve({
+          projects: projects.slice((page - 1) * limit, page * limit),
+          total: projects.length,
+        })
+    );
+    mockGetProjectImages.mockResolvedValue({ images: [], total: 0 });
+    mockGetDashboardStats.mockResolvedValue({
+      projectCount: 25,
+      imageCount: 1234,
+      processedImageCount: 987,
+      uploadedSinceCount: 5,
+    });
+
+    renderProfile();
+    await waitFor(
+      () => expect(screen.queryByText('Carol Stats')).toBeInTheDocument(),
+      { timeout: 15000 }
+    );
+    projectsCalls = [...mockGetProjects.mock.calls];
+    imagesCalls = [...mockGetProjectImages.mock.calls];
+    statsCalls = [...mockGetDashboardStats.mock.calls];
+  });
+
+  afterAll(() => {
+    cleanup();
+    resetMocks();
+  });
+
+  it('asks the server once and shows its exact numbers in their own places', () => {
+    expect(statsCalls).toHaveLength(1);
+    expect(statsCalls[0][0]).toBeInstanceOf(Date);
+    // The processed box holds processedImageCount, and its rate divides by
+    // imageCount: swapping the two fields gives 1234 and 125 %.
+    const processedBox = screen.getByText('Total Images Processed')
+      .parentElement as HTMLElement;
+    expect(processedBox.textContent).toContain('987');
+    expect(processedBox.textContent).toContain('80% completion rate');
+    expect(screen.getByText('1234')).toBeInTheDocument();
+  });
+
+  it('never walks the project pages to count', () => {
+    // The project count (limit 1) and the recent projects (limit 5).
+    expect(projectsCalls).toHaveLength(2);
+    for (const [params] of projectsCalls as [
+      { limit?: number; page?: number } | undefined,
+    ][]) {
+      expect(params?.page).toBeUndefined();
+      expect(params?.limit ?? 10).toBeLessThanOrEqual(5);
+    }
+  });
+
+  it('no longer asks each project for its images to count them', () => {
+    // Only the recent-activity feed reads images: exactly its 3 projects,
+    // 5 images each. The old count walk asked all 25 (limit 1, then a sample).
+    expect(imagesCalls).toHaveLength(3);
+    for (const [, params] of imagesCalls) {
+      expect(params).toEqual({ limit: 5 });
+    }
+  });
+});
+
+// ===========================================================================
+// Render N+1 — the totals request fails: dashes and an error, never a 0
+// ===========================================================================
+describe('Profile — image totals fail to load', () => {
+  beforeAll(async () => {
+    currentAuth = Object.freeze({
+      user: {
+        id: 'u10',
+        email: 'dave@example.com',
+        created_at: '2025-03-01T00:00:00Z',
+      },
+      profile: {
+        username: 'Dave Down',
+        title: 'Researcher',
+        organization: 'Lab',
+        bio: 'bio',
+        location: 'Olomouc',
+        avatarUrl: null,
+      },
+      refreshProfile: mockRefreshProfile,
+    });
+    mockGetProjects.mockResolvedValue({ projects: [], total: 0 });
+    mockGetProjectImages.mockResolvedValue({ images: [], total: 0 });
+    mockGetDashboardStats.mockRejectedValue(new Error('503'));
+
+    renderProfile();
+    await waitFor(
+      () => expect(screen.queryByText('Dave Down')).toBeInTheDocument(),
+      { timeout: 15000 }
+    );
+  });
+
+  afterAll(() => {
+    cleanup();
+    resetMocks();
+  });
+
+  it('shows a dash and the error under the processed count', () => {
+    const processedBox = screen.getByText('Total Images Processed')
+      .parentElement as HTMLElement;
+    expect(within(processedBox).getByText('—')).toBeInTheDocument();
+    expect(
+      within(processedBox).getByText('Error loading data')
+    ).toBeInTheDocument();
+    expect(within(processedBox).queryByText('0')).not.toBeInTheDocument();
+  });
+
+  it('clears the error when a later load succeeds, never showing a stale 0 between', async () => {
+    mockGetDashboardStats.mockResolvedValue({
+      projectCount: 1,
+      imageCount: 40,
+      processedImageCount: 30,
+      uploadedSinceCount: 0,
+    });
+    // One recent project, whose image read is held open: the window between
+    // the totals answering and the page writing its values.
+    mockGetProjects.mockResolvedValue({
+      projects: [{ id: 'p1', name: 'P1', created_at: '2026-11-01T00:00:00Z' }],
+      total: 1,
+    });
+    let releaseImages: (v: unknown) => void = () => {};
+    mockGetProjectImages.mockImplementation(
+      () => new Promise(resolve => (releaseImages = resolve))
+    );
+    // A new profile object re-runs the page's data effect.
+    currentAuth = Object.freeze({
+      ...currentAuth,
+      profile: { ...currentAuth.profile, bio: 'bio, edited' },
+    });
+    rerenderProfile();
+
+    await waitFor(() => expect(mockGetProjectImages).toHaveBeenCalled());
+    const heldBox = screen.getByText('Total Images Processed')
+      .parentElement as HTMLElement;
+    expect(within(heldBox).getByText('—')).toBeInTheDocument();
+    expect(within(heldBox).queryByText('0')).not.toBeInTheDocument();
+    releaseImages({ images: [], total: 0 });
+
+    await waitFor(() => {
+      const processedBox = screen.getByText('Total Images Processed')
+        .parentElement as HTMLElement;
+      expect(processedBox.textContent).toContain('30');
+      expect(
+        within(processedBox).queryByText('Error loading data')
+      ).not.toBeInTheDocument();
+    });
   });
 });

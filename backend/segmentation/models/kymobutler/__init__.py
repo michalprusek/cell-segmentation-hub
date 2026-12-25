@@ -5,7 +5,11 @@ and for exactly what was dropped from upstream and why.
 """
 
 from .config import (
+    BIDIRECTIONAL_MIN_SIZE_FRAMES,
     BIDIRECTIONAL_THRESHOLD,
+    BINET_WEIGHTS,
+    BINET_WEIGHTS_SHA256,
+    DEFAULT_BINET_WEIGHTS,
     DEFAULT_MIN_FRAMES,
     DEFAULT_MIN_SIZE,
     DEFAULT_VISION_THRESHOLD,
@@ -17,7 +21,11 @@ from .segmentation import segment_bidirectional, segment_unidirectional
 from .tracking import Track, track_bidirectional, track_unidirectional
 
 __all__ = [
+    "BIDIRECTIONAL_MIN_SIZE_FRAMES",
     "BIDIRECTIONAL_THRESHOLD",
+    "BINET_WEIGHTS",
+    "BINET_WEIGHTS_SHA256",
+    "DEFAULT_BINET_WEIGHTS",
     "DEFAULT_MIN_FRAMES",
     "DEFAULT_MIN_SIZE",
     "DEFAULT_VISION_THRESHOLD",

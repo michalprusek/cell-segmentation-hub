@@ -483,6 +483,24 @@ describe('MoveShape mode translates a whole shape', () => {
       expect(onPolygonSelection).not.toHaveBeenCalled();
     });
 
+    // View keeps a selection only when it came along from another frame.
+    it.each([true, false])(
+      'View leaves a press on a shape to its click too, Shift %s',
+      shift => {
+        const { result } = setup(EditMode.View, 'poly-1');
+        act(() =>
+          result.current.handleMouseDown(contourEvent(150, 120, shift))
+        );
+        expect(onPolygonSelection).not.toHaveBeenCalled();
+      }
+    );
+
+    it('View still pans from a press on a shape with nothing selected', () => {
+      const { result } = setup(EditMode.View, null);
+      act(() => result.current.handleMouseDown(contourEvent(150, 120, false)));
+      expect(state.isPanning).toBe(true);
+    });
+
     it('does not arm a drag, so the additive handler downstream still runs', () => {
       const { result } = setup();
       act(() => result.current.handleMouseDown(contourEvent(150, 120, true)));

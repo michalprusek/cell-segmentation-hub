@@ -576,6 +576,35 @@ describe('AuthContext – refreshProfile', () => {
 
     await waitFor(() => expect(findEmitted('profile_error')).toBeDefined());
   });
+
+  it('silent: rethrows, but emits nothing for the toaster', async () => {
+    const stored = {
+      id: 'u1',
+      email: 'user@example.com',
+      createdAt: '2026-01-01T00:00:00Z',
+      updatedAt: '2026-01-01T00:00:00Z',
+    };
+    vi.mocked(apiClient.login).mockResolvedValueOnce(validAuthResponse);
+    vi.mocked(apiClient.getUserProfile)
+      .mockResolvedValueOnce(stored) // init probe
+      .mockResolvedValueOnce(stored) // post-login fetch
+      .mockRejectedValueOnce(new Error('Profile refresh failed')); // refresh
+
+    const result = await renderAuth();
+    await act(async () => {
+      await result.current.signIn('user@example.com', 'pw');
+    });
+
+    await expect(
+      act(async () => {
+        await result.current.refreshProfile({ silent: true });
+      })
+    ).rejects.toThrow('Profile refresh failed');
+
+    // The event is emitted from a zero timeout: give it its turn.
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(findEmitted('profile_error')).toBeUndefined();
+  });
 });
 
 // ── syncLocalPreferencesToDatabase ─────────────────────────────────────────────

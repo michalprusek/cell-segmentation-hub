@@ -8,12 +8,14 @@
  *  4.  Changing the Organization input updates the displayed value.
  *  5.  Changing the Bio input updates the displayed value.
  *  6.  Save button is labelled "Save Changes" when not loading.
- *  7.  Submitting the form calls apiClient.updateUserProfile with the
- *      correct payload (username, organization, bio).
+ *  7.  Submitting the form sends the changed fields, and only those.
  *  8.  While saving, the button shows "Saving..." and is disabled.
  *  9.  On success, toast.success is called.
  *  10. On API failure, toast.error is called and button returns to enabled.
  *  11. Submit is a no-op when userId is empty (early return guard).
+ *  12. The saved fields are handed to the page, which keeps its own copy.
+ *  13. A profile that cannot be reloaded after the save is not an error.
+ *  14. A save without an answer is sent again; a refused one is not.
  *
  * Skipped:
  *  - Exact toast message text (it goes through t() — value correctness is an
@@ -42,6 +44,13 @@ vi.mock('sonner', () => ({
 import apiClient from '@/lib/api';
 const mockUpdateUserProfile = vi.mocked(apiClient.updateUserProfile);
 
+const mockRefreshProfile =
+  vi.fn<(options?: { silent?: boolean }) => Promise<void>>();
+vi.mock('@/contexts/exports', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/contexts/exports')>()),
+  useAuth: () => ({ refreshProfile: mockRefreshProfile }),
+}));
+
 // ── helpers ──────────────────────────────────────────────────────────────────
 
 function makeProfile(overrides: Partial<Profile> = {}): Profile {
@@ -58,7 +67,11 @@ function makeProfile(overrides: Partial<Profile> = {}): Profile {
 }
 
 function setup(
-  overrides: Partial<{ userId: string; profile: Profile | null }> = {}
+  overrides: Partial<{
+    userId: string;
+    profile: Profile | null;
+    onSaved: (saved: Partial<Profile>) => void;
+  }> = {}
 ) {
   return render(
     <UserProfileSection
@@ -66,8 +79,15 @@ function setup(
       profile={
         overrides.profile !== undefined ? overrides.profile : makeProfile()
       }
+      onSaved={overrides.onSaved}
     />
   );
+}
+
+/** Type into the organization field and press Save. */
+async function changeAndSave(text = ' AV') {
+  await userEvent.type(screen.getByLabelText('Organization'), text);
+  await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
 }
 
 // ── tests ────────────────────────────────────────────────────────────────────
@@ -76,6 +96,7 @@ describe('UserProfileSection', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockUpdateUserProfile.mockResolvedValue(undefined as never);
+    mockRefreshProfile.mockResolvedValue(undefined);
   });
 
   // 1
@@ -137,7 +158,7 @@ describe('UserProfileSection', () => {
   });
 
   // 7
-  it('calls apiClient.updateUserProfile with correct payload on submit', async () => {
+  it('sends the changed field and leaves the others alone', async () => {
     setup({
       userId: 'u-42',
       profile: makeProfile({
@@ -146,14 +167,35 @@ describe('UserProfileSection', () => {
         bio: 'Engineer',
       }),
     });
-    await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await changeAndSave(' Media Lab');
     await waitFor(() => {
       expect(mockUpdateUserProfile).toHaveBeenCalledWith({
-        username: 'Carol',
-        organization: 'MIT',
-        bio: 'Engineer',
+        organization: 'MIT Media Lab',
       });
     });
+  });
+
+  it('sends an emptied field, and nothing at all when nothing changed', async () => {
+    setup();
+    await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(mockToastSuccess).toHaveBeenCalledTimes(1));
+    expect(mockUpdateUserProfile).not.toHaveBeenCalled();
+
+    await userEvent.clear(screen.getByLabelText('Organization'));
+    await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() =>
+      expect(mockUpdateUserProfile).toHaveBeenCalledWith({ organization: '' })
+    );
+  });
+
+  it('does not erase fields the page could not load, nor send a user name never set', async () => {
+    setup({ profile: null });
+    await changeAndSave('UTIA');
+    await waitFor(() =>
+      expect(mockUpdateUserProfile).toHaveBeenCalledWith({
+        organization: 'UTIA',
+      })
+    );
   });
 
   // 8
@@ -167,7 +209,7 @@ describe('UserProfileSection', () => {
     );
 
     setup();
-    await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await changeAndSave();
 
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Saving...' })).toBeDisabled();
@@ -186,7 +228,7 @@ describe('UserProfileSection', () => {
   it('calls toast.success on successful save', async () => {
     mockUpdateUserProfile.mockResolvedValue(undefined as never);
     setup();
-    await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await changeAndSave();
     await waitFor(() => expect(mockToastSuccess).toHaveBeenCalledTimes(1));
   });
 
@@ -194,7 +236,7 @@ describe('UserProfileSection', () => {
   it('calls toast.error on API failure and re-enables the button', async () => {
     mockUpdateUserProfile.mockRejectedValue(new Error('network error'));
     setup();
-    await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await changeAndSave();
     await waitFor(() => expect(mockToastError).toHaveBeenCalledTimes(1));
     expect(
       screen.getByRole('button', { name: 'Save Changes' })
@@ -204,9 +246,65 @@ describe('UserProfileSection', () => {
   // 11
   it('does nothing when userId is empty string', async () => {
     setup({ userId: '' });
-    await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await changeAndSave();
     await waitFor(() => {
       expect(mockUpdateUserProfile).not.toHaveBeenCalled();
     });
   });
+
+  // 12
+  it('hands the saved fields to the page', async () => {
+    const onSaved = vi.fn();
+    setup({ onSaved });
+    await changeAndSave();
+    await waitFor(() =>
+      expect(onSaved).toHaveBeenCalledWith({ organization: 'UTIA AV' })
+    );
+  });
+
+  // 13
+  it('reports a success only, when the profile cannot be reloaded', async () => {
+    mockRefreshProfile.mockRejectedValueOnce(new Error('offline'));
+    setup();
+    await changeAndSave();
+    await waitFor(() => expect(mockRefreshProfile).toHaveBeenCalledTimes(1));
+    // Silent, or AuthContext shows an error toast of its own.
+    expect(mockRefreshProfile).toHaveBeenCalledWith({ silent: true });
+    await waitFor(() => expect(mockToastSuccess).toHaveBeenCalledTimes(1));
+    expect(mockToastError).not.toHaveBeenCalled();
+  });
+
+  // 14
+  it.each([
+    ['no answer', new Error('Network Error'), true],
+    [
+      'a server error',
+      Object.assign(new Error('504'), { response: { status: 504 } }),
+      true,
+    ],
+    [
+      'a refusal',
+      Object.assign(new Error('400'), { response: { status: 400 } }),
+      false,
+    ],
+  ])(
+    'after %s, a field put back is sent again only if it may be stored',
+    async (_, failure, resent) => {
+      mockUpdateUserProfile.mockRejectedValueOnce(failure);
+      setup({ profile: makeProfile({ organization: '' }) });
+      await changeAndSave('Lab');
+      await waitFor(() => expect(mockToastError).toHaveBeenCalledTimes(1));
+
+      await userEvent.clear(screen.getByLabelText('Organization'));
+      await userEvent.click(
+        screen.getByRole('button', { name: 'Save Changes' })
+      );
+      await waitFor(() => expect(mockToastSuccess).toHaveBeenCalledTimes(1));
+      expect(mockUpdateUserProfile).toHaveBeenCalledTimes(resent ? 2 : 1);
+      if (resent)
+        expect(mockUpdateUserProfile).toHaveBeenLastCalledWith({
+          organization: '',
+        });
+    }
+  );
 });

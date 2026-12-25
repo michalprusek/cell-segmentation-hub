@@ -10,10 +10,34 @@ import { setCachedSegmentationPolygons } from './segmentationPolygonCache';
 interface UseSegmentationReloadProps {
   projectId?: string;
   imageId?: string;
-  onPolygonsLoaded?: (polygons: SegmentationPolygon[] | null) => void;
-  onDimensionsUpdated?: (dimensions: { width: number; height: number }) => void;
+  /** `version` is the server `updatedAt` the polygons were read at — the
+   *  editor's save precondition after this reload. */
+  onPolygonsLoaded?: (
+    polygons: SegmentationPolygon[] | null,
+    version?: string | null,
+    /** The frame this reload was started for. */
+    forImageId?: string
+  ) => void;
+  onDimensionsUpdated?: (
+    dimensions: { width: number; height: number },
+    /** The frame this reload was started for. */
+    forImageId?: string
+  ) => void;
+  /** Counts this editor's own writes to the server as they land. A read that
+   *  one of them overlapped may predate it, and is read again. */
+  getWriteEpoch?: () => number;
   maxRetries?: number;
 }
+
+/** Ids of its own: dismissing every toast took away notices the user still had
+ *  to read (a refused save, a delete that failed in part). One per reload, so
+ *  one that was superseded cannot dismiss the notice of the one after it. */
+let retryToasts = 0;
+const nextRetryToastId = () =>
+  `segmentation-reload-retry-${(retryToasts += 1)}`;
+
+/** Reads per reload, while writes of this editor keep overlapping them. */
+const MAX_OVERLAPPED_READS = 3;
 
 interface UseSegmentationReloadReturn {
   isReloading: boolean;
@@ -30,54 +54,15 @@ export function useSegmentationReload({
   imageId,
   onPolygonsLoaded,
   onDimensionsUpdated,
+  getWriteEpoch,
   maxRetries = 2,
 }: UseSegmentationReloadProps): UseSegmentationReloadReturn {
   const { t } = useLanguage();
   const queryClient = useQueryClient();
 
-  // Check for persisted loading state on mount
-  const getPersistedLoadingState = () => {
-    if (!imageId) return false;
-    const storageKey = `segmentation-reload-${imageId}`;
-    const stored = localStorage.getItem(storageKey);
-    if (stored) {
-      try {
-        const { timestamp, isLoading } = JSON.parse(stored);
-        // Only consider it valid if it's less than 5 minutes old
-        const fiveMinutesAgo = Date.now() - 5 * 60 * 1000;
-        if (timestamp > fiveMinutesAgo && isLoading) {
-          return true;
-        }
-        // Clean up old entry
-        localStorage.removeItem(storageKey);
-      } catch {
-        localStorage.removeItem(storageKey);
-      }
-    }
-    return false;
-  };
-
-  const [isReloading, setIsReloading] = useState(getPersistedLoadingState);
+  const [isReloading, setIsReloading] = useState(false);
   const reloadTimeoutRef = useRef<NodeJS.Timeout>();
   const abortControllerRef = useRef<AbortController>();
-
-  // Persist loading state changes
-  useEffect(() => {
-    if (!imageId) return;
-    const storageKey = `segmentation-reload-${imageId}`;
-
-    if (isReloading) {
-      localStorage.setItem(
-        storageKey,
-        JSON.stringify({
-          timestamp: Date.now(),
-          isLoading: true,
-        })
-      );
-    } else {
-      localStorage.removeItem(storageKey);
-    }
-  }, [isReloading, imageId]);
 
   /**
    * Cleanup function for timeouts and abort controllers
@@ -103,7 +88,9 @@ export function useSegmentationReload({
       polygons: SegmentationPolygon[] | null;
       imageWidth?: number;
       imageHeight?: number;
+      updatedAt?: string | null;
     } | null> => {
+      const retryToastId = nextRetryToastId();
       const result = await retryWithBackoff(
         async () => {
           const data = await apiClient.getSegmentationResults(imageId!, {
@@ -117,13 +104,16 @@ export function useSegmentationReload({
 
           if (!data || !data.polygons) {
             logger.debug('No segmentation data found:', imageId);
-            return { polygons: null };
+            // No row (404) is a known absence; a row without polygons keeps
+            // its own version.
+            return { polygons: null, updatedAt: data ? data.updatedAt : null };
           }
 
           return {
             polygons: data.polygons,
             imageWidth: data.imageWidth,
             imageHeight: data.imageHeight,
+            updatedAt: data.updatedAt,
           };
         },
         {
@@ -158,6 +148,7 @@ export function useSegmentationReload({
             // Show user feedback on second retry
             if (attempt === 2) {
               toast.loading(t('segmentationEditor.retryingLoad'), {
+                id: retryToastId,
                 description: t('common.retryingIn', {
                   seconds: Math.ceil(nextDelay / 1000),
                 }),
@@ -167,8 +158,10 @@ export function useSegmentationReload({
         }
       );
 
+      // However it ended: a loading toast stays until it is dismissed.
+      toast.dismiss(retryToastId);
+
       if (result.success) {
-        toast.dismiss(); // Clear any loading toast
         return result.data;
       }
 
@@ -198,6 +191,7 @@ export function useSegmentationReload({
       polygons: SegmentationPolygon[] | null;
       imageWidth?: number;
       imageHeight?: number;
+      updatedAt?: string | null;
     }) => {
       // Update dimensions if available
       if (data.imageWidth && data.imageHeight && onDimensionsUpdated) {
@@ -205,10 +199,13 @@ export function useSegmentationReload({
           width: data.imageWidth,
           height: data.imageHeight,
         });
-        onDimensionsUpdated({
-          width: data.imageWidth,
-          height: data.imageHeight,
-        });
+        onDimensionsUpdated(
+          {
+            width: data.imageWidth,
+            height: data.imageHeight,
+          },
+          imageId
+        );
       }
 
       // Update polygons
@@ -219,7 +216,7 @@ export function useSegmentationReload({
             polygonCount: data.polygons.length,
           });
         }
-        onPolygonsLoaded(data.polygons);
+        onPolygonsLoaded(data.polygons, data.updatedAt, imageId);
       }
 
       // Keep the shared React Query cache in sync with the freshly-reloaded
@@ -233,6 +230,7 @@ export function useSegmentationReload({
           polygons: data.polygons,
           imageWidth: data.imageWidth,
           imageHeight: data.imageHeight,
+          updatedAt: data.updatedAt,
         });
       }
     },
@@ -279,13 +277,30 @@ export function useSegmentationReload({
         abortControllerRef.current = new AbortController();
 
         // Fetch data
-        const data = await fetchSegmentationData(
-          abortControllerRef.current.signal
-        );
+        const { signal } = abortControllerRef.current;
+        let epoch = getWriteEpoch?.();
+        let data = await fetchSegmentationData(signal);
+        for (
+          let reads = 1;
+          data && getWriteEpoch?.() !== epoch && reads < MAX_OVERLAPPED_READS;
+          reads++
+        ) {
+          epoch = getWriteEpoch?.();
+          data = await fetchSegmentationData(signal);
+        }
 
         if (!data) {
           setIsReloading(false);
           return false; // Request was aborted
+        }
+
+        // Overlapped to the last: not known to be current, so not delivered.
+        // This reload has failed, like one that could not read: it is retried
+        // later, out of the way of whatever is writing, and then reported.
+        if (getWriteEpoch?.() !== epoch) {
+          throw new Error(
+            'Every read was overlapped by a write of this editor'
+          );
         }
 
         // Process the data
@@ -328,6 +343,7 @@ export function useSegmentationReload({
       fetchSegmentationData,
       processSegmentationData,
       scheduleRetry,
+      getWriteEpoch,
     ]
   );
 
@@ -335,11 +351,6 @@ export function useSegmentationReload({
   useEffect(() => {
     return () => {
       cleanupReloadOperations();
-      // Also clean up localStorage on unmount
-      if (imageId) {
-        const storageKey = `segmentation-reload-${imageId}`;
-        localStorage.removeItem(storageKey);
-      }
     };
   }, [imageId, cleanupReloadOperations]);
 

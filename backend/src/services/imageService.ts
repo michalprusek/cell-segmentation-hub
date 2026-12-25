@@ -21,8 +21,10 @@ import { resolveSegmentationSource } from './video/types';
 import { convertImageForDisplay } from './video/pythonExtractor';
 import { previewUrlFor } from './previews/previewVersion';
 import { removePreviews } from './previews/previewFiles';
+import { removeKymographPreviewDir } from './kymographs/kymographPreviewPaths';
 import { assertSafeStorageSegment } from '../utils/storagePath';
 import { readCellSensPixelSizeUm } from './olympusCellSensScale';
+import { isWriteConflict } from './segmentationVersion';
 
 async function pathExists(p: string): Promise<boolean> {
   try {
@@ -32,6 +34,21 @@ async function pathExists(p: string): Promise<boolean> {
     return false;
   }
 }
+
+const MAX_DELETE_ATTEMPTS = 3;
+
+/** A batch can wait for a propagate that holds its rows: seconds, for a long video. */
+const DELETE_TX_OPTIONS = { timeout: 60_000, maxWait: 10_000 } as const;
+
+/**
+ * The row was gone already: the one failure of a delete that is about that row
+ * alone. Any other has ended the whole transaction (Postgres refuses every
+ * statement after it and answers the COMMIT with a ROLLBACK, without an error), so
+ * going on would count rows as deleted that are still there, and remove their files.
+ */
+const isMissingRow = (error: unknown): boolean =>
+  error instanceof Prisma.PrismaClientKnownRequestError &&
+  error.code === 'P2025';
 
 export interface UploadImageData {
   originalname: string;
@@ -115,6 +132,33 @@ function readUploadPixelSizeUm(
     });
   }
   return null;
+}
+
+/**
+ * `<base>/api/images/<id>/display`, for a base that may already end in `/api`:
+ * production sets API_BASE_URL and BACKEND_URL to `https://<host>/api`, which
+ * made this `/api/api/images/<id>/display`, a 404 (2026-12-16). The web UI
+ * never saw it (src/lib/api.ts mapImageFields builds its own); other API
+ * clients did.
+ *
+ * Only the path of an http(s) URL is trimmed, never its host: a service that
+ * is itself called `api` (`http://api`, a plausible Kubernetes name) keeps it.
+ * Anything else (a bare path, a URL without a scheme) is trimmed as a path.
+ */
+export function buildDisplayUrl(base: string, imageId: string): string {
+  let origin = '';
+  let pathname = base;
+  try {
+    const url = new URL(base);
+    if (url.protocol === 'http:' || url.protocol === 'https:') {
+      origin = url.origin;
+      pathname = url.pathname;
+    }
+  } catch {
+    // Not an absolute URL: trimmed below as a path.
+  }
+  const prefix = pathname.replace(/\/+$/, '').replace(/\/api$/, '');
+  return `${origin}${prefix}/api/images/${imageId}/display`;
 }
 
 export class ImageService {
@@ -1065,8 +1109,16 @@ export class ImageService {
     }
   }
 
-  /** `projects/<pid>/images/<containerId>/`: frames of every channel,
-   *  playback proxies, registration and drift data. */
+  /**
+   * `projects/<pid>/images/<containerId>/`: frames of every channel,
+   * playback proxies, registration and drift data.
+   *
+   * Also the container's kymograph thumbnails, which live beside it, not
+   * under it (`projects/<pid>/kymographs/<containerId>/`). A thumbnail job
+   * that finishes after this delete writes into a directory nobody owns; the
+   * storage GC collects it. Saved trajectory sets go with the row (foreign
+   * key cascade).
+   */
   private async removeContainerDir(
     projectId: string,
     containerId: string
@@ -1092,6 +1144,8 @@ export class ImageService {
         { containerId }
       );
     }
+    // Best effort; it logs and never throws.
+    await removeKymographPreviewDir(projectId, containerId);
   }
 
   /**
@@ -1183,123 +1237,149 @@ export class ImageService {
     // reclaims — never rows without files.
     const afterCommit: Array<() => Promise<void>> = [];
 
-    // Process deletions in transaction for database operations
-    await this.prisma.$transaction(async tx => {
-      for (const image of imagesToDelete) {
-        try {
-          // Delete from database (CASCADE will handle segmentation data)
-          await tx.image.delete({
-            where: { id: image.id },
-          });
-          afterCommit.push(() => this.deleteImageFiles(image));
+    // Another writer of the same rows (a propagate, a forced re-segmentation)
+    // takes them in another order, so Postgres can end this one as a deadlock:
+    // nothing is deleted then, and it is done again from the start.
+    for (let attempt = 1; ; attempt++) {
+      deletedCount = 0;
+      cascadedContainerCount = 0;
+      failedIds.length = 0;
+      errors.length = 0;
+      afterCommit.length = 0;
+      try {
+        await this.prisma.$transaction(async tx => {
+        for (const image of imagesToDelete) {
+          try {
+            // Delete from database (CASCADE will handle segmentation data)
+            await tx.image.delete({
+              where: { id: image.id },
+            });
+            afterCommit.push(() => this.deleteImageFiles(image));
 
-          deletedCount++;
+            deletedCount++;
 
-          logger.info('Image deleted in batch', 'ImageService', {
-            imageId: image.id,
-            filename: image.name,
-            userId,
-          });
-        } catch (error) {
-          failedIds.push(image.id);
-          const errorMsg =
-            error instanceof Error ? error.message : 'Unknown error';
-          errors.push(`Image ${image.name}: ${errorMsg}`);
-
-          logger.error(
-            'Failed to delete image in batch',
-            error instanceof Error ? error : undefined,
-            'ImageService',
-            {
+            logger.info('Image deleted in batch', 'ImageService', {
               imageId: image.id,
+              filename: image.name,
               userId,
+            });
+          } catch (error) {
+            if (!isMissingRow(error)) {
+              throw error;
             }
-          );
+            failedIds.push(image.id);
+            const errorMsg =
+              error instanceof Error ? error.message : 'Unknown error';
+            errors.push(`Image ${image.name}: ${errorMsg}`);
+
+            logger.error(
+              'Failed to delete image in batch',
+              error instanceof Error ? error : undefined,
+              'ImageService',
+              {
+                imageId: image.id,
+                userId,
+              }
+            );
+          }
         }
-      }
 
-      // Cascade cleanup: when a deleted frame leaves its parent video
-      // container with no remaining children, the container becomes an
-      // orphan row. The gallery filter (`isVideoContainer: false` in
-      // getProjectImagesWithThumbnails) hides containers from the user,
-      // so without this pass the row + its storage (`original.<ext>`,
-      // `thumbnail.jpg`) would linger forever — storage usage drift +
-      // stale "Segment All" badges on the project header. Same
-      // transaction so a partial cascade doesn't leak inconsistent state.
-      const parentVideoIds = [
-        ...new Set(
-          imagesToDelete
-            .map(i => i.parentVideoId)
-            .filter((id): id is string => typeof id === 'string')
-        ),
-      ];
+        // Cascade cleanup: when a deleted frame leaves its parent video
+        // container with no remaining children, the container becomes an
+        // orphan row. The gallery filter (`isVideoContainer: false` in
+        // getProjectImagesWithThumbnails) hides containers from the user,
+        // so without this pass the row + its storage (`original.<ext>`,
+        // `thumbnail.jpg`) would linger forever — storage usage drift +
+        // stale "Segment All" badges on the project header. Same
+        // transaction so a partial cascade doesn't leak inconsistent state.
+        const parentVideoIds = [
+          ...new Set(
+            imagesToDelete
+              .map(i => i.parentVideoId)
+              .filter((id): id is string => typeof id === 'string')
+          ),
+        ];
 
-      for (const parentId of parentVideoIds) {
-        try {
-          // Defensive `projectId` scope on both queries: `imagesToDelete`
-          // was already project-filtered, so the parentVideoId *should*
-          // belong to the same project — but corrupt cross-project FK
-          // data (from prior bugs) would otherwise let us delete a row
-          // outside the user's access scope.
-          const remaining = await tx.image.count({
-            where: { parentVideoId: parentId, projectId },
-          });
-          if (remaining > 0) {
-            continue;
-          }
-
-          const container = await tx.image.findFirst({
-            where: { id: parentId, projectId },
-            select: {
-              id: true,
-              name: true,
-              originalPath: true,
-              thumbnailPath: true,
-              isVideoContainer: true,
-            },
-          });
-          if (!container || !container.isVideoContainer) {
-            continue;
-          }
-
-          await tx.image.delete({ where: { id: container.id } });
-          // The whole directory, not just original + thumbnail: frames,
-          // every channel, playback proxies and registration data live under
-          // it. Removing only the two files left 168 directories / 8.6 GB on
-          // production by 2026-10-24.
-          afterCommit.push(async () => {
-            await storage.delete(container.originalPath);
-            if (container.thumbnailPath) {
-              await storage.delete(container.thumbnailPath);
+        for (const parentId of parentVideoIds) {
+          try {
+            // Defensive `projectId` scope on both queries: `imagesToDelete`
+            // was already project-filtered, so the parentVideoId *should*
+            // belong to the same project — but corrupt cross-project FK
+            // data (from prior bugs) would otherwise let us delete a row
+            // outside the user's access scope.
+            const remaining = await tx.image.count({
+              where: { parentVideoId: parentId, projectId },
+            });
+            if (remaining > 0) {
+              continue;
             }
-            await this.removeContainerDir(projectId, container.id);
-          });
-          // Track cascaded container separately from user-requested
-          // deletes so the returned `deletedCount` keeps its existing
-          // semantic ("images the user asked to delete that were
-          // deleted"). Otherwise toasts like "N images deleted" lie by
-          // including bookkeeping rows the user never selected.
-          cascadedContainerCount++;
 
-          logger.info('Orphan video container cleaned up', 'ImageService', {
-            containerId: container.id,
-            containerName: container.name,
-            projectId,
-            userId,
-          });
-        } catch (error) {
-          // Container cleanup is bookkeeping the user didn't initiate —
-          // don't pollute the user-facing `errors[]` (rendered in toasts)
-          // with confusing "Container <uuid>: ..." entries. Log-only.
-          logger.error(
-            'Failed to cleanup orphan video container',
-            error instanceof Error ? error : undefined,
-            'ImageService',
-            { containerId: parentId, projectId, userId }
-          );
+            const container = await tx.image.findFirst({
+              where: { id: parentId, projectId },
+              select: {
+                id: true,
+                name: true,
+                originalPath: true,
+                thumbnailPath: true,
+                isVideoContainer: true,
+              },
+            });
+            if (!container || !container.isVideoContainer) {
+              continue;
+            }
+
+            await tx.image.delete({ where: { id: container.id } });
+            // The whole directory, not just original + thumbnail: frames,
+            // every channel, playback proxies and registration data live under
+            // it. Removing only the two files left 168 directories / 8.6 GB on
+            // production by 2026-10-24.
+            afterCommit.push(async () => {
+              await storage.delete(container.originalPath);
+              if (container.thumbnailPath) {
+                await storage.delete(container.thumbnailPath);
+              }
+              await this.removeContainerDir(projectId, container.id);
+            });
+            // Track cascaded container separately from user-requested
+            // deletes so the returned `deletedCount` keeps its existing
+            // semantic ("images the user asked to delete that were
+            // deleted"). Otherwise toasts like "N images deleted" lie by
+            // including bookkeeping rows the user never selected.
+            cascadedContainerCount++;
+
+            logger.info('Orphan video container cleaned up', 'ImageService', {
+              containerId: container.id,
+              containerName: container.name,
+              projectId,
+              userId,
+            });
+          } catch (error) {
+            if (!isMissingRow(error)) {
+              throw error;
+            }
+            // Container cleanup is bookkeeping the user didn't initiate —
+            // don't pollute the user-facing `errors[]` (rendered in toasts)
+            // with confusing "Container <uuid>: ..." entries. Log-only.
+            logger.error(
+              'Failed to cleanup orphan video container',
+              error instanceof Error ? error : undefined,
+              'ImageService',
+              { containerId: parentId, projectId, userId }
+            );
+          }
         }
+        }, DELETE_TX_OPTIONS);
+        break;
+      } catch (error) {
+        if (!isWriteConflict(error) || attempt === MAX_DELETE_ATTEMPTS) {
+          throw error;
+        }
+        logger.info('Batch delete starts over', 'ImageService', {
+          projectId,
+          attempt,
+        });
       }
-    });
+    }
 
     for (const cleanup of afterCommit) {
       try {
@@ -1439,7 +1519,16 @@ export class ImageService {
       | 'processing'
       | 'segmented'
       | 'failed',
-    userId?: string
+    userId?: string,
+    /** Replace only these statuses, and only while the stored segmentation is
+     *  this version, in one statement: nothing is written (or announced) when
+     *  either moved since the caller wrote it. */
+    only?: {
+      from: ReadonlyArray<
+        'no_segmentation' | 'queued' | 'processing' | 'segmented' | 'failed'
+      >;
+      segmentationAt: Date;
+    }
   ): Promise<void> {
     let where: Prisma.ImageWhereInput = { id: imageId };
 
@@ -1480,10 +1569,24 @@ export class ImageService {
       throw ApiError.forbidden('Access denied to this project');
     }
 
-    await this.prisma.image.update({
-      where: { id: imageId },
-      data: { segmentationStatus: status },
-    });
+    if (only) {
+      const written = await this.prisma.image.updateMany({
+        where: {
+          id: imageId,
+          segmentationStatus: { in: [...only.from] },
+          segmentation: { updatedAt: only.segmentationAt },
+        },
+        data: { segmentationStatus: status },
+      });
+      if (written.count === 0) {
+        return;
+      }
+    } else {
+      await this.prisma.image.update({
+        where: { id: imageId },
+        data: { segmentationStatus: status },
+      });
+    }
 
     logger.info('Image segmentation status updated', 'ImageService', {
       imageId,
@@ -1742,8 +1845,7 @@ export class ImageService {
           undefined,
           'ImageService'
         );
-        const fallbackBase = process.env.DEFAULT_BASE_URL.replace(/\/+$/, '');
-        return `${fallbackBase}/api/images/${imageId}/display`;
+        return buildDisplayUrl(process.env.DEFAULT_BASE_URL, imageId);
       }
 
       throw new Error(
@@ -1751,10 +1853,7 @@ export class ImageService {
       );
     }
 
-    // Remove trailing slash for consistency
-    const normalizedBase = baseUrl.replace(/\/+$/, '');
-
-    return `${normalizedBase}/api/images/${imageId}/display`;
+    return buildDisplayUrl(baseUrl, imageId);
   }
 
   /**

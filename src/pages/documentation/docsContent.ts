@@ -21,6 +21,7 @@ import {
   FlaskConical,
   HelpCircle,
   Info,
+  LineChart,
   Microscope,
   PenTool,
   Shapes,
@@ -302,6 +303,8 @@ export function buildDocsSections(t: Translate): DocsSection[] {
             'registration',
             'addChannel',
             'tracking',
+            'kymographs',
+            'flatField',
           ]),
         },
       ],
@@ -460,6 +463,7 @@ export function buildDocsSections(t: Translate): DocsSection[] {
             'createPolygon',
             'createPolyline',
             'sliceMode',
+            'erasePolyline',
             'deletePolygon',
           ].map(key => ({
             title: s(`docs.segmentationEditor.modes.${key}.title`),
@@ -508,6 +512,14 @@ export function buildDocsSections(t: Translate): DocsSection[] {
                 {
                   keys: 'S',
                   label: s('docs.segmentationEditor.shortcutsList.s'),
+                },
+                {
+                  keys: 'X',
+                  label: s('docs.segmentationEditor.shortcutsList.x'),
+                },
+                {
+                  keys: '[ / ]',
+                  label: s('docs.segmentationEditor.shortcutsList.brackets'),
                 },
                 {
                   keys: 'D',
@@ -605,12 +617,160 @@ export function buildDocsSections(t: Translate): DocsSection[] {
     },
 
     {
+      id: 'kymographs',
+      icon: LineChart,
+      navLabel: s('docs.nav.kymographs'),
+      title: s('docs.kymographs.title'),
+      blocks: [
+        { kind: 'paragraph', text: s('docs.kymographs.description') },
+        { kind: 'heading', text: s('docs.kymographs.opening') },
+        {
+          kind: 'list',
+          items: list('docs.kymographs.openingList', [
+            'projectPage',
+            'videoEditor',
+            'contextMenu',
+            'untracked',
+            'precomputed',
+          ]),
+        },
+        { kind: 'heading', text: s('docs.kymographs.editing') },
+        {
+          kind: 'list',
+          items: list('docs.kymographs.editingList', [
+            'tools',
+            'vertices',
+            'firstEdit',
+            'rules',
+            'splitMerge',
+            'redetect',
+            'metrics',
+            'display',
+            'hide',
+          ]),
+        },
+        {
+          kind: 'shortcuts',
+          groups: [
+            {
+              title: s('docs.kymographs.shortcutGroups.tools'),
+              items: [
+                { keys: 'V', label: s('docs.kymographs.shortcutsList.select') },
+                { keys: 'P', label: s('docs.kymographs.shortcutsList.draw') },
+                { keys: 'S', label: s('docs.kymographs.shortcutsList.split') },
+                { keys: 'J', label: s('docs.kymographs.shortcutsList.merge') },
+                {
+                  keys: 'D',
+                  label: s('docs.kymographs.shortcutsList.deleteTool'),
+                },
+                {
+                  keys: 'Tab  Shift+Tab',
+                  label: s('docs.kymographs.shortcutsList.cycleTools'),
+                },
+              ],
+            },
+            {
+              title: s('docs.kymographs.shortcutGroups.actions'),
+              items: [
+                {
+                  keys: 'Del',
+                  label: s('docs.kymographs.shortcutsList.deleteTrajectory'),
+                },
+                {
+                  keys: 'Ctrl+Z',
+                  label: s('docs.kymographs.shortcutsList.undo'),
+                },
+                {
+                  keys: 'Ctrl+Shift+Z  Ctrl+Y',
+                  label: s('docs.kymographs.shortcutsList.redo'),
+                },
+                {
+                  keys: 'Ctrl+S',
+                  label: s('docs.kymographs.shortcutsList.save'),
+                },
+                {
+                  keys: 'Enter',
+                  label: s('docs.kymographs.shortcutsList.finish'),
+                },
+                {
+                  keys: 'Esc',
+                  label: s('docs.kymographs.shortcutsList.cancel'),
+                },
+              ],
+            },
+            {
+              title: s('docs.kymographs.shortcutGroups.view'),
+              items: [
+                {
+                  keys: '+  -  0  R',
+                  label: s('docs.kymographs.shortcutsList.zoom'),
+                },
+                {
+                  keys: 'T',
+                  label: s('docs.kymographs.shortcutsList.toggleTrajectories'),
+                },
+                {
+                  keys: 'H  ?',
+                  label: s('docs.kymographs.shortcutsList.help'),
+                },
+              ],
+            },
+            {
+              title: s('docs.kymographs.shortcutGroups.navigation'),
+              items: [
+                {
+                  keys: 'PgUp  PgDn',
+                  label: s('docs.kymographs.shortcutsList.prevNext'),
+                },
+              ],
+            },
+          ],
+        },
+        { kind: 'heading', text: s('docs.kymographs.saving') },
+        {
+          kind: 'list',
+          items: list('docs.kymographs.savingList', [
+            'perChannel',
+            'shared',
+            'inFlight',
+            'conflict',
+            'unsaved',
+            'revert',
+          ]),
+        },
+        {
+          kind: 'note',
+          tone: 'warning',
+          label: s('docs.kymographs.reviewNote'),
+          text: s('docs.kymographs.reviewNoteText'),
+        },
+        { kind: 'heading', text: s('docs.kymographs.projectPage') },
+        { kind: 'paragraph', text: s('docs.kymographs.projectPageText') },
+        { kind: 'heading', text: s('docs.kymographs.export') },
+        {
+          kind: 'list',
+          items: list('docs.kymographs.exportList', [
+            'allTracks',
+            'savedSets',
+            'retrack',
+            'measurement',
+            'setChannels',
+            'columns',
+            'frameSelection',
+            'snr',
+          ]),
+        },
+      ],
+    },
+
+    {
       id: 'export-features',
       icon: Download,
       navLabel: s('docs.nav.exportFeatures'),
       title: s('docs.exportFeatures.title'),
       blocks: [
         { kind: 'paragraph', text: s('docs.exportFeatures.description') },
+        { kind: 'paragraph', text: s('docs.exportFeatures.trackingWait') },
         { kind: 'heading', text: s('docs.exportFeatures.packageContents') },
         {
           kind: 'cards',
@@ -698,6 +858,12 @@ export function buildDocsSections(t: Translate): DocsSection[] {
           label: s('docs.exportFeatures.exportNote'),
           text: s('docs.exportFeatures.exportNoteText'),
         },
+        {
+          kind: 'note',
+          tone: 'info',
+          label: s('docs.exportFeatures.flatFieldNote'),
+          text: s('docs.exportFeatures.flatFieldNoteText'),
+        },
       ],
     },
 
@@ -715,6 +881,7 @@ export function buildDocsSections(t: Translate): DocsSection[] {
           items: list('docs.automatedEssays.steps', [
             'step1',
             'step2',
+            'channels',
             'step3',
             'step4',
           ]),
@@ -724,8 +891,11 @@ export function buildDocsSections(t: Translate): DocsSection[] {
           kind: 'list',
           items: list('docs.automatedEssays.resultsList', [
             'csv',
+            'perChannel',
             'failures',
             'focus',
+            'wells',
+            'runSettings',
             'overlays',
             'annotations',
           ]),
@@ -745,8 +915,20 @@ export function buildDocsSections(t: Translate): DocsSection[] {
         {
           kind: 'note',
           tone: 'info',
+          label: s('docs.automatedEssays.mainChannelNote'),
+          text: s('docs.automatedEssays.mainChannelNoteText'),
+        },
+        {
+          kind: 'note',
+          tone: 'info',
           label: s('docs.automatedEssays.retentionNote'),
           text: s('docs.automatedEssays.retentionNoteText'),
+        },
+        {
+          kind: 'note',
+          tone: 'info',
+          label: s('docs.automatedEssays.flatFieldNote'),
+          text: s('docs.automatedEssays.flatFieldNoteText'),
         },
       ],
     },

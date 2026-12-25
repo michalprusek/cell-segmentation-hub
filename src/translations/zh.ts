@@ -149,14 +149,32 @@ export default {
     about: {
       badge: '由谁开发',
       title: '这个平台从何而来',
-      description1:
-        '我们的平台由捷克技术大学布拉格核科学与物理工程学院（FJFI）的学生Bc. Michal Průšek开发，在Ing. Adam Novozámský博士的指导下完成。',
+      developedByIntro:
+        '我们的平台由捷克技术大学布拉格核科学与物理工程学院（FJFI）博士研究生、捷克科学院信息理论与自动化研究所（ÚTIA）研究员Ing.',
+      developerName: 'Michal Průšek',
+      developedByRest:
+        '开发，在Ing. Adam Novozámský博士和Ing. Filip Šroubek教授的指导下完成。',
       description2:
         '该项目是与布拉格化工大学生物化学和微生物学研究所 Ing. Silvie Rimpelová 博士团队合作的项目（VŠCHT Praha）。',
       description3:
         '它从肿瘤球状体起步，随着合作者带来的实验不断扩展：解体实验、划痕实验伤口、精子形态、微管时间序列、微胶囊和培养神经元。每一种样本类型都有自己训练的模型、自己的指标和自己的导出格式——而它们背后是同一个编辑器。',
       contactText: '如有疑问，请联系我们',
       supportText: '如果您愿意为本项目提供资金支持，请写信至',
+    },
+    citation: {
+      badge: '引用',
+      title: '如何引用 SpheroSeg',
+      intro:
+        '如果 SpheroSeg 对您的研究有所帮助，请引用它。引用内容取决于您使用的模块，请在下方选择：',
+      copyBibtex: '复制 BibTeX',
+      copied: 'BibTeX 已复制到剪贴板',
+      copyFailed: '复制失败。请手动选择并复制文本。',
+      modulesLabel: '模块',
+      otherModule: '其他模块 / SpheroSeg 整体',
+      notes: {
+        dinov3:
+          '这些权重是 DINOv3 的衍生作品，依据 DINOv3 许可证分发：如发表使用这些权重得到的结果，须注明使用了 DINOv3。',
+      },
     },
     acknowledgments: {
       badge: '致谢',
@@ -165,6 +183,9 @@ export default {
       lukasName: 'Lukáš Veškrna',
       lukasContribution: '为本平台贡献了完整的伤口愈合分割模块。',
       visitPage: '访问页面',
+      // Heading only: the e-INFRA CZ formula itself is shown in English
+      // in every locale (src/lib/einfraAcknowledgement.ts).
+      computeLabel: '计算资源',
     },
     cta: {
       title: '带上您自己的图像。',
@@ -242,7 +263,8 @@ export default {
       uploadedTodayDesc: '显微图像',
       storageUsed: '已用存储',
       totalSpaceUsed: '总使用空间',
-      incompleteWarning: '统计数据可能不完整 — 无法加载 {{count}} 个项目',
+      averagePerImage: '每张图像约 {{size}} MB',
+      loadFailed: '无法加载统计数据。请刷新页面重试。',
     },
     completed: '已完成',
     processing: '处理中',
@@ -254,6 +276,7 @@ export default {
     createProject: '创建新项目',
     createProjectDesc: '添加新项目来组织您的显微图像和分析。',
     projectType: '项目类型',
+    selectProjectType: '选择项目类型…',
     renameProject: '重命名项目',
     projectRenamed: '项目已重命名',
     projectRenameFailed: '无法重命名项目',
@@ -264,6 +287,8 @@ export default {
     pixelSizeUnset: '未设置',
     pixelSizeHint:
       '像素尺寸在 0.64 至 2.56 µm/px 之间的图像会重采样到球体解体模型验证时使用的 1.28 µm/px；其他图像按上传时的尺度分割，1.28 µm/px 的 2048 × 2048 图像无需任何处理。仅适用于新的分割。',
+    pixelSizeHintFilopodia:
+      'MEDUSA 会将每帧重采样到训练所用的 0.0968 µm/px。若影片的 TIFF 记录了像素尺寸，则逐帧使用；此处的值作为备用。没有像素尺寸的帧不会被分割。',
     pixelSizeInvalid:
       '请输入 {{min}} 到 {{max}} µm/px 之间的像素尺寸，或留空。',
     pixelSizeUpdated: '像素尺寸已保存；适用于新的分割',
@@ -283,6 +308,7 @@ export default {
       microtubules: '微管',
       microcapsule: '微胶囊',
       neurite: '神经突与胞体',
+      filopodia: 'MEDUSA',
     },
     projectNamePlaceholder: '例如：HeLa 细胞，3 号板',
     projectDescPlaceholder: '例如：耐药性筛选，48 小时时间序列',
@@ -324,6 +350,17 @@ export default {
       title: '确认删除',
       description: '您确定要删除 {{count}} 张所选图片吗？此操作无法撤消。',
     },
+    deleteProjectDialog: {
+      title: '删除项目？',
+      description: '删除“{{name}}”及其所有图像和分割结果？此操作无法撤消。',
+    },
+    deleteImageDialog: {
+      title: '删除图像？',
+      description: '删除“{{name}}”及其分割结果？此操作无法撤消。',
+      videoTitle: '删除视频？',
+      videoDescription:
+        '删除视频“{{name}}”及其所有帧和分割结果？此操作无法撤消。',
+    },
     selectProjectHeader: '选择项目',
     noProjects: '未找到项目',
   },
@@ -347,6 +384,7 @@ export default {
     emailAlreadyExists: '此邮箱已被注册。请尝试登录或使用其他邮箱。',
     validationErrors: {
       projectNameRequired: '请输入项目名称',
+      projectTypeRequired: '请选择项目类型',
       loginRequired: '您必须登录才能创建项目',
       emailRequired: '邮箱是必需的',
       passwordRequired: '密码是必需的',
@@ -415,6 +453,42 @@ export default {
       confirm: '配准并上传',
       decline: '不配准直接上传',
     },
+    flatField: {
+      label: '校正不均匀照明（平场校正）',
+      help: 'TIRF 照明在视野中心比边缘更强，因此同一根微管在中心显得更亮。请选择一张使用相同设置拍摄的荧光溶液图像：导出表格中扣除背景后的强度将除以其照明分布。原始列、显示的图像和分割结果均保持不变。影像本身不能作为参考：原始 TIRF 图像主要是相机偏置，因此即使照明不均匀，看起来也很均匀。',
+      pick: '选择参考文件',
+      pickHint:
+        '每个荧光通道一个荧光溶液的 .nd2 或 .tif 文件，按激光谱线（如 488）或波长匹配。单通道 .tif 需在文件名中注明谱线（InSol 488.tif）。IRM 从不校正。',
+      remove: '移除 {{name}}',
+      needReference: '请选择参考文件，或关闭校正。',
+      stillImages:
+        '仅校正视频和图像堆栈（.nd2、多页 .tif）；单张图像按原样上传。',
+      tooLarge: '{{name}} 超过 1 GB；溶液参考通常只有几帧。',
+      tooMany: '最多 {{max}} 个参考文件。',
+      wrongType: '{{name}}：参考文件必须是 .nd2 或 .tif 文件。',
+      applied: '{{file}}：{{channels}} 的强度将进行不均匀照明校正。',
+      notApplied: '{{file}}：{{channel}} 不会进行不均匀照明校正，{{reason}}。',
+      reason: {
+        noReference: '没有匹配的参考文件',
+        ambiguous: '有多个参考匹配：请为其激光谱线只上传一张溶液图像',
+        unreadable: '无法读取参考文件',
+        sizeMismatch: '参考图像的帧尺寸不同',
+        unsupportedData: '其帧不是相机原始计数',
+        noPlanes: '没有可用于估计相机偏置的帧',
+        weakReference:
+          '参考图像太暗，无法得到可靠的分布：相机偏置的微小误差就会使其失真',
+        badFit: '参考图像无法得到可用的照明分布',
+        otherLine: '参考文件属于另一条激光线',
+        irmChannel: '其文件记录它使用的是 IRM 光路',
+        lineConflict: '通道名称与文件中存储的激光谱线不一致',
+        notSmooth: '参考图像不平滑（气泡、边缘或杂质）',
+        saturated: '参考图像已饱和（过曝）',
+        offsetMismatch: '参考图像是在不同的相机设置下采集的',
+        other: '无法生成照明分布',
+      },
+      timeApart:
+        '{{file}}：{{channel}} 的参考图像与视频的采集时间相差 {{hours}} 小时。如果其间显微镜重新校准过，请重新采集。',
+    },
     projectRequired: '您必须先选择项目才能上传图像',
     pending: '等待中',
     uploading: '上传中',
@@ -465,6 +539,7 @@ export default {
         correctingDriftPosition: '正在校正漂移（位置 {{index}}/{{total}}）',
         position: '位置 {{index}}/{{total}}',
         generatingThumbnail: '正在生成缩略图',
+        flatField: '正在生成照明分布',
         persistingPositions: '正在保存位置',
         videoReady: '视频已就绪',
       },
@@ -631,6 +706,10 @@ export default {
           description:
             '无需训练的经典神经突与胞体分割方法，适用于只有把多个通道合在一起才能看清细胞的荧光图像。分割前由您勾选通道；每个通道按自身噪声归一化，再合并成一幅灰度图像。神经突由 Meijering 脊线滤波器得到，胞体由宽度与形状检验得到。在 CPU 上运行，每幅 1024 × 1024 画面约一秒。暗淡、弥散的胞体只有部分时候能被找到——请在编辑器中检查。',
         },
+        medusa: {
+          name: 'MEDUSA (filopodia)',
+          description: '丝状伪足分割与追踪（限制访问）',
+        },
       },
     },
     detectHoles: '检测空洞',
@@ -668,6 +747,7 @@ export default {
         'nnU-Net v2 ResEnc-M（2D，4 折集成），用于在由多个通道合并的荧光图像上分割神经突和胞体：勾选通道后，每个通道按自身背景噪声归一化，再合并成一幅灰度图像。留出图像上的 Dice：神经突 0.843 / 胞体 0.879，基于来自四个孔的 15 幅人工校正图像，约 0.18 µm/px。染色较弱时只能找到部分神经突，且常常找不到胞体，因此请在编辑器中检查这类图像。',
       neurite_soma_classical:
         '不使用神经网络、没有权重的经典神经突与胞体分割（Meijering 脊线滤波器加形状规则；仅用 CPU，每幅 1024 × 1024 画面约 1.3 秒）。适用于只有把多个通道合在一起才能看清细胞的荧光图像：由您勾选通道，每个通道按自身背景噪声归一化，再合并成一幅灰度图像。暗淡、弥散的胞体只有部分时候能被找到——请在编辑器中检查。',
+      medusa: '丝状伪足分割与追踪（限制访问）',
     },
     dataUsageTitle: '数据使用和隐私',
     dataUsageDescription: '控制您的数据如何用于机器学习和研究',
@@ -847,12 +927,6 @@ export default {
     noRecentActivity: '暂无最近活动',
     statistics: '统计',
     totalImagesProcessed: '处理的图像总数',
-    averageProcessingTime: '平均处理时间',
-    fromLastMonth: '较上月',
-    storageUsed: '已使用存储',
-    of: '共',
-    apiRequests: 'API请求',
-    thisMonth: '本月',
     recentPublications: '最近发表',
     viewAll: '查看全部',
     noPublications: '暂无发表文章',
@@ -904,6 +978,38 @@ export default {
       selected: '已选择 {{count}} 个',
     },
     resizeSidebar: '调整面板宽度',
+    // Shown when the server refuses a save as built on a stale read
+    // (409 SEGMENTATION_STALE); see StaleSaveDialog.
+    staleSave: {
+      title: '此帧已在服务器上更改',
+      body: '打开后它已被更新——例如跟踪运行已完成，或其他人已保存。您未保存的编辑基于旧版本，无法覆盖新版本保存。重新加载此帧以从当前状态继续；您在此帧上未保存的编辑将被丢弃。',
+      reload: '重新加载帧',
+      keepEditing: '继续编辑',
+      leftBehind:
+        '您已离开的一帧上的更改被拒绝：该帧在此期间已在服务器上更改，因此该更改未被保存。',
+      reloadedSince:
+        '由于该帧在服务器上已发生变化，更改被拒绝。该帧现已重新加载，请再次进行更改。',
+    },
+    propagateToImages: {
+      title: '传播到其他图像：{{count}} 条微管',
+      description:
+        '所选图像将在相同坐标处获得一份副本，并保留其已有内容；同一微管的先前副本会被替换，原件绝不会被替换。仅适用于同一视野且已空间对齐（配准）的图像；应用不会自动对齐。视频的每一帧都会获得副本。此操作无法撤销。',
+      empty: '此项目中没有其他图像。',
+      chosen: '已选择 {{count}} / {{total}}',
+      selectAll: '全选',
+      selectNone: '全不选',
+      otherSize: '尺寸不同',
+      busy: '正在分割',
+      segmented: '已分割',
+      frames: '{{count}} 帧',
+      confirm: '传播到 {{count}} 张图像',
+      failed: '传播到其他图像失败',
+      partial:
+        '{{total}} 张图像中有 {{done}} 张现已包含这些微管。未包含或不完整：{{names}}',
+      origin: '保持不变，因为微管来自该图像：{{names}}',
+      noChange: '无需更改——所选图像已具有这些形状',
+      success: '已传播到 {{count}} 张图像',
+    },
     trackOps: {
       propagateSelectedSuccess: '传播到后续帧的微管数：{{count}}',
       propagateSelectedPartial: '已传播 {{done}}/{{total}} 个微管',
@@ -915,6 +1021,9 @@ export default {
       propagateSelectedNoChange: '无需更改——后续帧已是这些形状',
       deleteTrackSuccess: '已从 {{count}} 帧中删除轨迹',
       deleteTrackFailed: '删除轨迹失败',
+      deleteManyFrameSuccess:
+        '已从当前帧删除 {{count}} 条微管；其余轨迹保持不变',
+      deleteManyTrackSuccess: '已从视频的所有帧中删除 {{count}} 条微管',
       deleteFrameSuccess: '已从当前帧删除该微管；其余轨迹保持不变',
       deleteFrameFailed: '从当前帧删除该微管失败',
       deleteScopeUnavailable: '视频仍在加载中——请稍后再删除该微管',
@@ -939,6 +1048,7 @@ export default {
       slice: '切割',
       delete: '删除',
       deletePolygon: '删除多边形',
+      erasePolyline: '橡皮擦',
       assignNeurite: '分配到胞体',
       unknown: '未知',
     },
@@ -965,6 +1075,8 @@ export default {
         '运行模型将覆盖当前的分割结果。该帧上对多边形所做的手动编辑将丢失。',
       select: '选择',
       undoTooltip: '撤销 (Ctrl+Z)',
+      eraserRadius: '橡皮擦半径',
+      eraserRadiusHint: '橡皮擦半径（图像像素）。也可用 [ 和 ] 调整。',
       undo: '撤销',
       redoTooltip: '重做 (Ctrl+Y)',
       redo: '重做',
@@ -1034,6 +1146,8 @@ export default {
       createPolygon: '创建新多边形',
       sliceMode: '切割模式',
       deleteMode: '删除模式',
+      eraserMode: '橡皮擦（微管）',
+      eraserRadius: '橡皮擦半径：减小 / 增大',
 
       // Action shortcuts
       save: '保存',
@@ -1150,8 +1264,16 @@ export default {
         dragShape: '点击并拖动形状以移动它',
         rigid: '整个形状一起移动 — 顶点之间的相对位置保持不变',
       },
+      erasePolyline: {
+        dragToErase:
+          '在微管上拖动——橡皮擦下的部分被移除；擦过中间会将其一分为二',
+        radius: '半径：顶部栏的滑块，或 [ 和 ]',
+        escCancels: 'Esc 取消本次擦除',
+      },
       deletePolygon: {
-        clickToDelete: '点击多边形删除它',
+        scribbleToDelete:
+          '点击或在形状上拖画——松开鼠标时，笔迹触及的所有形状都会被删除',
+        escCancelsScribble: '按 Esc 取消笔迹',
       },
       view: {
         selectPolygon: '点击多边形选择它',
@@ -1171,6 +1293,7 @@ export default {
         editVertices: '顶点编辑模式',
         moveShape: '移动模式',
         deletePolygon: '多边形删除模式',
+        erasePolyline: '橡皮擦模式',
         view: '查看模式',
       },
       shiftIndicator: '⚡ SHIFT：自动添加点',
@@ -1299,6 +1422,7 @@ export default {
       saved: '分割保存成功',
       failed: '分割失败',
       deleted: '多边形已删除',
+      deletedCount: '已删除 {{count}} 个对象',
       cannotDeleteVertex: '无法删除顶点 - 多边形至少需要3个点',
       vertexDeleted: '顶点删除成功',
       joinClassMismatch: '这两条折线的标签不同，无法连接',
@@ -1385,6 +1509,10 @@ export default {
     imagesDeleted_other: '已删除 {{count}} 张图片',
   },
   export: {
+    lostJob: '服务器已不再知道此导出：它很可能因重启而中断。',
+    lostJobRestarted:
+      '服务器在此导出等待视频跟踪时重启；已使用相同设置重新开始导出。',
+    startAgain: '重新开始',
     // Neurite-only metric controls.
     neuriteMetrics: {
       title: '神经突指标',
@@ -1417,7 +1545,9 @@ export default {
       lineReduceMax: '最大值',
       minIntensityLabel: '轨迹最低强度',
       minIntensityHelp:
-        '丢弃高出自身背景不足该原始强度单位数的轨迹。绝对值，不受图像缩放影响，但不可跨通道比较。留空则保留全部。',
+        '丢弃高出自身背景不足该原始强度单位数的轨迹。绝对值，不受图像缩放影响，但不可跨通道比较。留空则保留全部。仅适用于自动检测到的轨迹：已保存的时空图编辑按保存时的样子导出。',
+      trackedSelectionNotice:
+        '对于已跟踪的视频，选择只决定导出哪些视频；其时空图始终使用全部帧。部分选择：{{videos}}。',
     },
     mt: {
       sectionTitle: '微管指标',
@@ -1475,6 +1605,8 @@ export default {
     scaleConversion: '比例转换',
     pixelToMicrometerScale: '像素大小',
     scaleDescription: '指定一个像素代表多少微米来转换测量值',
+    scaleMicrotubuleHint:
+      '对于微管视频，每个视频使用其自身文件中记录的像素大小，此处的值仅用于没有该信息的视频。在此手动输入的值将在指标表中替换所有视频的像素大小；kymograph 仍使用各视频自身的像素大小。',
     scalePlaceholder: '例如 0.5 (1像素 = 0.5µm)',
     scaleUnit: 'µm/像素',
     scaleWarning: '注意：比例值高于1 µm/像素表示非常低的放大倍率。请验证。',
@@ -1573,6 +1705,7 @@ export default {
       modelSelection: '模型',
       segmentationProcess: '分割流程',
       segmentationEditor: '编辑器',
+      kymographs: '时空图编辑器',
       exportFeatures: '导出',
       automatedEssays: '自动化实验',
       segmenter: 'Segmenter',
@@ -1588,7 +1721,7 @@ export default {
       description:
         'SpheroSeg 是一个借助人工智能对显微图像与延时视频进行分割与测量的平台。它提供七种项目类型，背后是十三个分割模型，并配有多边形与折线编辑器、跨帧微管追踪以及批量导出流程。',
       developedBy:
-        '该平台由捷克布拉格捷克理工大学核科学与物理工程学院的 Michal Průšek 学士开发，指导教师为 Adam Novozámský 博士，并与布拉格化工大学生物化学与微生物学研究所的研究人员合作完成。',
+        '该平台由捷克布拉格捷克理工大学核科学与物理工程学院博士研究生、捷克科学院信息理论与自动化研究所（ÚTIA）研究员 Ing. Michal Průšek 开发，指导教师为 Adam Novozámský 博士和 Filip Šroubek 教授，并与布拉格化工大学生物化学与微生物学研究所的研究人员合作完成。',
       addresses:
         '项目起源于显微图像中球体边界难以准确勾勒这一难题，如今已扩展到解体球体、划痕愈合实验、精子形态、微管延时序列、微胶囊与培养神经元 — 每一类都有各自的模型、测量指标与导出格式。',
     },
@@ -1612,7 +1745,8 @@ export default {
       projectSteps: {
         step1: '在仪表板中点击「新建项目」',
         step2: '填写名称，并可选填描述',
-        step3: '选择与样本相符的项目类型（参见下方「项目类型」）',
+        step3:
+          '选择与样本相符的项目类型——此项必选，且没有预设值（参见下方「项目类型」）',
         step4: '点击「创建项目」，然后上传数据',
       },
     },
@@ -1715,7 +1849,7 @@ export default {
       containers: '容器与帧',
       containerFacts: {
         frames:
-          '一次上传会生成一个容器加每帧一条记录；界面中帧号从 1 开始计数。',
+          '一次上传会生成一个容器加每帧一条记录；界面中帧号从 1 开始计数。时空图编辑器同样从 1 开始计数帧，与视频编辑器的帧计数器一致，而时空图导出中的 start_frame 和 end_frame 列是从 0 开始的帧索引；删除一帧会使编辑器中其后各帧的编号前移，但这些索引不变。',
         hidden: '容器本身不会出现在图库中，也从不参与分割 — 只有帧才会。',
         positions: '在多个载物台位置采集的 ND2 会按位置拆分为多个项目条目。',
         calibration:
@@ -1736,7 +1870,7 @@ export default {
         '若没有可识别的通道名称，系统不会标记任何分割源，而是使用第一个通道。对微管来说这很关键：该模型只适用于 IRM，指向荧光通道会得到看似可信、底下却空无一物的折线。',
       windowLevel: '显示 16 位数据',
       windowLevelDescription:
-        '高位深图像需通过「最小值」「最大值」滑块映射后显示，另有「亮度」与「对比度」。滑块上方的直方图与滑块共用同一坐标轴，显示当前通道的数据并标出窗口；「自动」会像 ImageJ 的“自动”一样按当前帧设置最小值和最大值，每多点击一次会饱和更多像素。窗宽窗位按通道分别设置，并不共用：某个通道首次显示时会自动适配其自身数据，之后保留您设定的上下限，仅在出现更亮的帧时扩展范围。这些设置仅在当前会话内有效；通道颜色与不透明度则会被记住。「显示」卡片顶部的「平滑图像」开关在放大时混合相邻像素；关闭后，图像的每个像素显示为边缘清晰的方块。该开关会保存在此浏览器中，「重置」不会改变它。',
+        '高位深图像需通过「最小值」「最大值」滑块映射后显示，另有「亮度」与「对比度」。滑块上方的直方图与滑块共用同一坐标轴，显示当前通道的数据并标出窗口；「自动」会像 ImageJ 的“自动”一样按当前帧设置最小值和最大值，每多点击一次会饱和更多像素。窗宽窗位按通道分别设置，并不共用：某个通道首次显示时会自动适配其自身数据，之后保留您设定的上下限，仅在出现更亮的帧时扩展范围。最小值、最大值、亮度和对比度会按图像（一个视频算作一张图像）为您的账户记住，无需保存：图像会按您上次离开时的样子打开，刷新页面或换一台电脑也是如此。您从未调整过的通道会继续自动适配，「重置」会让该图像恢复为自动适配。通道颜色与不透明度同样会被记住。「显示」卡片顶部的「平滑图像」开关在放大时混合相邻像素；关闭后，图像的每个像素显示为边缘清晰的方块。该开关会保存在此浏览器中，「重置」不会改变它。',
       navigation: '在帧之间移动',
       keys: {
         step: '上一帧 / 下一帧',
@@ -1750,6 +1884,10 @@ export default {
           '添加通道：事后为选中的帧追加一个通道，既可以把一幅图像印到所有帧上，也可以用视频逐帧配对。',
         tracking:
           '所有帧处理完毕后会自动进行跨帧追踪，让每条纤维获得稳定的身份与颜色。在此之前，从项目页面分割的每一帧会结合前后两帧的曲线再解码一次，使同一条纤维在各帧中的划分保持一致；您编辑过或在编辑器中重新分割的帧保持不变。',
+        kymographs:
+          '一旦视频有了已跟踪的微管，项目页面就会提供“时空图”视图，视频编辑器会提供打开时空图编辑器的“时空图”按钮。',
+        flatField:
+          '上传时的平场校正（可选）：在上传对话框中勾选“校正不均匀照明”，并为每个荧光通道添加一张荧光溶液图像。由此测得的照明分布用于除微管导出和时空图中扣除背景后的强度，使位于角落的微管与位于中心的同一根微管读数一样亮（未校正时，角落的读数最多暗约 40%）。之所以需要溶液图像，是因为原始 TIRF 帧看起来照明均匀：每个像素约 90% 是相机偏置，不均匀性只体现在其上方的少量计数中。没有参考图像时不做任何校正；IRM、添加的通道、静态图像以及以 .mp4 或 .avi 上传的视频（编码帧，而非相机计数）从不校正。其他激光谱线的参考图像、太暗而无法得到可靠分布的、含气泡或腔室边缘的、或过饱和的参考图像都不会使用，上传卡片会说明原因。',
       },
     },
 
@@ -1915,7 +2053,7 @@ export default {
     segmentationEditor: {
       title: '分割编辑器',
       description:
-        '在这里检查并修正结果。七种编辑模式、完整的键盘操作，以及随项目类型变化的面板。',
+        '在这里检查并修正结果。多种编辑模式（部分仅用于对应的项目类型）、完整的键盘操作，以及随项目类型变化的面板。',
       editingModes: '编辑模式',
       modes: {
         view: {
@@ -1946,11 +2084,17 @@ export default {
         sliceMode: {
           title: '切分（S）',
           description:
-            '用两次点击确定的直线切开形状。对闭合多边形与折线均有效。',
+            '用两次点击确定的直线切开形状。对闭合多边形与折线均有效。较大的一半保留为原形状（若有轨迹则一并保留）；两半都保留其轮廓或孔洞属性、类别和类型标签。',
+        },
+        erasePolyline: {
+          title: '橡皮擦 (X)',
+          description:
+            '仅限微管项目。在微管上拖动：橡皮擦下的部分在绘制时即被移除；擦过一根微管的中间会将其一分为二——无需先选择。半径（图像像素）可用顶部栏的滑块或 [ 和 ] 设置。最长的一段保留该微管的轨迹、名称和颜色；其余各段成为本帧中的新微管。所有段都保留其类型标签。被完全擦除的已跟踪微管只从本帧移除（在服务器上执行），且无法撤销。若视频的分割源是以单张图像应用到各帧的方式添加的通道，保存时还会将本帧复制到该图像覆盖的其他帧，因此擦除也会作用于这些帧。Esc 取消本次擦除；一次擦除的其余改动为一个撤销步骤。',
         },
         deletePolygon: {
           title: '删除多边形（D）',
-          description: '点击形状即可删除。该模式会保持激活，且没有确认提示。',
+          description:
+            '点击或在形状上拖画：笔迹触及的所有形状会变淡，并在松开鼠标按钮时被删除。按 Esc 取消笔迹。撤销可恢复没有轨迹的形状。有轨迹的微管会在服务器上删除且无法撤销，因此会先统一询问一次是从当前帧删除还是从整个视频删除。该模式会保持激活。',
         },
       },
       keyFeatures: '编辑器提供的功能',
@@ -1958,7 +2102,7 @@ export default {
         undoRedo:
           '对形状的几何与属性支持撤销与重做。历史记录按帧独立保存，切换图像时会重置。',
         saving:
-          '按需保存：点击「保存」、按 Ctrl+S，或在切换到其他图像时自动保存。',
+          '保存需要明确操作：点击保存按钮或按 Ctrl+S。带着未保存的编辑通过面包屑导航、“时空图”按钮或“显示时空图”离开时，会询问是否先保存。',
         zoomPan:
           '以鼠标指针为中心缩放、拖动平移，并可用 R 或 0 让图像适应窗口。轮廓、顶点及其高亮在缩放 0.7× 及以上时保持相同的屏幕大小；缩得更小时轮廓会变细，以免遮住缩小显示的大图。在任意缩放级别下，都可以平移图像，直到其任一边缘到达视图中心。',
         polygonManagement: '形状列表支持多选、显示与隐藏、重命名与删除。',
@@ -1980,6 +2124,8 @@ export default {
         p: '新建折线',
         s: '切分',
         d: '删除多边形',
+        x: '橡皮擦（微管项目）',
+        brackets: '橡皮擦半径减小 / 增大',
         tab: '在各模式间切换',
         ctrlZ: '撤销',
         ctrlY: '重做',
@@ -2002,15 +2148,114 @@ export default {
       },
       saveNote: '没有持续的自动保存。',
       saveNoteText:
-        '只有在点击「保存」或按 Ctrl+S 时才会保存，切换到其他图像或帧时也会在后台保存。点击面包屑导航会立即跳转并在后台保存，因此若改动较多，请先按 Ctrl+S。在视频中，删除一个已追踪的形状并保存，会将其从所有帧中一并移除。',
+        '只有按下保存或 Ctrl+S，或在面包屑导航、“时空图”按钮或“显示时空图”询问时选择“保存并离开”，您的工作才会被保存。切换到其他帧或图像不会保存——当前帧未保存的编辑将被丢弃。如果打开后该帧已在服务器上更改（跟踪运行已完成，或其他人已保存），保存将被拒绝并提示重新加载：覆盖它可能会删除其他帧上已跟踪的微管。在视频中，删除已跟踪的形状并保存会将其从所有帧中移除。',
       typeSpecific: '不同项目类型的差异',
       typeSpecificList: {
         microtubules:
-          '微管：实例面板按轨迹给出稳定的颜色，支持自定义类型标签、按整条轨迹赋值、轨迹传播与删除，以及时空图视图。',
+          '微管：实例面板按轨迹给出稳定的颜色，支持自定义类型标签、按整条轨迹赋值、将微管传播到后续帧或项目中的其他图像、删除整条轨迹，以及打开时空图编辑器的“时空图”按钮。',
         sperm:
           '精子：实例面板可在绘制前选定当前细胞与部位，并可通过右键菜单重新指派。',
         disintegration:
           '解体球体：致密核心以绿色绘制。核心外占比与解体指数是在导出时计算的。',
+      },
+    },
+
+    kymographs: {
+      title: '时空图编辑器',
+      description:
+        '每条已跟踪的微管（一个 trackId）对应一张时空图：视频的每一帧占一行，沿微管采样。在时空图编辑器中，您可以修正 KymoButler 检测到的内容、补画它遗漏的轨迹并保存结果；导出随后测量您保存的内容。',
+      opening: '打开方式',
+      openingList: {
+        projectPage: '从项目页面：切换到“时空图”并点击一张卡片。',
+        videoEditor:
+          '从视频编辑器（视频模式，微管项目）：“时空图”按钮会打开选中的微管（如果它已被跟踪），否则打开第一条。在时空图编辑器中，“视频编辑器”会回到您最后指向的那一行对应的帧，否则回到该微管的第一帧。',
+        contextMenu: '右键点击一条折线并选择“显示时空图”。',
+        untracked:
+          '未跟踪的折线以只读方式打开：您可以查看其时空图和检测结果，但无法保存其轨迹。如果在编辑器打开时它已被跟踪，编辑器会改为打开对应的已跟踪微管。',
+        precomputed:
+          '视频完成跟踪后，时空图会在后台计算，因此打开微管时通常会立即显示其时空图。若尚未完成，编辑器会显示放大的微管缩略图，并提示正在计算时空图…，直到完整的时空图到达。在默认线宽 1 下，当前微管前后相邻的微管会被预先加载，因此切换上一个 / 下一个时会立即显示。',
+      },
+      editing: '编辑轨迹',
+      editingList: {
+        tools:
+          '工具位于时空图左侧的工具栏中，与视频编辑器相同：V 选择，P 绘制（单击添加点，双击或按 Enter 完成，按 Esc 取消；从所选轨迹的端点开始绘制即可从该处延长它），S 拆分轨迹，方式与视频编辑器的切割相同（先单击轨迹，再单击穿过它的线段的两个端点；按 Esc 后退一步），J 合并两条轨迹，D 删除您单击的轨迹。焦点位于页面、时空图或工具栏时，Tab 和 Shift+Tab 依次切换工具（在其他位置，Tab 照常移动焦点），绘制、合并或切割进行到一半时则不起作用；再次单击当前工具会回到“选择”。（2026 年 12 月之前，D 为绘制，M 为合并。）',
+        vertices:
+          '拖动选中轨迹的顶点可移动它，右键点击顶点可删除它；按住 Shift 点击选中轨迹的某一段可插入一个顶点。',
+        firstEdit:
+          '对检测到的轨迹进行首次编辑时，会将其简化为锚点（Ramer–Douglas–Peucker，容差 0.5 列）并标记为已编辑（长虚线）；您绘制的轨迹为手动（短虚线）；检测到的轨迹保持实线。',
+        rules:
+          '沿一条轨迹，每个点所在的帧都晚于前一个点，点始终位于时空图内，且一条轨迹至少保留 2 个点。',
+        splitMerge:
+          '合并会在您点击的两个点处连接两条轨迹，点击顺序不限：较早的一条保留到其点为止，较晚的一条从其点开始，因此任何一帧都不会有两个点。',
+        redetect:
+          '“重新检测”经确认后替换所有轨迹，这是一步可以撤销的操作。编辑器中的“最低强度”仅在“重新检测”时生效。',
+        metrics:
+          '表格先在您的各点之间按线性插值补全每一帧，再用与检测轨迹相同的代码进行测量（2.5 帧平滑，暂停为每帧至多 0.10 列，一段运动至少持续 6 帧）。它使用编辑器中的线宽、沿线宽方向的合并方式和强度宽度。速度 CSV 下载的就是这些数值；表格显示“正在更新…”时，该按钮不可用，直到您的轨迹重新测量完成。“边缘”列在轨迹到达 kymograph 左端或右端时显示 ← → ↔，在到达第一帧或最后一帧（5 帧以内）时显示 ↑ ↓ ↕：此时它的运动被视野或记录时段截断。',
+        display:
+          '侧边栏中的“显示”与视频编辑器中的相同：平滑图像、带“自动”的直方图、最小值和最大值、亮度、对比度和重置。时空图在您的浏览器中根据其原始强度以通道颜色绘制。此浏览器按用户、视频和通道记住最小值、最大值、亮度和对比度，与视频编辑器的设置分开，平滑图像则对所有时空图通用；在您更改之前，最小值和最大值覆盖该时空图从最暗到最亮的全部强度，与视频编辑器相同。如果服务器不提供原始强度，则不提供最小值和最大值，亮度、对比度和平滑图像作用于服务器生成的图像。',
+        hide: '工具栏和“轨迹”部分中的眼睛图标（按键 T）可隐藏轨迹，以便查看其下方的时空图；已更改帧的色带仍然显示。选择工具时轨迹会重新显示；轨迹隐藏时，Delete、撤销和重做均不可用，因为它们会更改您看不到的线条。此浏览器会记住该选择。',
+      },
+      shortcutGroups: {
+        tools: '工具',
+        actions: '编辑',
+        view: '视图',
+        navigation: '导航',
+      },
+      shortcutsList: {
+        select: '选择',
+        draw: '绘制或延长轨迹',
+        split: '拆分',
+        merge: '合并',
+        deleteTrajectory: '删除选中的轨迹',
+        undo: '撤销',
+        redo: '重做',
+        save: '保存',
+        finish: '完成绘制',
+        cancel: '取消绘制、合并或切割',
+        deleteTool: '删除工具',
+        cycleTools: '下一个 / 上一个工具',
+        zoom: '放大 / 缩小、适应窗口',
+        toggleTrajectories: '显示或隐藏轨迹',
+        help: '键盘快捷键',
+        prevNext: '上一条 / 下一条微管',
+      },
+      saving: '保存与共享',
+      savingList: {
+        perChannel: '轨迹按视频、微管和通道分别保存。',
+        shared:
+          '已保存的轨迹集属于项目：所有者和每位接受了共享的协作者看到并编辑的是同一个轨迹集。',
+        inFlight:
+          '一次保存存储的是您保存时的状态。保存进行期间做出的编辑或撤销保持未保存，第二次保存会等待第一次完成。',
+        conflict:
+          '如果在您打开之后其他人保存了同一张时空图，或该微管在视频中发生了变化，您的保存或“接受”会被拒绝并提示重新加载；不会覆盖任何内容。',
+        unsaved:
+          '在有未保存编辑时切换微管、通道或页面，会先询问：“保存并继续”、“放弃更改”或“取消”；关闭标签页时也会询问，包括保存尚未到达服务器的时候。',
+        revert:
+          '“恢复为自动检测”会删除已保存的轨迹集；时空图回到自动检测结果。',
+      },
+      reviewNote: '当分割发生变化时',
+      reviewNoteText:
+        '每次跟踪运行都会给每条微管分配新的 trackId，并且跟踪之后可能会自行再次运行；每一次，已保存的编辑都会跟随在至少 90% 的帧中折线完全相同的那条微管。如果它在某些帧上的几何形状发生了变化（它缺失的帧也计算在内），该轨迹集会被标记为“需要复核”，变化的帧会高亮显示，且在其长度变化时列会被重新缩放；“接受”（或保存）即表示确认。若找不到匹配，编辑会移到“孤立的编辑”中，您可以在那里将其关联到某条微管或删除。如果其微管之后又回来了（其折线被恢复），在您将这些编辑关联到它或删除它们之前，该微管在此通道上无法保存。视频正在分割或跟踪期间，其微管暂时消失的编辑也会列在那里：只有在完成后才能关联，而且它们通常会自行找回所属的微管。列在“孤立的编辑”中的编辑永远不会被导出。',
+      projectPage: '项目页面上的时空图',
+      projectPageText:
+        '至少有一个已跟踪视频的微管项目会显示“帧 / 时空图”切换。所选视图保存在地址中，并在此浏览器中按项目记住。每个视频有一个分区，显示其帧数、微管数、已编辑数和需要复核数，并为每条微管显示一张卡片，每次 30 张（“显示更多”再添加 30 张）；通道对整个项目只选择一次。视频的微管在其分区接近屏幕时才加载，每次加载一个视频；在此之前由灰色占位卡片保留其位置。缩略图在首次需要时于后台生成，无需重新加载即可显示；已保存的轨迹会绘制在其上。',
+      export: '导出',
+      exportList: {
+        allTracks:
+          '导出包含每条已跟踪的微管，每个视频最多 300 条（未跟踪的视频：第一张含有折线的帧中的折线，最多 60 条）。',
+        savedSets:
+          '已保存的轨迹集（包括需要复核的）按保存的内容导出；0.01 µm/s 的速度阈值和强度下限只适用于自动检测。孤立的编辑不会导出，其微管不在当前分割中的编辑（视频正在重新分割或跟踪）也不会导出。',
+        retrack:
+          '如果视频在导出过程中被重新跟踪，改变了身份的微管会从导出中缺失，其已保存的编辑也包括在内：请重新导出。',
+        measurement:
+          '导出以强度宽度 5、并使用对话框中的线宽和合并方式测量每条轨迹，无论是已保存的还是检测到的；编辑器的表格使用编辑器的设置。',
+        setChannels:
+          '仅因在其上保存了轨迹集而被导出的通道，只列出在该通道上有轨迹集的微管。',
+        columns:
+          '新增列：trackId、source（auto、edited、manual）和 set_status（auto、saved、needs_review）；start_frame 和 end_frame 是从 0 开始计数的真实帧号。',
+        frameSelection:
+          '对于已跟踪的视频，帧选择只决定导出哪些视频；其时空图始终使用全部帧。强度剖面保留所选帧。',
+        snr: 'SNR 现在沿每条轨迹在其自身的亚像素列上读取，检测到的和已保存的轨迹都一样，因此与此更改之前的导出不可比较。',
       },
     },
 
@@ -2019,6 +2264,8 @@ export default {
       title: '导出',
       description:
         '导出在后台运行，完成后会自动下载。每位用户同一时间只能有一个导出任务，结果是单个 ZIP 压缩包。',
+      trackingWait:
+        '微管和丝状伪足视频会在最后一帧分割完成后进行跨帧追踪，较长的视频需要数分钟。视频的任意一帧分割完成后，包含该视频的导出会等待其追踪完成，并在进度行中说明；两小时后导出会停止并请您重新导出。等待期间，项目页面会列出这些视频。追踪失败的视频导出时不含 trackId（微管视频也不含生长速率），导出会对此加以说明。',
       packageContents: '压缩包中的内容',
       contents: {
         originalImages: {
@@ -2064,7 +2311,7 @@ export default {
         sperm:
           'Sperm Metrics — 头部、中段、尾部与总长度，每个细胞一行。每张图像按其自身的像素尺寸换算（见 Pixel Size 列）：Olympus cellSens JPEG 或 TIFF 的像素尺寸在上传时读取，导出时输入的数值用于没有像素尺寸的图像',
         microtubules:
-          'Microtubule Metrics + Channel Totals — 长度与各通道强度，按帧、纤维与通道各一行',
+          'Microtubule Metrics + Channel Totals + Track Growth — 长度、各通道强度，以及视频中同一微管相对其上一次观测的变化（px/帧 与 µm/min），按帧、纤维与通道各一行；Track Growth 给出每条被追踪微管的生长速率，即对其长度随时间拟合的直线（µm/min，附 R² 与稳健估计）',
         microcapsule:
           'Microcapsule Metrics + Summary — 每个完整胶囊一行；被边缘截断的胶囊会被排除',
         neurite:
@@ -2085,6 +2332,9 @@ export default {
       exportNote: '某个环节失败不会导致整个导出失败。',
       exportNoteText:
         '可选环节失败只会产生警告，压缩包的其余部分照常生成。对于微管强度，降级运行还会记录在压缩包内的 metrics_status.json 以及测量说明的开头 — 在依赖某张表单之前请先查看这两处。',
+      flatFieldNote: '经不均匀照明校正的强度',
+      flatFieldNoteText:
+        '如果视频上传时附带了荧光溶液参考图像，Microtubule Metrics 中的 signalMinusBackground 以及时空图轨迹表和片段表中的 intensity_minus_background 会除以测得的照明分布。flatFieldProfile 列（时空图表中为 flat_field_profile）给出所用的分布，未校正处为空。原始条带值和背景值从不改变。',
     },
 
     // 自动化实验
@@ -2096,30 +2346,44 @@ export default {
       steps: {
         step1: '从头像下方的菜单中打开「自动化实验」',
         step2: '把装有 .nd2 文件的文件夹拖到页面上，或使用选择文件夹按钮',
+        channels:
+          '如果文件夹提出了有关其通道的问题，上传后会立即弹出对话框提问；在您回答之前不会运行任何内容。没有问题的文件夹会立即开始。如果服务器暂时无法读取通道，任务卡片会说明这一点；一旦可以读取，运行会自动开始，或卡片会提供相应问题',
         step3: '等待 — 任务逐个执行，只要还有任务在运行，列表就会自动刷新',
         step4:
-          '下载压缩包，或使用「重新运行」在不再次上传的情况下重新处理同一批文件',
+          '下载压缩包，或使用「重新运行」在不再次上传的情况下重新处理同一批文件。「重新运行」会先用任务已有的回答重新读取文件夹；如果没有其他问题，运行会立即开始，否则会在任务卡片上提问，若之前的回答已不再适用，还会说明原因',
       },
       results: '您会得到什么',
       resultsList: {
-        csv: 'results.csv — 每根微管一行，包含长度、沿纤维的强度及其背景。若荧光通道是一段短时间序列，则每根微管每帧一行（tirf_frame 列）',
+        csv: 'results.csv — 主通道每根微管一行，包含长度、沿纤维的强度及其背景。若荧光通道是一段短时间序列，则每根微管每帧一行（tirf_frame 列）。第 34–36 列给出读取强度所用的通道、其溶液通道以及该通道的文件',
         failures:
           'failures.csv — 每一个未能处理的孔位或视野及其原因。即使为空也始终会生成',
         focus:
           'focus_qc.csv — 每个视野一行，给出分割通道与测量通道的离焦评分。results.csv 中每根纤维也带有同一判定',
         overlays:
-          '每个视野两张叠加图：一张用于核对分割与其输入是否吻合，另一张用于核对测量条带是否落在信号上',
+          '每个视野的叠加图：一张用于核对分割与其输入是否吻合，每个测量通道另有一张用于核对测量条带是否落在信号上',
         annotations: '每个视野一个 JSON 文件，包含追踪出的中心线及其长度',
+        perChannel:
+          'results_<KEY>.csv — 每个额外测量的通道各有一张表，例如 TIRF 640 对应 results_TIRF_640.csv，其行与 results.csv 相同且顺序一致。每个通道都沿同一批追踪出的纤维读取，并使用与自身波长相同的溶液通道；其离焦评分见 focus_qc_<KEY>.csv',
+        wells:
+          'wells.csv — 每个孔的每次记录一行：其文件、视野和帧数、所缺的通道，以及未被测量时的原因',
+        runSettings:
+          'run_settings.json — 决定本次运行的内容：每个通道的角色及由谁确定、哪张表对应哪个通道，以及卡片上显示的每条提示',
       },
       focusNote: '离焦标记仅供参考 — 不会丢弃任何数据。',
       focusNoteText:
         '它衡量画面中有多少面积被明显高于噪声的结构占据，因此密集覆盖的视野即使离焦也可能通过；它宁可保留数据，也不会贸然舍弃。其阈值是在单次采集上拟合的，所以换了曝光或相机就会在 reason 列中报告 out_of_calibration — 那是关于阈值的说明，而不是关于您这一帧的判断。',
       channelNote: 'IRM 用于分割，荧光用于测量。',
       channelNoteText:
-        '模型是在 IRM 上训练的，因此纤维在 IRM 中追踪，荧光通道只沿这些轨迹读取。缺少 IRM 通道的孔会被记为失败，而不会改用其他通道分割。一个孔可以是包含全部三个通道的单个文件，也可以是每个通道一个文件——后者按文件名中的孔编号配对。',
+        '模型是在 IRM 上训练的，因此纤维在 IRM 中追踪，每个荧光通道都沿这些轨迹读取。通道的用途由其名称决定，并与显微镜的光学配置和光路相互核对；通道和文件的顺序不起任何作用。若据此仍无法确定全部内容，页面会在上传后、任何运行之前立即提问：某个通道的角色（例如名为 New 的通道，或经 IRM 光路采集的 TIRF 488）、哪个通道写入 results.csv、哪个溶液通道属于某个测量通道、被记录两次的孔以哪次记录为准，以及缺少某个通道的孔是否测量。若运行本身有默认选择（results.csv 用最短波长、无溶液通道），该选项会被预先选中并标为建议。回答随任务保存，只要文件夹仍接受这些回答，每次重新运行都会使用；“稍后回答”会让任务继续等待。缺少 IRM 通道或主通道的孔无法测量任何内容，只能不测量：页面只提供这一选项，运行卡片会列出按回答不测量的每个孔。未经提问的运行（例如上传选项已指定通道的运行）会将此类孔报告为未测量，而不会改用其他通道分割。一个孔可以是包含全部通道的单个文件，也可以是每个通道一个文件——后者按文件名中的孔编号配对。',
+      mainChannelNote: '有多个荧光通道时，由您选择写入 results.csv 的通道。',
+      mainChannelNoteText:
+        '每个荧光通道都会被测量，各自写入一张表。results.csv 是现有脚本读取的那张表，保存您在上传后选择的通道；默认预选波长最短的通道（TIRF 488 先于 TIRF 640），运行卡片会写明是哪个通道。只有在您作答后，测量通道才会使用其他波长的溶液通道：若文件夹中有溶液通道但没有与其同波长的，页面会询问哪个溶液通道属于它，建议为“无”。没有溶液通道时其溶液列留空，卡片也会注明。',
       retentionNote: '上传的文件会被清理，结果则不会。',
       retentionNoteText:
-        '运行顺利结束后输入文件会被删除；若运行不顺利则保留一周 — 而那恰恰是您可能想重跑的一次。结果会一直保留，直到您删除该任务。',
+        '每次运行后输入文件都会保留 30 天，因此任何一次运行都无需重新上传即可重跑。若某次运行留下了已记录但未测量的通道、因某个通道没有角色而停止，或有孔位未被测量（无论原因为何），则这些文件会一直保留，直到您删除该运行。结果会一直保留，直到您删除该任务。等待回答通道问题的任务同样保留其文件 30 天，自上传或最后一次回答起计算；若一直未回答，任务会过期，需要重新上传该文件夹。',
+      flatFieldNote: '默认校正不均匀照明。',
+      flatFieldNoteText:
+        'TIRF 视野边缘较暗，因此运行会根据其自身的溶液通道测量照明分布，并用它除 signal_minus_background 和 net_mean_intensity；flat_field_profile 列给出所用分布，其他所有列保持原始值。没有可用溶液通道的通道不做校正，运行卡片会注明。在上传页面关闭“校正不均匀照明”即可得到简单差值；“重新运行”会保留该选择。',
     },
 
     // Segmenter
@@ -2255,7 +2519,7 @@ export default {
         lostEdits: {
           symptom: '修改不见了',
           cause:
-            '重新分割会替换该帧的分割结果；点击面包屑导航则会在后台保存尚未必然完成时就跳转。离开前请先按 Ctrl+S。',
+            '切换到其他帧或图像不会保存，重新分割会替换该帧的分割结果。继续之前请按 Ctrl+S。如果保存因该帧在服务器上已更改而被拒绝，请重新加载该帧并重做编辑。',
         },
       },
       helpNote: '仍未解决？',
@@ -2530,6 +2794,8 @@ export default {
     },
   },
   contextMenu: {
+    propagateToImages: '传播到其他图像…',
+    propagateSelectedToImages: '将所选 {{count}} 条传播到其他图像…',
     propagateSelectedTracks: '传播选中的微管（{{count}}）',
     confirmPropagateSelected: '传播 {{count}} 个选中的微管？',
     propagateSelectedDescription:
@@ -2654,7 +2920,7 @@ export default {
     generateLink: '生成链接',
     linkCopied: '链接已复制到剪贴板！',
     sharedWithYou: '与您分享',
-    sharedBy: '分享者：{{email}}',
+    sharedBy: '分享者：',
     sharedProjects: '共享项目',
     noSharedProjects: '没有项目与您分享',
     removeFromShared: '从共享中移除',
@@ -2743,6 +3009,47 @@ export default {
     contactUs: '联系我们',
     developedAt: '开发于',
     designBy: '设计',
+  },
+  filopodiaTracks: {
+    title: '轨迹',
+    resetHint: '重置轨迹视图',
+    trails: '轨迹线',
+    tail: '向前追溯帧数',
+    head: '向后预览帧数',
+    width: '轨迹线宽度',
+    hideEnded: '隐藏已结束轨迹的轨迹线',
+    anchor: '跟随',
+    anchorTip: '尖端',
+    anchorMiddle: '中点',
+    numbers: '轨迹编号',
+    fill: '轮廓填充',
+    colorBy: '着色依据',
+    colorTrack: '轨迹',
+    colorLength: '长度',
+    colorDuration: '持续时间',
+    frames: '{{count}} 帧',
+    minFrames: '最短轨迹（帧）',
+    onlySelected: '仅显示选中的轨迹',
+    loadFailed: '无法加载轨迹。',
+    refreshFailed: '无法重新加载轨迹。当前显示的是最近一次读取的状态。',
+    empty: '暂无轨迹。所有帧完成分割且视频跟踪结束后，轨迹会显示在此处。',
+    sort: '排序依据',
+    sortNumber: '编号',
+    sortStart: '首帧',
+    sortDuration: '持续时间',
+    sortLength: '平均长度',
+    rowHint:
+      '{{id}}，第 {{from}}–{{to}} 帧。点击可选中，点击其时间轴可跳转到该帧。',
+    untracked: '此视频中有 {{count}} 个轮廓没有轨迹。',
+    selected: '轨迹 {{number}}',
+    goFirst: '转到其首帧',
+    goLast: '转到其末帧',
+    deselect: '取消选择',
+    detailFrames: '帧',
+    detailMissing: '缺失的帧',
+    detailLength: '平均长度（最小–最大）',
+    detailNow: '当前帧的长度',
+    estimate: '长度根据已保存的轮廓估算，仅供查看。测量请使用导出结果。',
   },
   microtubule: {
     instancePanel: '微管实例',
@@ -2835,24 +3142,15 @@ export default {
     kymograph: {
       title: '时空图',
       sourceChannel: '源通道',
-      tracked: '🔗 跨帧跟踪',
-      untracked: '⚠ 静态线（无跟踪）',
       computing: '正在计算时空图…',
       downloadPng: 'PNG',
-      downloadCsv: 'CSV',
       showKymograph: '显示时空图',
       axisTime: '时间 (帧)',
       axisAlong: '沿微管 (px) →',
       zoomIn: '放大',
       zoomOut: '缩小',
       fit: '适应窗口',
-      zoomHint: '拖动平移 · 滚轮缩放',
       empty: '无法计算微管图。',
-      velocityAnalysis: '速度分析',
-      velocityHint:
-        '检测运动颗粒及其速度。需要重新读取每一帧，因此等待时间大约会翻倍。',
-      velocityIdle: '速度分析已关闭——关闭时微管图加载更快。',
-      analyseVelocities: '分析速度',
       velocityComputing: '正在分析速度…',
       widthLabel: '强度宽度',
       widthHint: '围绕每条轨迹采样的条带宽度 (px)，用于信号与背景强度的比较。',
@@ -2880,6 +3178,12 @@ export default {
         right: '到达右端（越过微管末端继续延伸）',
         both: '到达两端',
         none: '保持在微管范围内',
+      },
+      timeEdge: {
+        first: '到达第一帧（可能在记录开始前就已开始）',
+        last: '到达最后一帧（可能在记录结束后仍在继续）',
+        both: '到达第一帧和最后一帧',
+        none: '在记录期间开始并结束',
       },
       noBlobs: '未检测到移动粒子',
       velocityFailed: '速度检测失败。',
@@ -2957,9 +3261,15 @@ export default {
   },
   automatedEssays: {
     rerun: '重新运行',
-    rerunHint: '使用服务器上已有的文件重新运行该文件夹，无需重新上传。',
+    rerunHint:
+      '使用服务器上已有的文件重新运行该文件夹，无需重新上传。上传的文件在每次运行后保留 30 天；只要有已记录的通道或孔位尚未测量，或有通道没有角色，就会一直保留。',
     rerunStarted: '任务已重新排队。',
     rerunFailed: '无法重新启动任务。',
+    rerunNotMeasurable: '此文件夹无法测量，因此未运行任何内容；原因见其卡片。',
+    rerunUnavailable:
+      '分析服务暂时无法读取该文件夹，因此未启动任何内容，任务保持不变。请稍后重试。',
+    rerunInputGone:
+      '上传的文件已不再保存，因此无法重新运行此文件夹。请重新上传以进行测量。',
     rerunConfirm: '要重新运行该文件夹吗？将使用服务器上已存储的文件。',
     rerunConfirmReplace:
       '要重新运行该文件夹吗？当前结果将被替换 — 如需保留请先下载。',
@@ -2973,6 +3283,9 @@ export default {
     filesSelected: '已选择 {{count}} 个 .nd2 文件',
     clear: '清除',
     uploadAndProcess: '上传并处理',
+    flatField: '校正不均匀照明（平场校正）',
+    flatFieldHint:
+      '根据该通道的溶液图像测量视野中各点的照明强度，并用该照明分布去除扣除背景后的强度，使角落中的微管与中心的微管读数一致。原始强度列保持不变；没有溶液图像的通道不做校正。',
     uploading: '上传中… {{percent}}%',
     jobStarted: '上传完成 — 已开始处理',
     uploadFailed: '上传失败',
@@ -2989,14 +3302,412 @@ export default {
       '共享 GPU 在整个等待期间都处于繁忙状态，因此本次运行在 CPU 上完成，耗时更长。这不是故障，无需报告。',
     download: '下载',
     delete: '删除',
+    deleteConfirm: '要删除此任务及其上传的文件吗？此操作无法撤销。',
+    deleteConfirmKept:
+      '此任务有已记录的通道或孔位未被测量，这些文件是它们唯一的副本。',
+    deleteConfirmZip: '结果 ZIP 也会被删除；如需保留，请先下载。',
     deleteFailed: '无法删除该任务',
     noNd2Found: '该文件夹中未找到 .nd2 记录',
     someIgnored: '使用 {{total}} 个文件中的 {{kept}} 个（仅处理 .nd2）',
+    tooManyFiles:
+      '已选择 {{count}} 个文件，但一次最多只能上传 {{max}} 个。请分批上传该文件夹。',
+    answerChannels: '回答',
+    awaitingChannels:
+      '此文件夹需要先回答有关其通道的问题才能测量。在您回答之前不会运行任何内容。',
+    stoppedForChannels:
+      '此运行已停止，因为该文件夹需要回答有关其通道的问题。回答后即可运行；已上传的文件仍在保存。',
+    channelsAsked: '上传完成——请回答有关该文件夹通道的问题以开始运行。',
+    notMeasurable: '上传完成，但此文件夹无法测量；其卡片会说明原因。',
+    channelsPending:
+      '上传完成——服务器暂时无法读取该文件夹的通道。它会继续尝试，然后自动开始运行，或在任务卡片上向您提问。',
+    awaitingChannelsPending:
+      '正在等待服务器读取该文件夹的通道。之后运行会自动开始，或在此处向您提问。',
+    channelsChanged:
+      '自上次运行以来，有关此文件夹的问题已发生变化（分析已更新）。请回答新的问题以再次运行；在您回答之前不会运行任何内容。',
+    rerunChannelsAsked:
+      '未启动任何内容：该文件夹现在需要回答有关其通道的问题。回答后即可再次运行。',
+    notice: {
+      unmeasured:
+        '{{channel}} 已记录但未测量。原始文件会一直保留，直到您删除该任务。',
+      noSolution:
+        '{{channel}} 没有溶液通道：溶液列为空，因此无法对其强度进行不均匀照明校正。',
+      focusUncalibrated: '{{channel}}：此通道的对焦检查未经校准，仅提供评分。',
+      saturated: '{{channel}}：微管下方 {{p}} % 的像素已饱和。',
+      noMicrotubules: '没有微管的孔位（{{count}}）：{{wells}}。',
+      layoutRefused:
+        '没有角色的通道（{{count}}）：{{channels}}。必须先指定角色，才能测量此文件夹。未进行任何测量；原始文件已保留。',
+      mainChannel:
+        'results.csv 包含 {{channel}}（{{rule}}）。其他每个测量通道都有各自的表格。',
+      wellsNotMeasured:
+        '未测量（{{reason}}）：{{wells}}。原始文件会一直保留，直到您删除该任务。',
+      flatField:
+        '{{channel}}：已根据 {{solution}} 校正不均匀照明（图像数：{{count}}，角落亮度为中心的 {{corner}} %，分布 {{profile}}）。',
+      flatNotApplied: '{{channel}}：强度未进行不均匀照明校正，{{reason}}。',
+      wellsSkipped: '按您的回答未测量的孔（{{count}}）：{{wells}}。',
+      answerNoLongerApplies:
+        '先前的一个回答未被使用，因为该文件夹已不再提出这个问题：{{reason}}。',
+    },
+    noticeRule: {
+      lowestWavelength: '最低波长，未经询问自动选择',
+      answer: '您的选择',
+      memory: '沿用之前文件夹的设置',
+      onlyMeasurable: '被测孔中唯一具有的测量通道',
+    },
+    wellReason: {
+      recordedTwice: '录制了两次，且无人选择以哪次录制为准',
+      missingPart: '缺少其他孔位都有的 {{channels}}',
+      filesDoNotFit: '这些文件无法组成一次录制，或位置、图像尺寸不同',
+      untimed:
+        '录制了多次，且无法按采集时间配对这些文件（{{files}} 中没有可用的时间）',
+      framesDiffer: '所测通道的帧数不同',
+      unreadable: '有文件无法读取，或这些文件显示的不是同一视野',
+      segmentationFailed: '所有位置的分割均失败',
+      other: '其他原因',
+    },
+    flatReason: {
+      noSolution: '没有溶液通道',
+      weakSolution:
+        '溶液图像太暗，无法得到可靠的分布：相机偏置的微小误差就会使其失真',
+      badFit: '溶液图像无法得到可用的照明分布',
+      notSmooth: '溶液图像不平滑（气泡、边缘或杂质）',
+      saturated: '溶液图像已饱和（过曝）',
+      offsetMismatch: '溶液图像是在不同的相机设置下采集的',
+      otherLine: '为其选择的溶液通道未标明相同的激光谱线',
+      other: '溶液图像无法使用',
+    },
+    answerReason: {
+      roleByRule: '{{target}} 的角色，回答“{{answer}}”；现在由规则确定',
+      oneMainChannel:
+        '主通道，回答“{{answer}}”；现在被测孔中唯一的测量通道是 {{main}}',
+      partnerByRule:
+        '{{target}} 的溶液通道，回答“{{answer}}”；规则现在将其与 {{solution}} 配对',
+      noPartner:
+        '{{target}} 的溶液通道，回答“{{answer}}”；按规则现在没有溶液通道',
+      notMeasured:
+        '{{target}} 的溶液通道，回答“{{answer}}”；{{target}} 已不再测量',
+      wellComplete:
+        '孔 {{target}}，回答“{{answer}}”；它不再缺少本次运行读取的通道，因此不会被跳过',
+      wellRefused:
+        '孔 {{target}}，回答“{{answer}}”；该孔无法测量（见未测量孔的说明）',
+      notAsked: '{{question}} {{target}}，回答“{{answer}}”',
+    },
+    channels: {
+      title: '{{name}} 的通道',
+      titleUnnamed: '已上传文件夹的通道',
+      intro:
+        '请回答以下有关文件夹通道的问题。没有待回答的问题后运行即开始；在此之前不会测量任何内容。',
+      nextRound: '您的回答解决了之前的问题；以下问题由此而来。',
+      loading: '正在读取文件夹…',
+      colChannel: '通道',
+      colRole: '角色',
+      roleOpen: '待回答',
+      role: {
+        trace: '追踪（在其上识别微管）',
+        measure: '测量（微管下方的强度）',
+        solution: '溶液（溶液中的信号）',
+        skip: '跳过（不使用）',
+      },
+      by: {
+        rule: '依据名称',
+        user: '您的回答',
+        memory: '已记住',
+        default: '默认',
+      },
+      reason: {
+        unknown: '名称无法说明它是什么',
+        two_roles: '名称包含多个角色',
+        conflict_config: '名称与光学配置不一致',
+        conflict_light: '名称与光路不一致',
+        conflict_wavelength: '名称与激发波长不一致',
+        two_trace: '不止一个通道看起来像追踪通道',
+        no_trace: '没有通道被识别为追踪通道',
+        twice_in_file: '它在同一文件中被记录了两次，因此只能跳过',
+        only_refused_wells:
+          '只有文件无法读取或无法组成同一次记录的孔包含它，没有被测量的孔有它，因此只能跳过',
+        other: '其角色不明确',
+      },
+      q1: '{{name}} 是什么？',
+      q2: '哪个通道写入 results.csv？其他每个测量通道各有自己的表。',
+      q3: '哪个溶液通道属于 {{channel}}？',
+      q3None: '无（溶液列留空）',
+      q5: '孔 {{well}} 被记录了不止一次。以哪次记录为准？',
+      q5Recording: '记录 {{n}}',
+      q5Both: '两者',
+      q5Detail: '{{time}} · 位置数：{{positions}} · {{files}}',
+      timeUnknown: '未记录时间',
+      q6: '孔 {{well}} 缺少 {{channels}}。',
+      q6Measure: '测量现有的部分',
+      q6Skip: '不测量该孔',
+      q6TraceMissing: '该孔没有用于寻找微管的通道，只能不测量。',
+      q6MainMissing:
+        '该孔缺少主通道 {{channel}}（即 results.csv 中的通道），只能不测量。',
+      allWells: '全部 {{count}} 个孔：',
+      suggested: {
+        lowestWavelength: '建议：最短波长',
+        noSolution: '建议：无溶液通道',
+        other: '建议',
+      },
+      submit: '提交回答',
+      later: '稍后回答',
+      started: '回答已保存——运行已开始。',
+      invalid: '这些回答与此文件夹不符：',
+      failed: '回答未能保存。请重试。',
+      unavailable: '目前无法读取该文件夹。请稍后重试；任务会继续等待。',
+      inputGone: '已上传的文件已不再保存，因此无法回答这些问题。',
+      changed: '此任务已发生变化。请关闭此窗口后重新打开。',
+      questionsChanged:
+        '自提问以来，有关此文件夹的问题已发生变化（分析已更新）。请回答新的问题：',
+      nothingToAsk:
+        '运行因通道问题而停止，但重新读取后该文件夹没有提出任何问题。请重新运行：运行会重新读取该文件夹。',
+      answersIgnored:
+        '分析服务在没有您的回答的情况下接收了运行（它早于通道问题），因此任务被标记为失败。请在服务更新后重新运行。',
+      startedNoQuestions:
+        '服务器已读取该文件夹的通道：无需回答任何问题，运行已开始。',
+    },
+    error: {
+      emptyOutput:
+        '任务已结束，但 results.csv 中没有任何测量结果，因此没有打包任何内容。请重新运行 — 上传的文件仍保存在服务器上。',
+      channelsExpired:
+        '在该文件夹已上传的文件过期之前，没有人回答有关其通道的问题，这些文件已被删除。如需测量，请重新上传该文件夹。',
+      channelsUnread:
+        '服务器在 6 小时内都无法读取此文件夹的通道，因此没有运行任何内容。请使用「重新运行」再试一次；已上传的文件仍在保存。',
+      answersIgnored:
+        '分析服务在没有您关于通道的回答的情况下接收了此运行（它早于这些问题），因此其结果不予使用。请在服务更新后重新运行。',
+    },
     status: {
       queued: '排队中',
       running: '处理中',
       completed: '已完成',
       failed: '失败',
+      awaiting_channels: '等待回答',
+      readingChannels: '正在读取通道',
+    },
+  },
+  kymographEditor: {
+    openFromVideoEditor: '时空图',
+    viewer: {
+      panHint: '滚轮缩放 · 拖动空白处（选择工具）或按住中键拖动以平移',
+    },
+    source: {
+      auto: '自动',
+      edited: '已编辑',
+      manual: '手动',
+    },
+    overlay: {
+      trajectoryTitle: '轨迹 {{n}}（{{source}}）',
+      changedFrame: '微管在此帧发生了变化',
+      extendFromEnd: '单击以从此端点延长轨迹',
+    },
+    metrics: {
+      title: '测量结果',
+      colSource: '来源',
+      pending: '正在更新…',
+      unmeasured: '未测量：位于当前帧上的点少于 2 个。',
+      empty: '此时空图上没有轨迹。',
+    },
+    trackList: {
+      empty:
+        '此视频没有已跟踪的微管。在视频编辑器中对折线使用“显示时空图”，可查看未跟踪的折线。',
+      edited: '已编辑',
+      needsReview: '需要复核',
+      frames: '帧 {{first}}–{{last}}',
+      untracked: '未跟踪的折线 · 第 {{frame}} 帧',
+      untrackedNoFrame: '未跟踪的折线',
+      orphansTitle: '孤立的编辑',
+      orphansHint:
+        '视频重新跟踪后，这些已保存的轨迹失去了所属的微管。请将它们关联到当前打开的微管，或将其删除。它们不会被导出。',
+      orphanSummary: '{{channel}} · 轨迹：{{count}} · 起始帧 {{frame}}',
+      orphanSummaryFrameDeleted: '{{channel}} · 轨迹：{{count}} · 起始帧已删除',
+      attachHere: '关联到 {{label}}',
+      attachBlocked: '{{label}} 在 {{channel}} 上已有保存的轨迹',
+      attachDirty: '请先保存或撤销您的更改',
+      attachPending:
+        '视频仍在分割或跟踪中。这些轨迹可能会自行回到所属的微管。完成后即可关联；届时请重新加载此页面。',
+      delete: '删除',
+      confirmDeleteTitle: '删除这些孤立的轨迹？',
+      confirmDeleteBody: '它们将对本项目中的所有人删除。此操作无法撤销。',
+    },
+    unsaved: {
+      title: '保存轨迹更改？',
+      description:
+        '此时空图上的轨迹有未保存的更改。如果不保存就继续，这些更改将会丢失。',
+      saveAndContinue: '保存并继续',
+      discard: '放弃更改',
+    },
+    conflict: {
+      title: '其他人更改了这些轨迹',
+      body: '在您打开此时空图后，另一位用户保存了它。请重新加载以查看其版本；您在此处未保存的更改将被放弃。',
+      geometryTitle: '视频中的微管已发生变化',
+      geometryBody:
+        '加载此时空图后，视频中的微管发生了变化。请重新加载以查看当前时空图；您在此处未保存的更改将被放弃。',
+      keepEditing: '继续编辑',
+      reload: '重新加载',
+      leftBehind: '您在离开该时空图之前所做的最后一次轨迹更改未能保存。',
+      existsTitle: '此微管已有保存的轨迹',
+      existsBody:
+        '请将孤立的轨迹关联到在此通道上没有轨迹的微管，或先删除其中一组。',
+      orphanTitle: '这些孤立的轨迹已更改',
+      orphanBody:
+        '在此页面列出它们之后，有人更改或删除了它们，或者它们已回到其微管。重新加载列表以查看其当前状态；此处打开的时空图会保留其更改。',
+      orphanHoldsTrack:
+        '此微管在该通道上较早的编辑列在“孤立的编辑”中。请将其关联到此处（先撤销您的更改）或删除，然后重试。您未保存的更改仍会保留。',
+      orphanedMeanwhile:
+        '未接受：视频中已没有与这些轨迹匹配的微管，因此它们已移至“孤立的编辑”。请在那里将其关联到某个微管，或将其删除。',
+    },
+    shortcuts: {
+      categories: {
+        tools: '工具',
+        edit: '编辑',
+        view: '视图',
+        navigation: '导航',
+      },
+      select: '选择轨迹和顶点',
+      draw: '绘制轨迹：单击添加点，双击或按 Enter 完成。从所选轨迹的端点开始即可延长该轨迹',
+      split: '拆分：先单击轨迹，再单击穿过它的线段的两个端点',
+      merge: '合并：先单击一条轨迹上的点，再单击另一条',
+      deleteTrajectory: '删除选中的轨迹',
+      deleteVertex: '删除顶点',
+      insertVertex: '在选中的轨迹上插入顶点',
+      undo: '撤销',
+      redo: '重做',
+      save: '保存',
+      prevTrack: '上一根微管',
+      nextTrack: '下一根微管',
+      finishDraft: '完成正在绘制的轨迹或延长',
+      cancel: '取消绘制、合并或切割',
+      rightClickVertex: '右键单击顶点',
+      shiftClickSegment: 'Shift+单击线段',
+      deleteTool: '删除工具：单击轨迹即可删除',
+      cycleTools: '下一个工具',
+      cycleToolsBack: '上一个工具',
+      zoomIn: '放大',
+      zoomOut: '缩小',
+      fit: '适应窗口',
+      toggleTrajectories: '显示或隐藏轨迹',
+      help: '显示键盘快捷键',
+      footerNote:
+        '在时空图编辑器中、未在输入框内输入且未在展开的列表中选择时，这些快捷键可用。',
+    },
+    rail: {
+      select: '选择',
+      draw: '绘制轨迹',
+      split: '拆分',
+      merge: '合并',
+      delete: '删除轨迹',
+    },
+    sidebar: {
+      trajectories: '轨迹',
+    },
+    trajectories: {
+      hide: '隐藏轨迹',
+      show: '显示轨迹',
+      hiddenNote:
+        '轨迹已隐藏。按 {{key}} 或点击眼睛图标即可重新显示；选择工具时也会显示。在此之前，Delete 键、撤销和重做均不可用。',
+      historyHidden: '显示轨迹后即可撤销或重做',
+    },
+    display: {
+      autoHint:
+        '按此时空图设置最小值和最大值，与 ImageJ 的“自动”相同。再次点击会饱和更多像素。',
+      windowUnavailable:
+        '最小值和最大值需要时空图的原始强度，而此服务器尚未提供。亮度和对比度仍然有效。',
+      windowFailed:
+        '无法读取此时空图的原始强度，因此最小值和最大值不可用。亮度和对比度仍然有效。',
+    },
+    modeInstructions: {
+      select: {
+        select: '单击轨迹即可选中；拖动其点即可移动',
+        vertices: '按住 Shift 单击所选轨迹可添加点；右键单击点可删除',
+      },
+      draw: {
+        start: '单击放置第一个点',
+        extend: '或单击所选轨迹的端点，从该处延长它',
+        next: '单击添加点',
+        finish: '双击或按 Enter 完成；按 Esc 取消',
+      },
+      split: {
+        select: '1. 单击轨迹将其选中',
+        first: '2. 单击切割线的起点',
+        second: '3. 单击终点：轨迹将在线段与其相交处拆分',
+        cancel: '按 Esc 后退一步',
+      },
+      merge: {
+        first: '1. 单击一条轨迹上的点',
+        second:
+          '2. 单击另一条轨迹上的点：较早的轨迹保留到其点为止，较晚的从其点开始',
+        cancel: '按 Esc 取消',
+      },
+      delete: {
+        click: '单击轨迹即可删除',
+        undo: '按 Ctrl+Z 可恢复',
+      },
+    },
+    statusBar: {
+      trajectories: '轨迹：',
+      points: '点：',
+      selected: '已选：',
+      hidden: '轨迹已隐藏',
+    },
+    header: {
+      backToProject: '返回项目',
+      videoEditor: '视频编辑器',
+      previousTrack: '上一根微管',
+      nextTrack: '下一根微管',
+      previous: '上一根',
+      next: '下一根',
+      position: '第 {{current}} 根微管，共 {{total}} 根',
+      goToTrack: '跳转到微管（1–{{total}}）',
+      saved: '已保存',
+      unsaved: '有未保存的更改',
+      saving: '正在保存…',
+      readOnly: '只读：未跟踪的折线',
+      save: '保存',
+      undo: '撤销',
+      redo: '重做',
+      revert: '恢复为自动检测',
+      revertTitle: '恢复为自动检测？',
+      revertBody:
+        '这将为项目中的所有人删除此微管在此通道上已保存的轨迹，并丢弃此处未保存的更改。时空图将恢复为自动检测。',
+      redetect: '重新检测',
+      redetectTitle: '用新的自动检测替换这些轨迹？',
+      redetectBody: '此时空图上的所有轨迹都将被替换。您可以按 Ctrl+Z 撤销。',
+      redetecting: '正在检测…',
+      detection: '检测',
+      minIntensityRedetect: '仅在重新检测时生效。',
+      tools: '轨迹工具',
+      downloadMatrix: '强度 CSV',
+      downloadTracksMeasuring: '轨迹重新测量完成后即可下载',
+    },
+    page: {
+      loading: '正在加载微管…',
+      loadFailed: '无法加载此视频的微管。',
+      trackGone: '该微管已不在视频中（视频已重新跟踪）。',
+      saved: '轨迹已保存',
+      saveFailed: '保存失败。您的更改仍保留在此。',
+      transientBanner:
+        '此折线未跨帧跟踪。您可以查看其时空图，但无法保存其轨迹。',
+      pointsDropped: '已从轨迹中移除位于已删除帧上的点（帧数：{{count}}）。',
+    },
+    review: {
+      banner:
+        '自保存这些轨迹以来发生变化的帧：{{count}}。请检查它们，然后点击“接受”。保存也会将其标记为已检查。',
+      accept: '接受',
+      acceptDisabled: '请先保存或撤销您的更改',
+      acceptWaitsForImage: '请等待时空图图像更新完成',
+      accepted: '已标记为已检查',
+    },
+    refusal: {
+      min_vertices: '轨迹至少需要 2 个点。',
+      not_increasing: '每个点在时间上必须晚于前一个点。',
+      not_earlier: '延长轨迹起点时，每个点在时间上必须早于前一个点。',
+      duplicate_row: '此帧上已有一个点。',
+      outside_span: '请按住 Shift 在所选轨迹的两个点之间单击。',
+      too_many_points: '此轨迹的点数已达上限（{{max}}）。',
+      too_many_trajectories: '此时空图的轨迹数已达上限（{{max}}）。',
+      same_time_index: '无法连接同一帧上的两个点。',
+      endpoint: '无法在轨迹的端点处拆分。',
+      no_crossing: '该线段未穿过所选轨迹。请在轨迹两侧各单击一个点。',
+      not_found: '该轨迹已不存在。',
+      piece_dropped: '已移除一段少于 2 个点的片段。',
     },
   },
   segmenter: {
@@ -3109,6 +3820,50 @@ export default {
       delete: '删除多边形',
     },
   },
+  kymographProject: {
+    view: { label: '显示', frames: '帧', kymographs: '时空图' },
+    channel: '通道',
+    loading: '正在加载时空图…',
+    section: {
+      frames: '帧数：{{count}}',
+      microtubules: '微管：{{count}}',
+      microtubulesUnknown: '微管：–',
+      edited: '已编辑：{{count}}',
+      needsReview: '需要复核：{{count}}',
+      channelMissing: '此视频没有 {{channel}} 通道；显示的是 {{fallback}}。',
+      empty: '此视频没有已跟踪的微管。',
+      loadFailed: '无法加载此视频的微管。',
+      retry: '重试',
+      showMore: '显示更多（{{count}}）',
+    },
+    card: {
+      open: '在时空图编辑器中打开 {{label}}',
+      pending: '正在生成…',
+      unavailable: '无预览',
+      edited: '已编辑',
+      needsReview: '需要复核',
+    },
+  },
+  videoTracking: {
+    panelTitle: '跨帧追踪',
+    state: {
+      pending: '等待中',
+      running: '进行中',
+      failed: '失败',
+    },
+    exportsWait:
+      '导出这些视频时会等待其追踪完成，以便包含 trackId（以及微管的生长速率）。',
+    failedHint:
+      '追踪失败的视频没有 trackId（也没有微管的生长速率）。重新分割其中任意一帧即可重新追踪。',
+    doneToast: '{{name}} 的追踪已完成',
+    failedToast: '{{name}} 的追踪失败：该视频没有 trackId',
+    exportWaitStatus: '正在等待 {{videos}} 的追踪完成…',
+    exportNoticeRunning:
+      '{{videos}} 的追踪尚未完成。导出会等待其完成，以便包含 trackId（以及微管的生长速率）。',
+    exportNoticeFailed:
+      '{{videos}} 的追踪失败：这些视频导出时不含 trackId（也不含微管的生长速率）。',
+    exportFailedToast: '由于追踪失败，以下视频导出时不含 trackId：{{videos}}',
+  },
   admin: {
     navLabel: '管理',
     usersTitle: '已注册用户',
@@ -3124,6 +3879,7 @@ export default {
     cannotImpersonateAdmin: '无法以其他管理员身份登录。',
     impersonateFailed: '无法以该用户身份登录。',
     loadUsersFailed: '无法加载用户列表。',
+    moduleToggleFailed: '无法更改模块访问权限。',
     noUsersFound: '没有符合此搜索条件的用户。',
     pageOf: '第 {{page}} 页，共 {{total}} 页',
     nextPage: '下一页',

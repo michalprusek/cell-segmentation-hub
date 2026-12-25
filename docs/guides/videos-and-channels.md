@@ -112,9 +112,9 @@ Default colours follow emission wavelength: unknown → grey `#cccccc`,
 otherwise red.
 
 Channel **colours and opacities are remembered** per user, in browser storage.
-Window/level, brightness and contrast are **not** — see below. The **Smooth
-image** switch at the top of the Display card is remembered too, once per
-browser rather than per user.
+Window/level, brightness and contrast are remembered **per image**, on the
+server — see below. The **Smooth image** switch at the top of the Display card
+is remembered too, once per browser rather than per user.
 
 ---
 
@@ -149,9 +149,10 @@ selects which channel you are adjusting — defaulting to the segmentation sourc
   its slider bounds as brighter frames arrive. Scrubbing never yanks the view,
   but new extremes stay reachable.
 - A channel that fitted to a **flat frame** (an unilluminated time point) re-fits
-  once a frame with real range appears — **unless you have moved the sliders**.
-  After that the window is yours and is never auto-recovered, even if that
-  leaves the channel white.
+  once a frame with real range appears — **unless you have moved the sliders**
+  (or the window was restored from what you set last time). After that the
+  window is yours and is never auto-recovered, even if that leaves the channel
+  white.
 - Switching to a different container clears windows for channels that are not
   present, so a same-named channel of another video cannot inherit a stale
   window.
@@ -159,8 +160,34 @@ selects which channel you are adjusting — defaulting to the segmentation sourc
 The Min/Max slider range adapts to the channel's **observed peak**, not to a
 nominal bit depth — a channel that never exceeds 4095 gets a 0–4095 slider.
 
-**Window, brightness and contrast are session-only.** They survive frame scrubs
-(and brightness/contrast survive channel switches), but not a page reload.
+### Remembered per image
+
+**The Display card is remembered for each image and each user, on the server,
+with no Save step.** Leave the editor, reload the page, or come back weeks later
+on another computer, and the image opens with the Min/Max of every channel you
+adjusted, the Brightness and Contrast, and the channel the sliders were set to,
+exactly as you left them. Saving the segmentation has nothing to do with it.
+
+- **A video is one image**: all of its frames share one record, so scrubbing
+  keeps the view and the next visit opens any frame with it.
+- **Only what you set is stored.** A channel you never adjusted keeps
+  auto-fitting to its own data on every visit, as above; a restored window
+  widens the slider range if needed so its cutoffs stay reachable.
+- **Each image starts from its own settings.** Opening another image starts it
+  at 100 % / 100 % and the auto-fit, or at what you set on that image before —
+  Brightness and Contrast no longer carry over from the previous image.
+- **Reset forgets the image's record**: the next visit is the auto-fit again,
+  with the channel tab back on the segmentation source.
+- **Per user.** A collaborator on a shared project has their own settings for the
+  same image and never changes yours. An administrator acting as you sees your
+  settings but changes nothing in them.
+- Changes are written about half a second after you stop moving a slider, and
+  at once when you leave the image or the page. A change made in the moment
+  before the saved settings have loaded is kept and written together with them.
+  If the saved settings cannot be loaded at all (a network error), nothing you
+  change on that image is saved during that visit, so it cannot overwrite what
+  was stored.
+
 **Smooth image is the exception**: it is kept in browser storage, survives a
 reload and a move to another video, and **Reset** leaves it alone — it is a
 preference about how you like pixels drawn, not an adjustment to one image.
@@ -195,6 +222,10 @@ frame:
 | --------------------------- | --------------------- |
 | <kbd>←</kbd> / <kbd>→</kbd> | Previous / next frame |
 | <kbd>Space</kbd>            | Play / pause          |
+
+While a slider, a drop-down or the edge of the sidebar has the focus, the arrows
+move that control instead of the video. A drop-down keeps <kbd>Space</kbd> and
+the letters as well; click into the image to give the keys back to the editor.
 
 **Playback is a fixed 10 fps and stops at the last frame** rather than looping.
 There is no frame-rate control.
@@ -254,6 +285,173 @@ shifts, so a run can be audited later.
 
 ---
 
+## Flat-field correction (uneven illumination)
+
+**Microtubule projects only, videos and stacks only.** The same upload dialog
+has a switch, **"Correct uneven illumination (flat field)"**, off by default.
+
+### Why it exists
+
+A TIRF field is not lit evenly. On the InSol (fluorescent solution) images of
+real sessions, once the camera offset is subtracted, the corners receive 0.60
+to 0.69 of the centre's light, and the brightest point sits slightly
+off-centre. The same microtubule therefore reads up to about 40 % dimmer in a
+corner than in the centre. Background subtraction removes the camera offset, not
+this fall-off.
+
+### Why it needs a reference image
+
+The movie cannot correct itself. A raw TIRF frame is about 90 % camera offset
+(a median around 114 counts over an offset around 109), so it **looks flat**
+even when the illumination is not: the fall-off lives in the few counts above
+the offset. A uniform fluorescent solution, imaged with the same objective,
+laser and settings, shows the illumination directly. Its shape correlated 0.95
+to 0.97 with the TIRF fall-off and changed by about 1.3 % between sessions.
+
+### How to use it
+
+1. Turn the switch on. A file picker appears.
+2. Choose **one solution image per fluorescent channel**, as `.nd2` or `.tif`
+   (at most 8 files, each under 1 GB; a larger one is stopped while it
+   uploads). Several fields of one solution in one file are better than one:
+   they are combined by a per-pixel median, so dust or a bubble in one field
+   drops out. A `.tif` with one channel should carry its laser line in its
+   name (`InSol 488.tif`), see the rules below.
+3. Upload. While the switch is on and no reference is chosen, the upload
+   buttons wait. With the switch off, files chosen earlier are not sent.
+
+Each fluorescent channel of the movie is matched to **one** reference channel.
+A channel's laser line is the excitation an `.nd2` file stores for it, for
+the movie's channels and the references' alike, because the microscope wrote
+it; and the laser line its name carries as its own three-digit token, read as
+the Assays module reads it (`Cy5_500ms` and `pll338 500x` name no laser line).
+For a reference file with a single channel that names no line, the file name
+gives it, but only a laser line standing alone (`InSol 488.tif`; a date such
+as `20260619` or a `pll445` gives none). When a name and the stored
+excitation are more than 15 nm apart (the tolerance Assays uses for the same
+check), nothing is guessed: that channel, or a reference channel whose name or
+stored line is the channel's, is refused (`lineConflict`). A channel named
+after its dye and stored with the laser that excites it (`647_OPTO_SR`, stored
+640) is not a conflict, and it takes a reference named either 647 or 640.
+When both sides store their excitation, the stored lasers decide: 640 and 647
+(or 561 and 568) are two lines, whatever the names say. Then, in this order:
+
+1. the laser line: `TIRF_488` takes the reference channel whose line is 488.
+   Of several reference channels of one line, a channel named as a solution
+   (`488 InSol`, `solution`, or the only channel of a file so named) is taken
+   before the others, so a reference recorded as a whole well (IRM,
+   `488 InSol` and the sample in `TIRF 488`) gives its solution, never its
+   sample; otherwise the one recorded as the same channel (the same channel
+   name in the same `.nd2` optical configuration) is taken when exactly one
+   is;
+2. the emission wavelength in the files' metadata, within 5 nm, **only when
+   neither side knows its laser line** (a file can record one emission for
+   several lines, through a multi-band filter);
+3. one reference channel in total and one channel to correct, **only when
+   neither of them knows a laser line or a wavelength**.
+
+Two candidates at the rule that decides leave the channel uncorrected
+(`ambiguous`); the card then asks for a single solution image of that line.
+A reference of another laser line or wavelength is never used,
+however few files there are (`otherLine`): a 561 solution does not describe
+the 488 illumination. When only one side knows its line (the movie says 488,
+the reference file says nothing, in its names or its metadata), the two cannot
+be checked against each other and the channel stays uncorrected, even when
+their emissions agree; renaming the reference after its line fixes it.
+
+**IRM is never corrected**, and neither are channels added after upload or
+still images. A channel is IRM when its name says so, and also when its
+`.nd2` file records it on the IRM light path, whatever it is called: some
+files name their IRM channel after a laser (`TIRF 488 AD` in the IRM
+configuration), and such a channel is skipped with `irmChannel`. An IRM or
+transmitted-light channel inside a reference file (on the IRM light path,
+named IRM, BF, DIC or TL, or with emission 0) is never taken as a reference
+either, whatever laser line it stores or names. A light path the file does
+not record (a `.tif`) is unknown and refuses nothing. Only a movie uploaded as
+`.nd2` or `.tif` can be corrected: the frames of an `.mp4` or `.avi` are
+encoded, not the camera's counts.
+
+### What happens at upload
+
+The reference is fitted once, after drift correction: a degree-4 polynomial
+surface F with mean 1 over the frame. The camera offset D is estimated from the
+movie's own frames of that channel (the darkest 0.1 % of their 4×4 block means;
+over single pixels the noise would put it about 12 counts low), never from the
+reference, whose darkest pixels are offset plus signal. The profile is stored in
+`flat_field.json` next to the original; the reference file itself is not kept.
+A multi-position ND2 gets one profile for all its positions (one camera, one
+illumination).
+
+The fit is refused rather than trusted when the reference cannot carry it:
+
+- **Too dim for the offset.** An error of δ counts in D changes F most where
+  the field is dimmest. A field of the reference is used only when that change
+  stays within 2 %:
+
+  ```
+  e = δ (1 − f_min) / (f_min (s − δ)) ≤ 2 %
+  ```
+
+  with `f_min` the dimmest point of F (F has mean 1), `s` the field's signal
+  above D, and δ the largest of 5 counts, the movie's own background at the
+  dimmest point (a background lifts the darkest blocks above D) and 3.09 times
+  the noise of the movie's 4×4 block means (noise pulls their 0.1 % floor below
+  D, by up to that much). On the production camera the noise term is about 4
+  counts and never decides; on a camera with 16 counts of pixel noise it is
+  about 12, and a reference that would otherwise pass with F 2.5 % off is
+  refused. Dimmer
+  fields are left out first; the reference is refused only when none is left.
+  On five real sessions the movie's background made δ 6.5-6.9 counts, and with
+  the measured fall-off (dimmest point 0.63 of the mean) a field needed 201-211
+  counts above D. Their median field was 92-230 counts above D and the
+  brightest 503-3505, so each session's profile came from its 32-67 brightest
+  of 128 fields, and a single file of four of those fields was bright enough in
+  60 of 160 cases. Record the reference so that its fields reach about 200
+  counts or more above the camera offset (a longer exposure or more laser
+  power, short of saturation).
+- **Recorded with another camera setting.** D must lie below the reference's
+  own darkest pixels.
+- **Not smooth.** A bubble, an edge of the chamber or debris that is in every
+  field bends the polynomial towards it and makes F wrong far away. The fit
+  must miss the reference by at most 1.5 %, as the RMS over 32 px blocks of
+  `(reference − fit) / fit`. On the five sessions a profile read 0.46-0.64 %
+  and a single four-field file at most 1.35 %; two files with a local
+  structure read 2.8 % and 3.2 % and were refused.
+- **Saturated.** A field with pixels at the camera's ceiling is left out (its
+  brightest part is cut off flat); a reference with nothing else is refused.
+
+The upload card then says what happened: one line naming the channels that will
+be corrected, and an amber line for each channel that will not, with the
+reason (no reference matches it, more than one does and a single solution
+image of its line should be uploaded, the only one is of
+another laser line, the movie records the channel on the IRM light path, a
+channel name and the laser line its file stores disagree, the reference could
+not be read, has another frame size,
+holds no raw camera counts, is too dim for its offset, is not smooth, is
+saturated, was recorded with another camera setting, or gives no usable
+profile). An ND2 reference recorded **more than 12 hours** before or after the
+movie is used, with an amber note: the lamp, the alignment or the objective may
+have changed in between. A card with such a warning stays open until you close
+it. **A failed fit never fails the upload**: the movie is stored and that
+channel is simply exported uncorrected.
+
+### What is corrected, and what is not
+
+Only background-subtracted readouts are divided by F, pixel by pixel, at the
+pixel's position on the camera (registration and drift shifts undone):
+
+- `signalMinusBackground` of the microtubule metrics export;
+- `intensity_minus_background` of the kymograph trajectories and segments.
+
+Every row names the profile in a provenance column (`flatFieldProfile`,
+`flat_field_profile`): `<reference file>:<reference channel>:<profile id>`,
+blank when uncorrected. The raw columns, the backgrounds, the displayed frames,
+the frame PNGs and the segmentation input are never changed. A corrected value
+is still in camera counts: what the microtubule would read at the field's
+average illumination.
+
+---
+
 ## Add channel
 
 **Microtubule projects only.** Select frames in the project gallery and click
@@ -286,6 +484,20 @@ added, unshifted.
 > optimisation detail you can ignore: one production container of 299 frames
 > produced 30 498 polylines resolving to exactly 102 tracks — the same detection
 > set counted 299 times — at a cost that overran the tracker's timeout.
+>
+> **Edits are shared the same way.** When the video's segmentation source is
+> a static channel, saving a frame it covers also copies that frame's annotation
+> to the other frames it covers: a polyline drawn, moved, sliced or erased on one
+> of them changes on the others too, because they show one picture. What decides
+> this is the channel marked as the source (see
+> [Which channel gets segmented](#which-channel-gets-segmented)), not the channel
+> picked for one Segment batch.
+>
+> The copy is best effort; the save succeeds without it. A frame whose alignment
+> shift is unknown is left alone rather than guessed, and when the saved frame's
+> own shift is unknown nothing is copied. A database failure part-way through
+> stops the copy: the frames already written keep the new annotation, the rest
+> keep the old one, and the server logs how many were written.
 
 ---
 
@@ -323,6 +535,13 @@ frames of a container reach a final state. It is fire-and-forget: an ML timeout
 is logged and produces no assignments, and a partial write-back can leave a
 container half-tracked. If some frames have track colours and others do not, the
 tracker needs re-running — it is not a model failure.
+
+Every tracking run assigns new trackIds, and a re-track can repeat itself
+later, also without any action of yours (see
+[Microtubule projects → When the segmentation changes](project-types/microtubules.md#when-the-segmentation-changes)).
+Saved kymograph edits are re-attached by geometry each time. Once a video has
+tracked microtubules, the project page offers a **Kymographs view** and the
+video editor a **Kymographs** button that opens the kymograph editor.
 
 ## Related
 

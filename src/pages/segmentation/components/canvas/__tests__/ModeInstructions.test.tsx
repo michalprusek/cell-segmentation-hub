@@ -376,13 +376,16 @@ describe('ModeInstructions', () => {
   });
 
   describe('DeletePolygon mode', () => {
-    it('shows "Click on a polygon to delete it" instruction', () => {
+    it('explains the scribble and how to cancel it', () => {
       render(
         <ModeInstructions {...defaultProps} editMode={EditMode.DeletePolygon} />
       );
       expect(
-        screen.getByText('Click on a polygon to delete it')
+        screen.getByText(
+          'Click or draw over shapes — everything the stroke touches is deleted when you release'
+        )
       ).toBeInTheDocument();
+      expect(screen.getByText('Esc cancels the stroke')).toBeInTheDocument();
     });
 
     it('title is "Delete Polygon Mode"', () => {
@@ -397,6 +400,24 @@ describe('ModeInstructions', () => {
         <ModeInstructions {...defaultProps} editMode={EditMode.DeletePolygon} />
       );
       expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    });
+  });
+
+  describe('ErasePolyline mode', () => {
+    it('explains the eraser, its radius and how to cancel a stroke', () => {
+      render(
+        <ModeInstructions {...defaultProps} editMode={EditMode.ErasePolyline} />
+      );
+      expect(screen.getByText('Eraser Mode')).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          'Drag over microtubules — the part under the eraser is removed; erasing through the middle splits one in two'
+        )
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText('Radius: the slider in the top bar, or [ and ]')
+      ).toBeInTheDocument();
+      expect(screen.getByText('Esc cancels the stroke')).toBeInTheDocument();
     });
   });
 

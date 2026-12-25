@@ -145,19 +145,25 @@ describe('projects', () => {
     expect(mockAxiosInstance.get).toHaveBeenCalledWith('/projects/proj-1');
   });
 
-  it('createProject — converts name→title', async () => {
+  it('createProject — converts name→title and sends the chosen type', async () => {
     mockAxiosInstance.post.mockResolvedValue(
       ok({ ...baseProjectRaw, id: '3', title: 'New Project' })
     );
 
-    const result = await c().createProject({
+    // Typed call, not `c()`: the type is a required argument now, and an
+    // `any` would let a caller without one compile.
+    const result = await apiClient.createProject({
       name: 'New Project',
       description: 'A new test project',
+      type: 'wound',
     });
 
+    // The server refuses a create without `type` (400). Every test above this
+    // layer mocks `createProject`, so this is the one that sees the body.
     expect(mockAxiosInstance.post).toHaveBeenCalledWith('/projects', {
       title: 'New Project',
       description: 'A new test project',
+      type: 'wound',
     });
     expect(result).toMatchObject({ id: '3', name: 'New Project' });
   });
@@ -567,6 +573,26 @@ describe('images', () => {
     );
   });
 
+  it('getDisplaySettings — GET /images/:id/display-settings, unwrapped, signal forwarded', async () => {
+    const payload = { settings: { v: 1 }, updatedAt: '2026-12-07T10:00:00Z' };
+    mockAxiosInstance.get.mockResolvedValue(ok(payload));
+    const signal = new AbortController().signal;
+
+    await expect(c().getDisplaySettings('img-1', signal)).resolves.toEqual(
+      payload
+    );
+    expect(mockAxiosInstance.get).toHaveBeenCalledWith(
+      '/images/img-1/display-settings',
+      { signal }
+    );
+  });
+
+  it('displaySettingsUrl — absolute, for a keepalive fetch outside axios', () => {
+    expect(c().displaySettingsUrl('img-1')).toBe(
+      'http://localhost:3001/api/images/img-1/display-settings'
+    );
+  });
+
   it('uploadImages — reports progress via onUploadProgress', async () => {
     const progressCallback = vi.fn();
     mockAxiosInstance.post.mockImplementation((_url, _data, config) => {
@@ -648,6 +674,56 @@ describe('images', () => {
       signal?: AbortSignal;
     };
     expect(cfg?.signal).toBe(controller.signal);
+  });
+
+  it('uploadVideo — sends the flat-field flag and every reference', async () => {
+    mockAxiosInstance.post.mockResolvedValue({
+      data: { data: { videoContainerId: 'v', frameCount: 1, channels: [] } },
+    });
+    const file = new File([new Blob(['x'])], 'v.nd2');
+    const refs = [
+      new File([new Blob(['a'])], 'insol_488.nd2'),
+      new File([new Blob(['b'])], 'insol_561.tif'),
+    ];
+
+    // The calls, not `getAll`: the test setup's FormData polyfill keeps only
+    // the last value of a key, where a browser's keeps every one.
+    const append = vi.spyOn(FormData.prototype, 'append');
+    try {
+      await c()
+        .uploadVideo('p1', file, undefined, true, undefined, refs)
+        .catch(() => {});
+
+      const sent = append.mock.calls.map(([key, value]) => [
+        key,
+        value instanceof File ? value.name : value,
+      ]);
+      expect(sent).toEqual([
+        ['video', 'v.nd2'],
+        ['registerChannels', 'true'],
+        ['flatField', 'true'],
+        ['flatFieldReference', 'insol_488.nd2'],
+        ['flatFieldReference', 'insol_561.tif'],
+      ]);
+    } finally {
+      append.mockRestore();
+    }
+  });
+
+  it('uploadVideo — sends no flat-field field without references', async () => {
+    mockAxiosInstance.post.mockResolvedValue({
+      data: { data: { videoContainerId: 'v', frameCount: 1, channels: [] } },
+    });
+    const file = new File([new Blob(['x'])], 'v.nd2');
+
+    for (const refs of [undefined, []]) {
+      await c()
+        .uploadVideo('p1', file, undefined, true, undefined, refs)
+        .catch(() => {});
+      const body = mockAxiosInstance.post.mock.calls.at(-1)?.[1] as FormData;
+      expect(body.has('flatField')).toBe(false);
+      expect(body.has('flatFieldReference')).toBe(false);
+    }
   });
 
   it('uploadVideo — leaves config.signal undefined without a signal', async () => {
@@ -782,6 +858,86 @@ describe('segmentation', () => {
       '/segmentation/images/image1/results',
       { polygons: inputPolygons }
     );
+  });
+
+  it('updateSegmentationResults — sends expectedUpdatedAt and forwards the signal', async () => {
+    mockAxiosInstance.put.mockResolvedValue(ok({ polygons: [] }));
+    const signal = new AbortController().signal;
+
+    await c().updateSegmentationResults('image1', [], undefined, undefined, {
+      signal,
+      expectedUpdatedAt: '2026-11-30T10:00:00.000Z',
+    });
+    expect(mockAxiosInstance.put).toHaveBeenCalledWith(
+      '/segmentation/images/image1/results',
+      { polygons: [], expectedUpdatedAt: '2026-11-30T10:00:00.000Z' },
+      { signal }
+    );
+  });
+
+  it('updateSegmentationResults — passes the propagated frame ids through', async () => {
+    mockAxiosInstance.put.mockResolvedValue(
+      ok({ polygons: [], propagated: { frameIds: ['f2', 'f3'] } })
+    );
+    const res = await c().updateSegmentationResults('image1', []);
+    expect(res.propagated).toEqual({ frameIds: ['f2', 'f3'] });
+  });
+
+  it('updateSegmentationResults — sends a null expectedUpdatedAt as null', async () => {
+    mockAxiosInstance.put.mockResolvedValue(ok({ polygons: [] }));
+    await c().updateSegmentationResults('image1', [], undefined, undefined, {
+      expectedUpdatedAt: null,
+    });
+    expect(mockAxiosInstance.put.mock.calls[0][1]).toEqual({
+      polygons: [],
+      expectedUpdatedAt: null,
+    });
+  });
+
+  it('deleteTrack — asks about the watched frame and returns its versions', async () => {
+    const watchedFrame = {
+      imageId: 'img-5',
+      before: '2026-11-30T10:00:00.000Z',
+      after: '2026-11-30T10:00:09.000Z',
+    };
+    mockAxiosInstance.delete.mockResolvedValue(
+      ok({ framesAffected: 3, watchedFrame })
+    );
+    const res = await c().deleteTrack('vid-1', 'mt_a', 'img-5');
+    expect(mockAxiosInstance.delete).toHaveBeenCalledWith(
+      '/segmentation/videos/vid-1/tracks/mt_a?watch=img-5'
+    );
+    expect(res).toEqual({ framesAffected: 3, watchedFrame });
+  });
+
+  it('setTrackType — sends watchImageId and returns watchedFrame', async () => {
+    const watchedFrame = {
+      imageId: 'img-5',
+      before: '2026-11-30T10:00:00.000Z',
+      after: '2026-11-30T10:00:09.000Z',
+    };
+    mockAxiosInstance.patch.mockResolvedValue(
+      ok({ framesAffected: 2, watchedFrame })
+    );
+    const res = await c().setTrackType('vid-1', ['mt_a'], 'x', 'img-5');
+    expect(mockAxiosInstance.patch).toHaveBeenCalledWith(
+      '/segmentation/videos/vid-1/tracks/type',
+      { trackIds: ['mt_a'], mtType: 'x', watchImageId: 'img-5' }
+    );
+    expect(res.watchedFrame).toEqual(watchedFrame);
+  });
+
+  it('deleteTrackFromFrame — returns the frame version report', async () => {
+    const watchedFrame = {
+      imageId: 'img-5',
+      before: '2026-11-30T10:00:00.000Z',
+      after: '2026-11-30T10:00:09.000Z',
+    };
+    mockAxiosInstance.delete.mockResolvedValue(
+      ok({ removed: 1, watchedFrame })
+    );
+    const res = await c().deleteTrackFromFrame('img-5', 'mt_a');
+    expect(res).toEqual({ removed: 1, watchedFrame });
   });
 
   it('updateSegmentationResults — omits non-positive dimensions', async () => {
@@ -1200,6 +1356,90 @@ describe('segmentation', () => {
       mockAxiosInstance.post.mockResolvedValue(ok({ results: [entry] }));
       await expect(
         c().propagateTracksForward('vid-1', 4, [bentLine])
+      ).rejects.toThrow('does not match');
+    }
+  );
+
+  const copied = {
+    targetId: 'img-a',
+    outcome: 'changed',
+    imageIds: ['img-a'],
+    skippedFrames: 0,
+    skippedOriginals: 0,
+  };
+  const busy = {
+    targetId: 'vid-b',
+    outcome: 'busy',
+    imageIds: [],
+    skippedFrames: 2,
+    skippedOriginals: 1,
+  };
+  const toCopy = {
+    key: 'mt_1',
+    name: null,
+    mtType: 'label-1',
+    points: bentLine.points,
+  };
+
+  it('propagateTracksToImages — posts the targets and polylines, answers one result per target', async () => {
+    mockAxiosInstance.post.mockResolvedValue(
+      ok({ targets: [{ ...copied, extra: 1 }, busy] })
+    );
+    const result = await c().propagateTracksToImages(
+      'src',
+      ['img-a', 'vid-b'],
+      [toCopy],
+      ['vid-b']
+    );
+    expect(mockAxiosInstance.post.mock.calls).toEqual([
+      [
+        '/segmentation/images/src/tracks/propagate-to-images',
+        {
+          targetIds: ['img-a', 'vid-b'],
+          polylines: [toCopy],
+          emptyTargetIds: ['vid-b'],
+        },
+      ],
+    ]);
+    expect(result).toEqual([copied, busy]);
+  });
+
+  // The server answers each target once, under its stored (lower-case) id.
+  it('propagateTracksToImages — takes the answer to a target named twice, or in capitals', async () => {
+    mockAxiosInstance.post.mockResolvedValue(ok({ targets: [copied] }));
+    const ask = (ids: string[]) =>
+      c().propagateTracksToImages('src', ids, [toCopy]);
+    expect(await ask(['img-a', 'img-a'])).toEqual([copied]);
+    expect(await ask(['IMG-A'])).toEqual([copied]);
+  });
+
+  it.each<[string, unknown]>([
+    ['nothing', undefined],
+    ['fewer results than targets', [copied]],
+    ['more results than targets', [copied, busy, busy]],
+    ['one target answered twice', [copied, copied]],
+    ['a target that was not asked for', [copied, { ...busy, targetId: 'x' }]],
+    ['an outcome it does not know', [copied, { ...busy, outcome: 'done' }]],
+    ['no written ids', [copied, { ...busy, imageIds: undefined }]],
+    ['ids that are no strings', [copied, { ...busy, imageIds: [null] }]],
+    ['no count', [copied, { ...busy, skippedFrames: undefined }]],
+    ['a negative count', [copied, { ...busy, skippedFrames: -1 }]],
+    [
+      'a count that is no integer',
+      [copied, { ...busy, skippedOriginals: 0.5 }],
+    ],
+    ['a null entry', [copied, null]],
+    ['"changed" without a row', [{ ...copied, imageIds: [] }, busy]],
+    [
+      '"unchanged" without a row',
+      [{ ...copied, outcome: 'unchanged', imageIds: [] }, busy],
+    ],
+  ])(
+    'propagateTracksToImages — %s in the reply is an error, not "done"',
+    async (_n, targets) => {
+      mockAxiosInstance.post.mockResolvedValue(ok({ targets }));
+      await expect(
+        c().propagateTracksToImages('src', ['img-a', 'vid-b'], [toCopy])
       ).rejects.toThrow('does not match');
     }
   );
@@ -1622,6 +1862,45 @@ describe('user profile', () => {
 
     const result = await c().getUserStorageStats();
     expect(result.totalImages).toBe(5);
+    expect(mockAxiosInstance.get).toHaveBeenCalledWith('/auth/storage-stats', {
+      signal: undefined,
+    });
+  });
+
+  // The dashboard aborts this request when it unmounts; the signal has to
+  // reach axios, not stop at the component.
+  it('getUserStorageStats — forwards the abort signal to axios', async () => {
+    mockAxiosInstance.get.mockResolvedValue(ok({ totalImages: 0 }));
+    const ctrl = new AbortController();
+
+    await c().getUserStorageStats({ signal: ctrl.signal });
+    expect(mockAxiosInstance.get).toHaveBeenCalledWith('/auth/storage-stats', {
+      signal: ctrl.signal,
+    });
+  });
+
+  it('getDashboardStats — GET /users/dashboard-stats with since as an ISO instant and the signal', async () => {
+    const stats = {
+      projectCount: 361,
+      imageCount: 2648,
+      processedImageCount: 2611,
+      uploadedSinceCount: 0,
+    };
+    mockAxiosInstance.get.mockResolvedValue(ok(stats));
+    const ctrl = new AbortController();
+
+    const result = await c().getDashboardStats(
+      new Date('2026-12-02T23:00:00.000Z'),
+      { signal: ctrl.signal }
+    );
+    // The envelope `{ success, data }` is unwrapped to the four totals.
+    expect(result).toEqual(stats);
+    // The backend's zod schema takes an ISO 8601 instant; toISOString() is
+    // what it parses back to the same instant.
+    expect(mockAxiosInstance.get).toHaveBeenCalledWith(
+      '/users/dashboard-stats',
+      { params: { since: '2026-12-02T23:00:00.000Z' }, signal: ctrl.signal }
+    );
   });
 
   it('deleteAccount — propagates a DELETE error and still calls the endpoint', async () => {
@@ -1635,5 +1914,43 @@ describe('user profile', () => {
     expect(mockAxiosInstance.delete).toHaveBeenCalledWith('/auth/profile', {
       data: confirmation,
     });
+  });
+});
+
+describe('video tracking', () => {
+  it('reads the list and leaves out rows that are not well formed', async () => {
+    const good = {
+      containerId: 'c1',
+      name: 'film.nd2',
+      state: 'running',
+      updatedAt: '2026-12-19T08:00:00.000Z',
+    };
+    mockAxiosInstance.get.mockResolvedValueOnce(
+      ok({
+        videos: [
+          good,
+          { ...good, containerId: 'c2', state: 'failed' },
+          null,
+          { ...good, containerId: 3 },
+          { ...good, name: undefined },
+          { ...good, state: 'done' },
+        ],
+      })
+    );
+
+    const videos = await apiClient.getVideoTracking('p1');
+
+    expect(mockAxiosInstance.get).toHaveBeenCalledWith(
+      '/projects/p1/video-tracking'
+    );
+    expect(videos.map(v => [v.containerId, v.state])).toEqual([
+      ['c1', 'running'],
+      ['c2', 'failed'],
+    ]);
+  });
+
+  it('reads an answer without a list as no videos', async () => {
+    mockAxiosInstance.get.mockResolvedValueOnce(ok({}));
+    await expect(apiClient.getVideoTracking('p1')).resolves.toEqual([]);
   });
 });
