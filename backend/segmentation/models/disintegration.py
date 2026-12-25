@@ -270,14 +270,16 @@ class DisintegrationModel:
             # these are summed in the listed order and divided by the count,
             # and the argmax picks the class (a tie goes to the lower index).
             # The forward passes run one after another, so the activation
-            # peak is one network's.
+            # peak is one network's; the score maps of a finished network are
+            # freed before the next one runs, only the running sum stays.
             scores = None
             with torch.no_grad():
                 for net in self._nets:
                     with amp():
                         logits = net(x).float()
                     prob = torch.softmax(logits, dim=1)
-                    scores = prob if scores is None else scores + prob
+                    scores = prob if scores is None else scores.add_(prob)
+                    del logits, prob
                 scores = scores / len(self._nets)
         mask = scores.argmax(dim=1)[0].to("cpu").numpy().astype(np.uint8)
         return mask[:h, :w]

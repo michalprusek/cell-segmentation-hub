@@ -603,19 +603,7 @@ class ModelLoader:
         
         weights_full_path = self.base_path / weights_path
         
-        # The files this load reads. SPHEROID_DISINTEGRATION_CHECKPOINTS, when
-        # set, lists other checkpoints for the disintegration model (file names
-        # inside weights/, averaged softmax then argmax), and the stock file is
-        # then not needed. Unset or empty, the list is [weights_full_path] and
-        # the model is the one network it always was. A missing file fails the
-        # load: no silent fall-back to a different model.
-        weight_files = [weights_full_path]
-        if model_name == 'spheroid_disintegration' and DisintegrationModel is not None:
-            weight_files = _resolve_disintegration_checkpoints(
-                os.environ.get(_DISINTEGRATION_CHECKPOINTS_ENV),
-                self.base_path / 'weights',
-                weights_full_path,
-            )
+        weight_files = self._weight_files(model_name, weights_full_path)
         for path in weight_files:
             if not path.exists():
                 raise FileNotFoundError(f"Model weights not found: {path}")
@@ -2932,6 +2920,29 @@ class ModelLoader:
             self.release_model(model_name)
 
     
+    def _weight_files(self, model_name: str, stock: Path) -> List[Path]:
+        """The files a load of ``model_name`` reads: ``stock``, unless
+        SPHEROID_DISINTEGRATION_CHECKPOINTS lists others for the disintegration
+        model (file names inside weights/, averaged softmax then argmax). The
+        stock file is then not needed. Unset or empty, the model is the one
+        network it always was. A listed file that is missing raises: no silent
+        fall-back to a different model."""
+        if model_name != 'spheroid_disintegration' or DisintegrationModel is None:
+            return [stock]
+        return _resolve_disintegration_checkpoints(
+            os.environ.get(_DISINTEGRATION_CHECKPOINTS_ENV),
+            self.base_path / 'weights',
+            stock,
+        )
+
+    def _has_weights(self, model_name: str, weights_path: str) -> bool:
+        """True when every file a load would read is there."""
+        try:
+            files = self._weight_files(model_name, self.base_path / weights_path)
+        except (FileNotFoundError, ValueError):
+            return False
+        return all(f.exists() for f in files)
+
     def get_model_info(self) -> Dict[str, Dict[str, Any]]:
         """Get information about all available models including batch configuration"""
         info = {}
@@ -2939,8 +2950,8 @@ class ModelLoader:
             info[name] = {
                 "name": name,
                 "description": f"{name.upper()} model for spheroid segmentation",
-                "has_pretrained": (self.base_path / config['pretrained_path']).exists(),
-                "has_finetuned": (self.base_path / config['finetuned_path']).exists(),
+                "has_pretrained": self._has_weights(name, config['pretrained_path']),
+                "has_finetuned": self._has_weights(name, config['finetuned_path']),
                 "recommended_threshold": 0.5,
                 "optimal_batch_size": self.get_optimal_batch_size(name),
                 "max_safe_batch_size": self.get_max_safe_batch_size(name),

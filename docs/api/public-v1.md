@@ -312,7 +312,11 @@ warning with the range used. (Before 2026-10-06 these models received a
 - **`part`** / **`instance`** appear for sperm: each centerline is one part
   (`head`, `midpiece`, `tail`) of the cell named by `instance`.
 - **`metrics`** appears for `spheroid_disintegration` (the Disintegration
-  Index and related values).
+  Index and related values). `unvalidated_regime` is 1 when the outside-core
+  fraction `index_B` is below 0.61: there the value screens for gross
+  disintegration and is not a ranking. Results made before 2026-12-26 used
+  another range (0.08 to 0.47) and a second field, `below_validated_regime`,
+  which is gone.
 - **`parameters`** are what the model actually ran with — empty for a model
   that reads none.
 

@@ -305,3 +305,22 @@ def test_unset_without_the_stock_file_fails(tmp_path, monkeypatch):
 def test_a_missing_listed_file_does_not_fall_back_to_the_stock_file(tmp_path, monkeypatch):
     with pytest.raises(FileNotFoundError, match="nope.pth"):
         _load_with(tmp_path, monkeypatch, [_STOCK, "a.pth"], "a.pth,nope.pth")
+
+
+def test_model_info_reports_the_configured_files_not_the_stock_one(tmp_path, monkeypatch):
+    monkeypatch.setattr(_ml, "DisintegrationModel", _RecordingModel)
+    weights = tmp_path / "weights"
+    weights.mkdir()
+    (weights / _STOCK).write_bytes(b"x")
+    (weights / "a.pth").write_bytes(b"x")
+    loader = ModelLoader(base_path=str(tmp_path))
+    has = lambda: loader.get_model_info()["spheroid_disintegration"]["has_pretrained"]  # noqa: E731
+    monkeypatch.delenv("SPHEROID_DISINTEGRATION_CHECKPOINTS", raising=False)
+    assert has() is True
+    monkeypatch.setenv("SPHEROID_DISINTEGRATION_CHECKPOINTS", "a.pth,nope.pth")
+    assert has() is False
+    (weights / _STOCK).unlink()
+    monkeypatch.setenv("SPHEROID_DISINTEGRATION_CHECKPOINTS", "a.pth")
+    assert has() is True
+    monkeypatch.delenv("SPHEROID_DISINTEGRATION_CHECKPOINTS")
+    assert has() is False

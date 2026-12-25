@@ -1219,11 +1219,12 @@ anchor; inspect the image. The flag does not change DI.
 screens for gross disintegration and is not a ranking: an intact spheroid, one
 held compact and one that has begun to disperse can all read low, and the
 model has not been shown to order them the way an expert would. At and above
-0.61 the flag is 0: there the model ranked spheroids much as the expert did in
-four of the five batches of the paper's dataset. The value itself is computed
-the same way either way. (Until December 2026 the export had two flags here, an
-unvalidated range and a below-floor flag; they are now this one. Until October
-2026 the flags keyed on \`[0.15, 0.30)\` and on DI < 0.6.)
+0.61 the flag is 0. Among the spheroids of the paper's dataset whose expert mask
+reads 0.61 or more, the model, trained without the batch it was tested on,
+ordered them much as the expert did in four of the five batches. The value
+itself is computed the same way either way. (Until December 2026 the export had
+two flags here, an unvalidated range and a below-floor flag; they are now this
+one. Until October 2026 the flags keyed on \`[0.15, 0.30)\` and on DI < 0.6.)
 
 ## Pixel size, resampling and the input-scale warning
 
