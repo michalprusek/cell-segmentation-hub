@@ -603,8 +603,22 @@ class ModelLoader:
         
         weights_full_path = self.base_path / weights_path
         
-        if not weights_full_path.exists():
-            raise FileNotFoundError(f"Model weights not found: {weights_full_path}")
+        # The files this load reads. SPHEROID_DISINTEGRATION_CHECKPOINTS, when
+        # set, lists other checkpoints for the disintegration model (file names
+        # inside weights/, averaged softmax then argmax), and the stock file is
+        # then not needed. Unset or empty, the list is [weights_full_path] and
+        # the model is the one network it always was. A missing file fails the
+        # load: no silent fall-back to a different model.
+        weight_files = [weights_full_path]
+        if model_name == 'spheroid_disintegration' and DisintegrationModel is not None:
+            weight_files = _resolve_disintegration_checkpoints(
+                os.environ.get(_DISINTEGRATION_CHECKPOINTS_ENV),
+                self.base_path / 'weights',
+                weights_full_path,
+            )
+        for path in weight_files:
+            if not path.exists():
+                raise FileNotFoundError(f"Model weights not found: {path}")
         
         # Initialize model
         try:
@@ -637,26 +651,15 @@ class ModelLoader:
                         f"Disintegration model architecture not available: "
                         f"{_disintegration_import_error}"
                     )
-                # SPHEROID_DISINTEGRATION_CHECKPOINTS, when set, lists the
-                # checkpoints of an ensemble (file names inside weights/,
-                # averaged softmax then argmax). Unset or empty, the list is
-                # [weights_full_path] and the model is the one network it
-                # always was. A listed file that is missing fails the load:
-                # no silent fall-back to a different model.
-                checkpoints = _resolve_disintegration_checkpoints(
-                    os.environ.get(_DISINTEGRATION_CHECKPOINTS_ENV),
-                    self.base_path / 'weights',
-                    weights_full_path,
-                )
                 model = DisintegrationModel()
-                if len(checkpoints) == 1:
-                    model.load_weights(str(checkpoints[0]), self.device)
+                if len(weight_files) == 1:
+                    model.load_weights(str(weight_files[0]), self.device)
                 else:
-                    model.load_weights([str(c) for c in checkpoints], self.device)
+                    model.load_weights([str(f) for f in weight_files], self.device)
                 self.loaded_models[model_name] = model
                 logger.info(
                     "Successfully loaded disintegration model from: %s",
-                    ", ".join(str(c) for c in checkpoints),
+                    ", ".join(str(f) for f in weight_files),
                 )
                 return model
             elif model_name == 'segformer':

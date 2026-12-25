@@ -261,3 +261,47 @@ def test_the_callers_pixel_ceiling_bounds_the_resample():
     out = loader.predict_disintegration(_frame_of(mask), um_per_px=2.0)
     assert model.shapes[-1] == (406, 469, 3)
     assert out["image_metrics"]["resample"]["factor"] == pytest.approx(2.0 / 1.28)
+
+
+# ---- which checkpoint files the loader asks for ------------------------------
+
+_STOCK = "spheroid_disintegration_unetpp_effb5_3class.pth"
+
+
+class _RecordingModel:
+    """Stands in for DisintegrationModel: records what it is told to load."""
+
+    def load_weights(self, paths, device):  # noqa: ARG002
+        self.paths = [paths] if isinstance(paths, str) else list(paths)
+
+
+def _load_with(tmp_path, monkeypatch, files, setting):
+    monkeypatch.setattr(_ml, "DisintegrationModel", _RecordingModel)
+    if setting is None:
+        monkeypatch.delenv("SPHEROID_DISINTEGRATION_CHECKPOINTS", raising=False)
+    else:
+        monkeypatch.setenv("SPHEROID_DISINTEGRATION_CHECKPOINTS", setting)
+    (tmp_path / "weights").mkdir()
+    for name in files:
+        (tmp_path / "weights" / name).write_bytes(b"x")
+    model = ModelLoader(base_path=str(tmp_path)).load_model("spheroid_disintegration")
+    return [p.rsplit("/", 1)[-1] for p in model.paths]
+
+
+def test_listed_checkpoints_load_without_the_stock_file(tmp_path, monkeypatch):
+    got = _load_with(tmp_path, monkeypatch, ["a.pth", "b.pth"], "b.pth,a.pth")
+    assert got == ["b.pth", "a.pth"]
+
+
+def test_unset_loads_the_stock_file_and_needs_it(tmp_path, monkeypatch):
+    assert _load_with(tmp_path, monkeypatch, [_STOCK, "a.pth"], None) == [_STOCK]
+
+
+def test_unset_without_the_stock_file_fails(tmp_path, monkeypatch):
+    with pytest.raises(FileNotFoundError, match=_STOCK):
+        _load_with(tmp_path, monkeypatch, ["a.pth"], None)
+
+
+def test_a_missing_listed_file_does_not_fall_back_to_the_stock_file(tmp_path, monkeypatch):
+    with pytest.raises(FileNotFoundError, match="nope.pth"):
+        _load_with(tmp_path, monkeypatch, [_STOCK, "a.pth"], "a.pth,nope.pth")
