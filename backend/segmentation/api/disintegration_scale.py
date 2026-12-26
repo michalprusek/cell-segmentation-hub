@@ -9,8 +9,8 @@ frame at the scale they saw in training), the model runs there, the read-out
 is computed there, and the mask is mapped back to the uploaded grid so the
 polygons overlay the uploaded image.
 
-Why: on the paper's held-out batch (B5, 37 images at 48 h, served replicate
-``prod_s42``), frames simulated at 1.10 and 1.50 um/px and fed as acquired
+Why: on a held-out batch (B5, the 33 dispersed of 37 images at 48 h, network
+``prod_s42``, served until 2026-12), frames simulated at 1.10 and 1.50 um/px and fed as acquired
 moved the outside-core fraction by up to 0.028 (median 0.0069 / 0.0067);
 resampled back to 1.28 um/px first, by at most 0.0051 (median 0.0016 / 0.0015).
 Source: spheroid_rozpad ``analysis/review_fixes/final/scale2026/scale_summary.json``

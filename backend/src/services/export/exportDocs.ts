@@ -1277,9 +1277,13 @@ The numbers are still returned; they were never tested there.
 The spheroid-disintegration model (UNet++ / EfficientNet-B5, model key
 \`spheroid_disintegration\`) assigns each pixel the class of highest score
 (argmax), so **no threshold applies** — the value stored with the segmentation
-is echoed, never used. The deployed checkpoint is one of the paper's five
-deposited production replicates (\`prod_s42\`); the paper's own numbers are
-five-replicate means unless a replicate is named.
+is echoed, never used. The deployed checkpoint is one of the paper's three
+released networks (\`released_s42\`), trained on all five batches of the
+dataset. The paper scores new plates with the mean of the three networks'
+outside-core fractions. Images segmented before the switch to this network
+(December 2026) keep the read-out of the earlier one (\`prod_s42\`); segment
+them again before you compare them with newer images (this replaces edited
+polygons).
 
 ## Source Files
 

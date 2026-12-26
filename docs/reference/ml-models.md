@@ -185,19 +185,19 @@ matrix, where the quantity of interest is how much has left the dense core.
   `0 = background`, `1 = corona (dispersing cells)`, `2 = dense core`. The
   per-pixel class is `argmax` over the three logits.
 - Checkpoint: `weights/spheroid_disintegration_unetpp_effb5_3class.pth` — the
-  spheroid-disintegration paper's deposited production replicate **`prod_s42`**,
-  SHA-256 `d47d28ad338de2e7424969e8da1dc39df2663bcf1777e681647caffa1f49ea15`,
-  123 609 986 bytes (Zenodo record with the reserved DOI 10.5281/zenodo.22295117, a draft
-  until the paper is published, so the DOI does not resolve yet and the file is
-  staged by hand; `scripts/download_weights.py --verify-only`
-  refuses any other file — the checkpoint served before 2026-09-24 has the same
-  size and a different hash). It is ONE of the paper's five replicates; the
-  paper's numbers are five-replicate means unless a replicate is named.
+  spheroid-disintegration paper's released network **`released_s42`**,
+  SHA-256 `b6d4b6d105fc50344e75bd3f51c648681dacae8b71cefbcbaaea9defb9dd02af`,
+  123 609 922 bytes (its Zenodo record is created when the paper is submitted, so
+  the file is staged by hand; `scripts/download_weights.py --verify-only` refuses
+  any other file, `prod_s42`, served until December 2026 under the same filename,
+  among them). It is ONE of the paper's three released networks, trained on all
+  five batches of the dataset; the paper scores new plates with the mean of their
+  three outside-core fractions.
 - **Ensemble, off by default.** `SPHEROID_DISINTEGRATION_CHECKPOINTS` (ml
   service environment: passed through `docker-compose.production.yml`, and on
   CERIT-SC set on the ml Deployment, where it is unset) may list
   several checkpoints of this architecture as comma-separated file names inside
-  `weights/`, e.g. `prod_s42.pth,prod_s7.pth,prod_s1337.pth`. Each network gets
+  `weights/`, e.g. `released_s42.pth,released_s1337.pth,released_s2024.pth`. Each network gets
   the same preprocessed tensor and runs under the same autocast; its logits
   become float32 softmax probabilities, these are summed in the listed order
   and divided by their count, and the class is the argmax of that per-pixel
@@ -262,8 +262,8 @@ matrix, where the quantity of interest is how much has left the dense core.
   warned about, and an undefined DI's note says it counts the core at
   1.28 µm/px. The CPU suite runs this path minus the network
   (`segment_frame`, polygons included). Without a pixel size, or within 2 %, the path is unchanged
-  and nothing is resized. Evidence: on the paper's held-out batch (B5, 37
-  images at 48 h, `prod_s42`), frames simulated at 1.10 and 1.50 µm/px moved
+  and nothing is resized. Evidence: on a held-out batch (B5, the 33
+  dispersed of 37 images at 48 h, measured with `prod_s42`), frames simulated at 1.10 and 1.50 µm/px moved
   the outside-core fraction by up to 0.028 (median 0.0069 / 0.0067) fed as
   acquired, and by at most 0.0051 (median 0.0016 / 0.0015) resampled first
   (`spheroid_rozpad/analysis/review_fixes/final/scale2026/scale_summary.json`).

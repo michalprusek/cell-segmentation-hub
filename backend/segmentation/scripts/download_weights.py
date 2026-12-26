@@ -54,26 +54,25 @@ WEIGHTS_CONFIG = {
         "size": 429175255,  # 410 MB
         "sha256": None,
     },
-    # The spheroid-disintegration paper's deposited production replicate
-    # prod_s42 (UNet++/EfficientNet-B5, 3 classes), served under the unchanged
-    # filename. It is ONE of the paper's five production replicates; the
-    # paper's numbers are five-replicate means unless a replicate is named.
+    # The spheroid-disintegration paper's released network released_s42
+    # (UNet++/EfficientNet-B5, 3 classes), served under the unchanged filename.
+    # It is ONE of the paper's three released networks (seeds 42, 1337, 2024),
+    # all trained on all five batches of the dataset.
     # Not on Google Drive: its home is the paper's weights deposit on Zenodo,
-    # which stays a DRAFT (reserved DOI, not downloadable) until the paper is
-    # published, so until then it is staged by hand and this entry only
-    # VERIFIES it. The sha256 is mandatory here: the checkpoint served before
-    # this entry existed (sha256 8b74ae88...) has exactly the same size, so a
-    # size check alone cannot tell the two apart.
+    # which does not exist until the paper is submitted, so until then it is
+    # staged by hand and this entry only VERIFIES it. The sha256 is mandatory
+    # here: the two checkpoints served earlier (8b74ae88..., then prod_s42,
+    # d47d28ad...) carry the same filename and differ from this one by 64 bytes.
     "spheroid_disintegration": {
         "gdrive_id": None,
         "filename": "spheroid_disintegration_unetpp_effb5_3class.pth",
-        "size": 123609986,  # bytes of the deposited prod_s42.pth (~118 MB)
-        "sha256": "d47d28ad338de2e7424969e8da1dc39df2663bcf1777e681647caffa1f49ea15",
+        "size": 123609922,  # bytes of released_s42.pth (~118 MB)
+        "sha256": "b6d4b6d105fc50344e75bd3f51c648681dacae8b71cefbcbaaea9defb9dd02af",
         "source": (
-            "Zenodo record 10.5281/zenodo.22295117 (spheroid-disintegration "
-            "paper, deposited weights, file prod_s42.pth) -- a draft until "
-            "publication, so copy prod_s42.pth by hand to this filename and "
-            "re-run with --verify-only"
+            "released_s42.pth of the spheroid-disintegration paper; its Zenodo "
+            "record does not exist until the paper is submitted, so copy "
+            "released_s42.pth by hand to this filename and re-run with "
+            "--verify-only"
         ),
     },
 }

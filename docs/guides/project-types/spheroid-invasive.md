@@ -21,12 +21,14 @@ core`.
 response says `threshold_applies: false`. (Until 2026-09 this page claimed a
 tuned default of 0.2; no such tuning exists.)
 
-The served checkpoint is `prod_s42`, one of the five production replicates
-deposited with the spheroid-disintegration paper (SHA-256
-`d47d28ad338de2e7424969e8da1dc39df2663bcf1777e681647caffa1f49ea15`; its Zenodo
-record, reserved DOI 10.5281/zenodo.22295117, stays a draft until the paper is
-published, so the DOI does not resolve yet). The paper's numbers are five-replicate means unless a
-replicate is named, so a single image scored here is one replicate's read-out.
+The served checkpoint is `released_s42`, one of the three networks released with
+the spheroid-disintegration paper and trained on all five batches of its dataset
+(SHA-256 `b6d4b6d105fc50344e75bd3f51c648681dacae8b71cefbcbaaea9defb9dd02af`; its
+Zenodo record is created when the paper is submitted). The paper scores new
+plates with the mean of the three networks' outside-core fractions, so an image
+scored here is the read-out of one of them. Images segmented before the switch
+(December 2026) keep the read-out of the earlier network, `prod_s42`; segment
+them again before you compare them with new ones (this replaces edited polygons).
 
 The **core is predicted directly**, not derived by thresholding intensity inside
 the outer boundary. That matters more than it sounds: the previous binary model
@@ -64,10 +66,11 @@ When a frame's pixel size is known and more than 2 % away from 1.28 µm/px, the
 model **resamples the frame to 1.28 µm/px** before inference (shrinking with
 area averaging, enlarging with bilinear interpolation, before CLAHE, as in
 training), computes the read-out there, and maps the mask back to the uploaded
-frame, so the polygons overlay your image as usual. On the paper's held-out
-batch (37 images at 48 h), frames simulated at 1.10 and 1.50 µm/px changed the
-outside-core fraction by up to 0.028 when fed as acquired, and by at most
-0.0051 (median 0.0016 and 0.0015) when resampled first.
+frame, so the polygons overlay your image as usual. Measured with the earlier
+network, `prod_s42`, on a batch held out from its training (the 33 dispersed
+spheroids among 37 images at 48 h), frames simulated at 1.10 and 1.50 µm/px
+changed the outside-core fraction by up to 0.028 when fed as acquired, and by at
+most 0.0051 (median 0.0016 and 0.0015) when resampled first.
 
 - **Which value is used**: the image's own calibration (a video frame's
   container, or an Olympus cellSens JPEG/TIFF that carries one), else the
