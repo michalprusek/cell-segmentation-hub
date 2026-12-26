@@ -191,7 +191,8 @@ matrix, where the quantity of interest is how much has left the dense core.
   the file is staged by hand; `scripts/download_weights.py --verify-only` refuses
   any other file, `prod_s42`, served until December 2026 under the same filename,
   among them). It is ONE of the paper's three released networks, trained on all
-  five batches of the dataset; the paper scores new plates with their mean.
+  five batches of the dataset; the paper scores new plates with the mean of their
+  three outside-core fractions.
 - **Ensemble, off by default.** `SPHEROID_DISINTEGRATION_CHECKPOINTS` (ml
   service environment: passed through `docker-compose.production.yml`, and on
   CERIT-SC set on the ml Deployment, where it is unset) may list
@@ -261,8 +262,8 @@ matrix, where the quantity of interest is how much has left the dense core.
   warned about, and an undefined DI's note says it counts the core at
   1.28 µm/px. The CPU suite runs this path minus the network
   (`segment_frame`, polygons included). Without a pixel size, or within 2 %, the path is unchanged
-  and nothing is resized. Evidence: on the paper's held-out batch (B5, 37
-  images at 48 h, `prod_s42`), frames simulated at 1.10 and 1.50 µm/px moved
+  and nothing is resized. Evidence: on a held-out batch (B5, the 33
+  dispersed of 37 images at 48 h, measured with `prod_s42`), frames simulated at 1.10 and 1.50 µm/px moved
   the outside-core fraction by up to 0.028 (median 0.0069 / 0.0067) fed as
   acquired, and by at most 0.0051 (median 0.0016 / 0.0015) resampled first
   (`spheroid_rozpad/analysis/review_fixes/final/scale2026/scale_summary.json`).
