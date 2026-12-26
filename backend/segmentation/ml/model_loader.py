@@ -122,7 +122,11 @@ except Exception as e:  # ImportError, or an AttributeError from an old transfor
 # needs segmentation-models-pytorch + timm). Backs the `spheroid_disintegration` key.
 _disintegration_import_error = None
 try:
-    from models.disintegration import DisintegrationModel
+    from models.disintegration import (
+        CHECKPOINTS_ENV as _DISINTEGRATION_CHECKPOINTS_ENV,
+        DisintegrationModel,
+        resolve_checkpoints as _resolve_disintegration_checkpoints,
+    )
 except ImportError as e:
     logger.warning(
         f"Could not import DisintegrationModel: {e}. "
@@ -599,8 +603,10 @@ class ModelLoader:
         
         weights_full_path = self.base_path / weights_path
         
-        if not weights_full_path.exists():
-            raise FileNotFoundError(f"Model weights not found: {weights_full_path}")
+        weight_files = self._weight_files(model_name, weights_full_path)
+        for path in weight_files:
+            if not path.exists():
+                raise FileNotFoundError(f"Model weights not found: {path}")
         
         # Initialize model
         try:
@@ -634,9 +640,15 @@ class ModelLoader:
                         f"{_disintegration_import_error}"
                     )
                 model = DisintegrationModel()
-                model.load_weights(str(weights_full_path), self.device)
+                if len(weight_files) == 1:
+                    model.load_weights(str(weight_files[0]), self.device)
+                else:
+                    model.load_weights([str(f) for f in weight_files], self.device)
                 self.loaded_models[model_name] = model
-                logger.info(f"Successfully loaded disintegration model from: {weights_full_path}")
+                logger.info(
+                    "Successfully loaded disintegration model from: %s",
+                    ", ".join(str(f) for f in weight_files),
+                )
                 return model
             elif model_name == 'segformer':
                 # SegFormer-B0 wraps a HuggingFace model, so it can't use the
@@ -1908,7 +1920,7 @@ class ModelLoader:
         methods.
 
         The paper's read-out — DI, Index B, reach_p90, fragments, solidity, areas,
-        core diagnostics and regime flags — is computed HERE, from the raster
+        core diagnostics and the regime flag — is computed HERE, from the raster
         argmax mask, by ``api.disintegration_metrics`` (a verbatim port of the
         paper's ``compute_di.py``), and returned as ``image_metrics``. The
         polygons are for display and editing; re-rasterising them loses the
@@ -2034,6 +2046,9 @@ class ModelLoader:
                     "confidence_scores": [p.get("confidence", 1.0) for p in polygons],
                     "processing_time_s": processing_time,
                     "batch_size": 1,
+                    # The checkpoint file(s) that produced this mask, in the
+                    # order their probabilities were averaged (one = no ensemble).
+                    "checkpoints": list(getattr(model, "checkpoints", [])),
                 },
             }
 
@@ -2905,6 +2920,29 @@ class ModelLoader:
             self.release_model(model_name)
 
     
+    def _weight_files(self, model_name: str, stock: Path) -> List[Path]:
+        """The files a load of ``model_name`` reads: ``stock``, unless
+        SPHEROID_DISINTEGRATION_CHECKPOINTS lists others for the disintegration
+        model (file names inside weights/, averaged softmax then argmax). The
+        stock file is then not needed. Unset or empty, the model is the one
+        network it always was. A listed file that is missing raises: no silent
+        fall-back to a different model."""
+        if model_name != 'spheroid_disintegration' or DisintegrationModel is None:
+            return [stock]
+        return _resolve_disintegration_checkpoints(
+            os.environ.get(_DISINTEGRATION_CHECKPOINTS_ENV),
+            self.base_path / 'weights',
+            stock,
+        )
+
+    def _has_weights(self, model_name: str, weights_path: str) -> bool:
+        """True when every file a load would read is there."""
+        try:
+            files = self._weight_files(model_name, self.base_path / weights_path)
+        except (FileNotFoundError, ValueError):
+            return False
+        return all(f.exists() for f in files)
+
     def get_model_info(self) -> Dict[str, Dict[str, Any]]:
         """Get information about all available models including batch configuration"""
         info = {}
@@ -2912,8 +2950,8 @@ class ModelLoader:
             info[name] = {
                 "name": name,
                 "description": f"{name.upper()} model for spheroid segmentation",
-                "has_pretrained": (self.base_path / config['pretrained_path']).exists(),
-                "has_finetuned": (self.base_path / config['finetuned_path']).exists(),
+                "has_pretrained": self._has_weights(name, config['pretrained_path']),
+                "has_finetuned": self._has_weights(name, config['finetuned_path']),
                 "recommended_threshold": 0.5,
                 "optimal_batch_size": self.get_optimal_batch_size(name),
                 "max_safe_batch_size": self.get_max_safe_batch_size(name),

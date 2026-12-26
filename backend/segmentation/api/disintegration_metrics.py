@@ -7,8 +7,8 @@ paper repository (GigaScience submission, released code DOI
 constants above them are copied VERBATIM from that file (the CLI ``main`` is
 not). ``ALGORITHM_SOURCE_SHA256`` is the SHA-256 of the exact file they were
 copied from; ``backend/segmentation_cpu_tests/test_disintegration_parity.py``
-checks this port against values that file computed on seven synthetic masks
-(five with a defined DI), to 1e-9. When the paper's file changes, re-copy the
+checks this port against values that file computed on eight synthetic masks
+(six with a defined DI), to 1e-9. When the paper's file changes, re-copy the
 four functions, update the hash and regenerate the fixtures
 (``backend/segmentation_cpu_tests/fixtures/di_parity/README.md`` says how) —
 never edit the copied bodies here on their own, or the web app and the paper
@@ -38,7 +38,7 @@ from scipy import ndimage
 
 # SHA-256 of the compute_di.py the functions below were copied from.
 ALGORITHM_SOURCE = "spheroid_seg/compute_di.py"
-ALGORITHM_SOURCE_SHA256 = "e579601881e09f2e3c0bf68d2d1b0e50a89bc3cd7ea0fed6da72bf7ecc664516"
+ALGORITHM_SOURCE_SHA256 = "1672139d7ddb72fe0aebe5c4c959ecd415e87640d820c768dd59175851a4c860"
 
 # ---------------------------------------------------------------------------
 # VERBATIM from compute_di.py (constants and the four functions).
@@ -59,20 +59,20 @@ MIN_CORE_PX = 16048
 CORE_LARGEST_MIN = 0.99
 CORE_SHIFT_MAX = 0.1
 _S8 = np.ones((3, 3), dtype=int)
-# Both regime flags key on the outside-core fraction (Index B), the read-out of the paper (2026-10-07; they
-# were keyed on [0.15, 0.30) and on DI < 0.6 before, and on new data the DI criterion flagged far more read-outs
-# than the range in which the model was actually checked against expert masks).
+# One regime flag, keyed on the outside-core fraction (Index B), the read-out of the paper. A predicted fraction
+# below VALIDATED_FRACTION_FLOOR is flagged `unvalidated_regime`; at and above it the read-out is returned unflagged.
 #
-# No expert mask of the release has an outside-core fraction between these bounds: the largest value of an
-# intact (0 h) image is 0.0763 and the smallest value of a dispersed (48 h) one is 0.4755. A read-out landing in
-# the gap comes from a regime in which the pipeline was never compared with an expert, and is flagged rather
-# than returned as though it were as well supported as the rest.
-UNVALIDATED_LO, UNVALIDATED_HI = 0.08, 0.47
-# The detection floor. At and above this fraction the model reproduces the expert read-out (0.6137 is the
-# smallest expert value among the 247 treated images on which it does). Below it the only expert-masked
-# spheroids are compact ones and three half-dispersed ones (0.4755 to 0.5476), all three of which the model read
-# as compact: a low read-out means intact, held compact, or not yet grossly disintegrated, and the prediction
-# cannot say which. Below the floor the read-out is a screen, not a graded measurement.
+# 0.61 is the lowest expert fraction of a dispersed released image (0.6131; 246 of the 263 expert 48 h masks lie at
+# or above it). Below it the release holds expert masks of intact and compact spheroids and of four spheroids of
+# intermediate expert fraction (0.48 to 0.59). Three are B5 wells, which the held-out model of run v7
+# (analysis/di_core/di_core_heldout_lobo2026_v7.csv) reads at 0.00 to 0.08, two of them within the values of the
+# intact spheroids (at most 0.051 on the 265 held-out 0 h images). The fourth, B2 G8, fell from 0.83 to 0.59 with the
+# cell-level B2 masks. Its share of corona 4-connected to the core (0.46) lies within the IQR of the dispersed B2
+# images (0.40 to 0.48), so its cells are scattered rather than attached as a rim, and its
+# fraction depends on the core boundary (0.60 to 0.91 over the core rule's 3 to 5 classes); run v7's B2 model, trained
+# without B2, reads it at 0.79. An intermediate spheroid of the B5 kind can therefore read anywhere below 0.61, and a
+# value below it is a screen for gross disintegration, not a ranking. The flag marks the read-out; it does not change
+# it.
 VALIDATED_FRACTION_FLOOR = 0.61
 
 
@@ -147,8 +147,7 @@ def disintegration_index(mask: np.ndarray) -> dict | None:
         "largest_core_component_frac": largest_cc,
         "core_centroid_shift": shift,
         "core_fragmented": int(largest_cc < CORE_LARGEST_MIN or shift > CORE_SHIFT_MAX),
-        "unvalidated_regime": int(UNVALIDATED_LO <= index_b < UNVALIDATED_HI),
-        "below_validated_regime": int(index_b < VALIDATED_FRACTION_FLOOR),
+        "unvalidated_regime": int(index_b < VALIDATED_FRACTION_FLOOR),
         "note": "",
     }
 
@@ -181,7 +180,7 @@ METRIC_FIELDS = (
     "DI", "W1", "index_B", "reach_p90", "n_fragments", "largest_fragment_frac",
     "solidity", "area_core_px", "area_corona_px", "area_total_px",
     "n_core_components", "largest_core_component_frac", "core_centroid_shift",
-    "core_fragmented", "unvalidated_regime", "below_validated_regime",
+    "core_fragmented", "unvalidated_regime",
 )
 
 

@@ -695,7 +695,8 @@ export function buildOpenApi(): Record<string, unknown> {
             },
             metrics: {
               type: 'object',
-              description: 'Image-level metrics, for models whose `returns_metrics` is true.',
+              description:
+                'Image-level metrics, for models whose `returns_metrics` is true. For `spheroid_disintegration`, `unvalidated_regime` is 1 when the outside-core fraction `index_B` is below 0.61: there the value screens for gross disintegration and is not a ranking. Results made before 2026-12-26 used another range and a second field, `below_validated_regime`.',
             },
             warnings: {
               type: 'array',
