@@ -21,12 +21,14 @@ core`.
 response says `threshold_applies: false`. (Until 2026-09 this page claimed a
 tuned default of 0.2; no such tuning exists.)
 
-The served checkpoint is `prod_s42`, one of the five production replicates
-deposited with the spheroid-disintegration paper (SHA-256
-`d47d28ad338de2e7424969e8da1dc39df2663bcf1777e681647caffa1f49ea15`; its Zenodo
-record, reserved DOI 10.5281/zenodo.22295117, stays a draft until the paper is
-published, so the DOI does not resolve yet). The paper's numbers are five-replicate means unless a
-replicate is named, so a single image scored here is one replicate's read-out.
+The served checkpoint is `released_s42`, one of the three networks released with
+the spheroid-disintegration paper and trained on all five batches of its dataset
+(SHA-256 `b6d4b6d105fc50344e75bd3f51c648681dacae8b71cefbcbaaea9defb9dd02af`; its
+Zenodo record is created when the paper is submitted). The paper scores new
+plates with the mean of the three networks, so an image scored here is the
+read-out of one of them. Images segmented before the switch (December 2026) keep
+the read-out of the earlier network, `prod_s42`; segment them again before you
+compare them with new ones.
 
 The **core is predicted directly**, not derived by thresholding intensity inside
 the outer boundary. That matters more than it sounds: the previous binary model

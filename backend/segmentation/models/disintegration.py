@@ -17,9 +17,9 @@ public model key was renamed from ``unet_attention_aspp`` to
 Weights load from a local ``spheroid_disintegration_unetpp_effb5_3class.pth``
 checkpoint (dict with ``model`` state + ``arch``/``encoder``/``num_classes``
 metadata); no network, no HuggingFace token. The file served is the paper's
-deposited production replicate ``prod_s42`` (SHA-256 d47d28ad…ea15, Zenodo
-10.5281/zenodo.22295117) under the unchanged filename — ONE replicate, whereas
-the paper reports five-replicate means; see ``scripts/download_weights.py``.
+released network ``released_s42`` (SHA-256 b6d4b6d1…02af) under the unchanged
+filename: ONE of the three released networks, which the paper's time course and
+second cell line average; see ``scripts/download_weights.py``.
 
 Ensemble serving (optional). ``SPHEROID_DISINTEGRATION_CHECKPOINTS`` may name
 several checkpoints of this architecture (comma-separated file names inside

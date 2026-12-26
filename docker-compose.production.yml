@@ -293,7 +293,7 @@ services:
       - ML_GPU_PRIORITY=high
       # Spheroid-disintegration ensemble, OFF unless set: comma-separated
       # checkpoint file names inside ./backend/segmentation/weights (mounted
-      # at /app/weights), e.g. prod_s42.pth,prod_s7.pth,prod_s1337.pth. Their
+      # at /app/weights), e.g. released_s42.pth,released_s1337.pth,released_s2024.pth. Their
       # softmax probabilities are averaged per pixel, then argmax. Empty or
       # unset = the single default checkpoint, the path served until now. A
       # listed file that is missing fails the model load (no fall-back).
