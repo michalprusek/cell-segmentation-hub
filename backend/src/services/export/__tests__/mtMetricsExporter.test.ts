@@ -152,6 +152,17 @@ function polylineJson(
   ]);
 }
 
+// The global test setup replaces fs/promises with bare mocks. Answering
+// `undefined`, `readFile` would describe a container whose sidecars exist and
+// cannot be read; by default a container here has none.
+const noSidecars = (async (file: unknown) => {
+  throw Object.assign(new Error(`ENOENT: ${String(file)}`), { code: 'ENOENT' });
+}) as unknown as typeof fsp.readFile;
+
+beforeEach(() => {
+  vi.mocked(fsp.readFile).mockImplementation(noSidecars);
+});
+
 const BASE_OPTIONS: MTMetricsOptions = {
   thicknessPx: 3,
   marginMultiplier: 1.5,
@@ -1343,10 +1354,8 @@ describe('computeMTMetrics — sparse channels', () => {
 // ---------------------------------------------------------------------------
 // Channels the upload corrected for uneven illumination: named by the
 // container's flat_field.json, measured from the stored frames, and stamped
-// with the label from that file. The global test setup replaces fs/promises
-// with bare mocks, so `readFile` answers from `files` by absolute path (ENOENT
-// otherwise) and the real reader in containerSidecars.ts parses what it
-// returns.
+// with the label from that file. `readFile` answers from `files` by absolute
+// path and the real reader in containerSidecars.ts parses what it returns.
 // ---------------------------------------------------------------------------
 
 describe('computeMTMetrics — channels corrected for uneven illumination', () => {
@@ -1363,18 +1372,11 @@ describe('computeMTMetrics — channels corrected for uneven illumination', () =
     vi.clearAllMocks();
     files.clear();
     vi.mocked(fsp.readFile).mockImplementation((async (file: unknown) => {
-      const content = files.get(String(file));
-      if (content === undefined) {
-        throw Object.assign(new Error(`ENOENT: ${String(file)}`), {
-          code: 'ENOENT',
-        });
-      }
-      return content;
+      return files.get(String(file)) ?? noSidecars(String(file));
     }) as unknown as typeof fsp.readFile);
   });
 
   afterEach(() => {
-    vi.mocked(fsp.readFile).mockReset();
     // An answer a test queued and did not use must not reach the next one.
     axiosPostMock.mockReset();
   });
