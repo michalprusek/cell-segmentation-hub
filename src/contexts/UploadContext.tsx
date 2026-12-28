@@ -53,9 +53,9 @@ interface UploadContextType {
     /** Opt-in multimodal channel registration at extraction (MT projects only;
      *  the backend re-gates by project type). */
     registerChannels?: boolean,
-    /** Fluorescent-solution references for flat-field correction, sent with
-     *  every VIDEO of the batch (MT projects only; the backend re-gates).
-     *  Still images are uploaded uncorrected. */
+    /** Fluorescent-solution references: correct the frames of every VIDEO of
+     *  the batch for uneven illumination (MT projects only; the backend
+     *  re-gates). Still images are uploaded as they are. */
     flatFieldReferences?: File[]
   ) => string;
   cancelUpload: (sessionId?: string) => void;

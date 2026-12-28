@@ -1,13 +1,14 @@
 /**
- * Flat-field (illumination) correction at video upload: the reference files
- * the upload dialog accepts and what the server answers about them.
+ * Flat-field (illumination) correction at video upload: what the upload dialog
+ * asks about, the reference files it accepts, and what the server answers.
  *
  * A TIRF field is lit unevenly (corners ~0.6-0.7 of the centre once the camera
  * offset is subtracted), so the same microtubule reads brighter in the middle.
  * With a fluorescent-solution reference, the server fits the illumination
- * profile (`backend/src/services/video/pythonHelpers/build_flat_field.py`) and
- * the exports divide the BACKGROUND-SUBTRACTED readouts by it; raw columns,
- * frames, display and segmentation stay untouched.
+ * profile and corrects the stored frames with it, once, at upload
+ * (`backend/src/services/video/pythonHelpers/build_flat_field.py`). Everything
+ * the app shows, segments and measures is then of the corrected pictures; the
+ * uploaded original stays as recorded.
  *
  * The limits mirror `backend/src/constants/flatField.ts`; the server enforces
  * them, these only let the dialog say so before a multi-gigabyte upload starts.
@@ -17,6 +18,18 @@ import type { UploadNotice } from '@/lib/uploadUtils';
 export const MAX_FLAT_FIELD_REFERENCES = 8;
 export const FLAT_FIELD_REFERENCE_MAX_BYTES = 1024 ** 3;
 export const FLAT_FIELD_REFERENCE_EXTENSIONS = ['.nd2', '.tif', '.tiff'];
+
+/** The dropped formats that can hold raw camera counts. An .mp4 or .avi is
+ *  encoded and is never corrected, so there is nothing to ask about it. */
+const CORRECTABLE_EXTENSIONS = ['.nd2', '.tif', '.tiff'];
+
+const hasExtension = (file: File, extensions: readonly string[]): boolean =>
+  extensions.some(ext => file.name.toLowerCase().endsWith(ext));
+
+/** Whether a drop holds a file whose illumination could be corrected. */
+export function illuminationCanBeCorrected(files: readonly File[]): boolean {
+  return files.some(f => hasExtension(f, CORRECTABLE_EXTENSIONS));
+}
 
 /** Why the server left a channel uncorrected (`REASONS` in
  *  build_flat_field.py). A code this build does not know reads as `other`. */
@@ -59,7 +72,7 @@ export interface FlatFieldUploadOutcome {
 
 /**
  * The card's lines for one uploaded file: one `info` line naming the channels
- * that will be corrected, one `warn` line per channel that will not, with its
+ * that were corrected, one `warn` line per channel left as recorded, with its
  * reason, and one `warn` line per corrected channel whose reference was
  * recorded far from the video. Nothing when the upload came without
  * references.
@@ -117,8 +130,7 @@ export function referenceProblem(
   file: File,
   alreadyPicked: number
 ): { key: string; params: Record<string, string | number> } | null {
-  const name = file.name.toLowerCase();
-  if (!FLAT_FIELD_REFERENCE_EXTENSIONS.some(ext => name.endsWith(ext))) {
+  if (!hasExtension(file, FLAT_FIELD_REFERENCE_EXTENSIONS)) {
     return { key: 'images.flatField.wrongType', params: { name: file.name } };
   }
   if (file.size > FLAT_FIELD_REFERENCE_MAX_BYTES) {

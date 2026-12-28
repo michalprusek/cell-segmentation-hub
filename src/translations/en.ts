@@ -487,24 +487,30 @@ export default {
       help: 'Correct small shifts between channels at upload by aligning each to the first (translation only).',
       confirm: 'Register & upload',
       decline: 'Upload without registering',
+      confirmNext: 'Register',
+      declineNext: 'Do not register',
     },
     flatField: {
-      label: 'Correct uneven illumination (flat field)',
-      help: 'TIRF illumination is brighter in the middle of the field than at its edges, so the same microtubule reads brighter in the centre. Pick an image of a fluorescent solution taken with the same settings: the background-subtracted intensities in the exported tables are then divided by its illumination profile. Raw columns, the displayed frames and segmentation stay unchanged. The movie cannot be its own reference: a raw TIRF frame is mostly camera offset, so it looks flat even when the illumination is not.',
+      promptTitle: 'Correct uneven illumination?',
+      help: 'TIRF light is stronger in the middle of the field than at its edges, so the same microtubule looks brighter in the centre. If you say yes, the pictures themselves are corrected at upload: the editor, the segmentation, the kymographs and the exported intensities all use the corrected frames. This cannot be switched off later; the original file is kept as recorded. The correction needs an image of a fluorescent solution taken with the same settings. The movie cannot be its own reference: a raw TIRF frame is mostly camera offset, so it looks flat even when the illumination is not.',
+      decline: 'No, upload as recorded',
+      confirm: 'Yes, correct the images',
+      upload: 'Correct & upload',
       pick: 'Choose reference files',
       pickHint:
         'One .nd2 or .tif of fluorescent solution per fluorescent channel, matched by laser line (e.g. 488) or wavelength. A single-channel .tif names its line in the file name (InSol 488.tif). IRM is never corrected.',
       remove: 'Remove {{name}}',
-      needReference: 'Choose a reference file, or switch the correction off.',
+      needReference:
+        'Choose a reference file, or go back and upload without the correction.',
       stillImages:
         'Only videos and stacks (.nd2, multi-page .tif) are corrected; still images are uploaded as they are.',
       tooLarge: '{{name}} is over 1 GB; a solution reference is a few frames.',
       tooMany: 'At most {{max}} reference files.',
       wrongType: '{{name}}: a reference must be an .nd2 or .tif file.',
       applied:
-        '{{file}}: intensities of {{channels}} will be corrected for uneven illumination.',
+        '{{file}}: the images of {{channels}} were corrected for uneven illumination.',
       notApplied:
-        '{{file}}: {{channel}} will not be corrected for uneven illumination, {{reason}}.',
+        '{{file}}: the images of {{channel}} were not corrected for uneven illumination and stay as recorded, {{reason}}.',
       reason: {
         noReference: 'no reference file matches it',
         ambiguous:
@@ -524,7 +530,7 @@ export default {
         saturated: 'the reference is saturated (overexposed)',
         offsetMismatch:
           'the reference was recorded with another camera setting',
-        other: 'the profile could not be built',
+        other: 'the correction could not be done',
       },
       timeApart:
         '{{file}}: the reference for {{channel}} was recorded {{hours}} h apart from the video. If the microscope was realigned in between, record a new one.',
@@ -582,7 +588,7 @@ export default {
           'Correcting stage drift (position {{index}}/{{total}})',
         position: 'Position {{index}}/{{total}}',
         generatingThumbnail: 'Generating thumbnail',
-        flatField: 'Building illumination profile',
+        flatField: 'Correcting uneven illumination',
         persistingPositions: 'Persisting positions',
         videoReady: 'Video ready',
       },
@@ -2021,7 +2027,7 @@ export default {
         kymographs:
           'Once a video has tracked microtubules, the project page offers a Kymographs view and the video editor a Kymographs button that opens the kymograph editor.',
         flatField:
-          'Flat-field correction at upload, optional: tick Correct uneven illumination in the upload dialog and add an image of a fluorescent solution for each fluorescent channel. The illumination measured from it divides the background-subtracted intensities of the microtubule export and of the kymographs, so a filament in a corner reads as bright as the same filament in the centre (uncorrected, corners read up to about 40 % dimmer). The solution image is needed because a raw TIRF frame looks evenly lit: about 90 % of every pixel is the camera offset, and the unevenness is in the few counts above it. Without a reference nothing is corrected; IRM, added channels, still images and movies uploaded as .mp4 or .avi (encoded frames, not camera counts) never are. A reference of another laser line, one too dim for a reliable profile, one with a bubble or an edge in it, or a saturated one is not used, and the upload card says why.',
+          'Uneven illumination (flat field), asked at upload: after you drop an .nd2 or .tif into a microtubule project, the app asks whether to correct it. Answering yes needs an image of a fluorescent solution for each fluorescent channel, taken with the same settings. The frames themselves are then corrected, once and for good, so a filament in a corner looks and measures as bright as the same filament in the centre (uncorrected, corners read up to about 40 % dimmer), and the editor, the segmentation, the kymographs and the exports all use the corrected pictures. The original file is kept as recorded. The solution image is needed because a raw TIRF frame looks evenly lit: about 90 % of every pixel is the camera offset, and the unevenness is in the few counts above it. Without a reference nothing is corrected; IRM, added channels, still images and movies uploaded as .mp4 or .avi (encoded frames, not camera counts) never are. A reference of another laser line, one too dim for a reliable profile, one with a bubble or an edge in it, or a saturated one is not used, and the upload card says why.',
       },
     },
 
@@ -2496,7 +2502,7 @@ export default {
         'Optional stages degrade to a warning and the rest of the package is still produced. For microtubule intensity a degraded run is also recorded in the package itself, in metrics_status.json and at the top of the metrics guide — so check those before relying on a sheet.',
       flatFieldNote: 'Intensities corrected for uneven illumination',
       flatFieldNoteText:
-        'When a video was uploaded with a fluorescent-solution reference, signalMinusBackground in Microtubule Metrics and intensity_minus_background in the kymograph trajectory and segment sheets are divided by the measured illumination. The column flatFieldProfile (flat_field_profile in the kymograph sheets) names the profile used and is empty where nothing was corrected. Raw band and background values are never changed.',
+        'When a video was corrected for uneven illumination at upload, every intensity in Microtubule Metrics and in the kymograph sheets, backgrounds included, is measured in the corrected pictures, the ones the editor shows. The column flatFieldProfile (flat_field_profile in the kymograph sheets) names the profile used and is empty where nothing was corrected. Do not divide by the illumination again.',
     },
 
     // Automated Essays

@@ -4,6 +4,7 @@ import {
   FLAT_FIELD_REFERENCE_MAX_BYTES,
   MAX_FLAT_FIELD_REFERENCES,
   flatFieldNotices,
+  illuminationCanBeCorrected,
   referenceProblem,
 } from '@/lib/flatField';
 
@@ -93,6 +94,19 @@ describe('flatFieldNotices', () => {
   });
 });
 
+describe('illuminationCanBeCorrected', () => {
+  it.each([
+    [['a.nd2'], true],
+    [['a.png', 'B.TIF'], true],
+    [['a.mp4', 'b.avi', 'c.png'], false],
+    [[], false],
+  ])('%j: %s', (names, expected) => {
+    expect(illuminationCanBeCorrected(names.map(n => fileOfSize(n, 1)))).toBe(
+      expected
+    );
+  });
+});
+
 describe('referenceProblem', () => {
   it.each(['ref.nd2', 'REF.ND2', 'insol.tif', 'insol.TIFF'])(
     'takes %s',
@@ -156,8 +170,11 @@ describe('flat-field translations', () => {
     expect(ff.tooLarge).toContain('{{name}}');
     expect(ff.tooMany).toContain('{{max}}');
     for (const key of [
-      'label',
+      'promptTitle',
       'help',
+      'decline',
+      'confirm',
+      'upload',
       'pick',
       'pickHint',
       'remove',

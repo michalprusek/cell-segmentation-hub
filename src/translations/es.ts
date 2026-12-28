@@ -488,16 +488,21 @@ export default {
       help: 'Corrige pequeños desplazamientos entre canales al subir, alineando cada uno al primero (solo traslación).',
       confirm: 'Registrar y subir',
       decline: 'Subir sin registrar',
+      confirmNext: 'Registrar',
+      declineNext: 'No registrar',
     },
     flatField: {
-      label: 'Corregir la iluminación desigual (flat field)',
-      help: 'La iluminación TIRF es más intensa en el centro del campo que en los bordes, así que el mismo microtúbulo se ve más brillante en el centro. Elige una imagen de una solución fluorescente tomada con los mismos ajustes: las intensidades con el fondo restado de las tablas exportadas se dividen entonces por su perfil de iluminación. Las columnas sin procesar, las imágenes mostradas y la segmentación no cambian. El propio vídeo no sirve de referencia: un fotograma TIRF sin procesar es sobre todo offset de la cámara, por lo que parece uniforme aunque la iluminación no lo sea.',
+      promptTitle: '¿Corregir la iluminación desigual?',
+      help: 'La luz TIRF es más intensa en el centro del campo que en los bordes, así que el mismo microtúbulo se ve más brillante en el centro. Si respondes que sí, al subir se corrigen las propias imágenes: el editor, la segmentación, los kimógrafos y las intensidades exportadas usan los fotogramas corregidos. No se puede desactivar después; el archivo original se conserva tal como se grabó. La corrección necesita una imagen de una solución fluorescente tomada con los mismos ajustes. El propio vídeo no sirve de referencia: un fotograma TIRF sin procesar es sobre todo offset de la cámara, por lo que parece uniforme aunque la iluminación no lo sea.',
+      decline: 'No, subir tal como se grabó',
+      confirm: 'Sí, corregir las imágenes',
+      upload: 'Corregir y subir',
       pick: 'Elegir archivos de referencia',
       pickHint:
         'Un .nd2 o .tif de solución fluorescente por canal fluorescente, emparejado por línea láser (p. ej. 488) o longitud de onda. Un .tif de un solo canal indica su línea en el nombre del archivo (InSol 488.tif). El IRM nunca se corrige.',
       remove: 'Quitar {{name}}',
       needReference:
-        'Elige un archivo de referencia o desactiva la corrección.',
+        'Elige un archivo de referencia, o vuelve atrás y sube sin la corrección.',
       stillImages:
         'Solo se corrigen vídeos y pilas (.nd2, .tif de varias páginas); las imágenes sueltas se suben tal cual.',
       tooLarge:
@@ -505,9 +510,9 @@ export default {
       tooMany: 'Como máximo {{max}} archivos de referencia.',
       wrongType: '{{name}}: una referencia debe ser un archivo .nd2 o .tif.',
       applied:
-        '{{file}}: las intensidades de {{channels}} se corregirán por la iluminación desigual.',
+        '{{file}}: las imágenes de {{channels}} se han corregido por la iluminación desigual.',
       notApplied:
-        '{{file}}: {{channel}} no se corregirá por la iluminación desigual, {{reason}}.',
+        '{{file}}: las imágenes de {{channel}} no se han corregido por la iluminación desigual y quedan tal como se grabaron, {{reason}}.',
       reason: {
         noReference: 'ningún archivo de referencia le corresponde',
         ambiguous:
@@ -528,7 +533,7 @@ export default {
         saturated: 'la referencia está saturada (sobreexpuesta)',
         offsetMismatch:
           'la referencia se adquirió con otro ajuste de la cámara',
-        other: 'no se pudo construir el perfil',
+        other: 'no se pudo hacer la corrección',
       },
       timeApart:
         '{{file}}: la referencia de {{channel}} se adquirió a {{hours}} h del vídeo. Si el microscopio se realineó entre medias, adquiere una nueva.',
@@ -587,7 +592,7 @@ export default {
           'Corrigiendo la deriva (posición {{index}}/{{total}})',
         position: 'Posición {{index}}/{{total}}',
         generatingThumbnail: 'Generando miniatura',
-        flatField: 'Construyendo el perfil de iluminación',
+        flatField: 'Corrigiendo la iluminación desigual',
         persistingPositions: 'Guardando posiciones',
         videoReady: 'Vídeo listo',
       },
@@ -2028,7 +2033,7 @@ export default {
         kymographs:
           'En cuanto un vídeo tiene microtúbulos seguidos, la página del proyecto ofrece una vista Kimógrafos y el editor de vídeo un botón Kimógrafos que abre el editor de kimógrafos.',
         flatField:
-          'Corrección de campo plano (flat field) al subir, opcional: marca Corregir la iluminación desigual en el diálogo de subida y añade una imagen de una solución fluorescente por cada canal fluorescente. La iluminación medida en ella divide las intensidades con el fondo restado de la exportación de microtúbulos y de los kimógrafos, de modo que un filamento en una esquina se lee tan brillante como el mismo filamento en el centro (sin corregir, las esquinas se leen hasta un 40 % más oscuras). La imagen de la solución es necesaria porque un fotograma TIRF en bruto parece iluminado de forma uniforme: cerca del 90 % de cada píxel es el offset de la cámara, y la desigualdad está en las pocas cuentas por encima de él. Sin referencia no se corrige nada; el IRM, los canales añadidos, las imágenes fijas y los vídeos subidos como .mp4 o .avi (fotogramas codificados, no cuentas de la cámara) nunca se corrigen. Una referencia de otra línea láser, demasiado tenue para un perfil fiable, con una burbuja o un borde de la cámara, o saturada no se usa, y la tarjeta de subida dice por qué.',
+          'Iluminación desigual (flat field), se pregunta al subir: tras soltar un .nd2 o .tif en un proyecto de microtúbulos, la aplicación pregunta si debe corregirla. Para responder que sí hace falta una imagen de una solución fluorescente por cada canal fluorescente, tomada con los mismos ajustes. Entonces se corrigen los propios fotogramas, una sola vez y de forma definitiva, de modo que un filamento en una esquina se ve y se mide tan brillante como el mismo filamento en el centro (sin corregir, las esquinas se leen hasta un 40 % más oscuras), y el editor, la segmentación, los kimógrafos y las exportaciones usan las imágenes corregidas. El archivo original se conserva tal como se grabó. La imagen de la solución es necesaria porque un fotograma TIRF en bruto parece iluminado de forma uniforme: cerca del 90 % de cada píxel es el offset de la cámara, y la desigualdad está en las pocas cuentas por encima de él. Sin referencia no se corrige nada; el IRM, los canales añadidos, las imágenes fijas y los vídeos subidos como .mp4 o .avi (fotogramas codificados, no cuentas de la cámara) nunca se corrigen. Una referencia de otra línea láser, demasiado tenue para un perfil fiable, con una burbuja o un borde de la cámara, o saturada no se usa, y la tarjeta de subida dice por qué.',
       },
     },
 
@@ -2506,7 +2511,7 @@ export default {
         'Las etapas opcionales degradan a un aviso y el resto del paquete se genera igualmente. En la intensidad de microtúbulos, una ejecución degradada queda además registrada en el propio paquete, en metrics_status.json y al principio de la guía de métricas: consúltelo antes de fiarse de una hoja.',
       flatFieldNote: 'Intensidades corregidas por iluminación desigual',
       flatFieldNoteText:
-        'Cuando un vídeo se subió con una referencia de solución fluorescente, signalMinusBackground en Microtubule Metrics e intensity_minus_background en las hojas de trayectorias y segmentos del kimógrafo se dividen por la iluminación medida. La columna flatFieldProfile (flat_field_profile en las hojas del kimógrafo) indica el perfil usado y queda vacía donde no se corrigió nada. Los valores en bruto de la banda y del fondo nunca cambian.',
+        'Cuando la iluminación desigual de un vídeo se corrigió al subirlo, todas las intensidades de Microtubule Metrics y de las hojas del kimógrafo, fondos incluidos, se miden en las imágenes corregidas, las que muestra el editor. La columna flatFieldProfile (flat_field_profile en las hojas del kimógrafo) indica el perfil usado y queda vacía donde no se corrigió nada. No vuelvas a dividir por la iluminación.',
     },
 
     // Ensayos automatizados
