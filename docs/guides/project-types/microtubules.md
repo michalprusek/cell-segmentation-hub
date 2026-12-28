@@ -500,9 +500,9 @@ have no area.
 `growthRateUmPerMin`, `flatFieldProfile`, `secondsSincePrevious`, `frameTimeS`,
 `timeBasis`, `pixelSizeUm`.
 
-`flatFieldProfile`, after the four growth-rate columns, names the illumination profile
-`signalMinusBackground` was divided by when the video was uploaded with a
-fluorescent-solution reference, and is blank otherwise; see
+`flatFieldProfile`, after the four growth-rate columns, is set when the channel's
+pictures were corrected for uneven illumination at upload, and names the profile;
+every intensity of the row is then of the corrected picture. See
 [Flat-field correction](../videos-and-channels.md#flat-field-correction-uneven-illumination).
 
 **Growth between frames (videos).** The four columns before

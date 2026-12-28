@@ -292,7 +292,7 @@ test-ml:
 	@# mount above HIDES them. The image copies both flat onto PYTHONPATH from
 	@# `backend/src/services/video/pythonHelpers/` (ml.optimized.Dockerfile),
 	@# which is outside the tree we bind over /app -- and `api/main.py` imports
-	@# the first at module scope, `api/tracker_kymograph.py` the second, so
+	@# the first at module scope, `api/mt_metrics.py` the second, so
 	@# `conftest.py` dies on collection and the ENTIRE suite reports as one
 	@# import error (rc 4). Every file the ML Dockerfile copies into the image
 	@# from outside backend/segmentation needs its mount here;

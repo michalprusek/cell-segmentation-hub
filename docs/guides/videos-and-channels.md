@@ -287,8 +287,11 @@ shifts, so a run can be audited later.
 
 ## Flat-field correction (uneven illumination)
 
-**Microtubule projects only, videos and stacks only.** The same upload dialog
-has a switch, **"Correct uneven illumination (flat field)"**, off by default.
+**Microtubule projects only, videos and stacks only.** After the registration
+question, the upload dialog asks a second one: **"Correct uneven
+illumination?"** It has no default. Yes corrects **the pictures themselves**,
+once, while the file is being stored; everything the app shows, segments and
+measures afterwards is of the corrected pictures.
 
 ### Why it exists
 
@@ -310,15 +313,20 @@ to 0.97 with the TIRF fall-off and changed by about 1.3 % between sessions.
 
 ### How to use it
 
-1. Turn the switch on. A file picker appears.
+1. Drop an `.nd2` or `.tif` into the project, answer the registration question,
+   then choose **"Yes, correct the images"**. (**"No, upload as recorded"**
+   stores the frames as they are. An `.mp4` or `.avi` is not asked about.)
 2. Choose **one solution image per fluorescent channel**, as `.nd2` or `.tif`
    (at most 8 files, each under 1 GB; a larger one is stopped while it
    uploads). Several fields of one solution in one file are better than one:
    they are combined by a per-pixel median, so dust or a bubble in one field
    drops out. A `.tif` with one channel should carry its laser line in its
    name (`InSol 488.tif`), see the rules below.
-3. Upload. While the switch is on and no reference is chosen, the upload
-   buttons wait. With the switch off, files chosen earlier are not sent.
+3. **"Correct & upload"**, which waits until a reference is chosen. **Back**
+   returns to the question and forgets the files.
+
+The answer cannot be changed later: to have the video the other way, upload it
+again.
 
 Each fluorescent channel of the movie is matched to **one** reference channel.
 A channel's laser line is the excitation an `.nd2` file stores for it, for
@@ -373,7 +381,8 @@ encoded, not the camera's counts.
 
 ### What happens at upload
 
-The reference is fitted once, after drift correction: a degree-4 polynomial
+Channel registration and drift correction run first. Then the reference is
+fitted once: a degree-4 polynomial
 surface F with mean 1 over the frame. The camera offset D is estimated from the
 movie's own frames of that channel (the darkest 0.1 % of their 4×4 block means;
 over single pixels the noise would put it about 12 counts low), never from the
@@ -420,8 +429,8 @@ The fit is refused rather than trusted when the reference cannot carry it:
 - **Saturated.** A field with pixels at the camera's ceiling is left out (its
   brightest part is cut off flat); a reference with nothing else is refused.
 
-The upload card then says what happened: one line naming the channels that will
-be corrected, and an amber line for each channel that will not, with the
+The upload card then says what happened: one line naming the channels that were
+corrected, and an amber line for each channel left as recorded, with the
 reason (no reference matches it, more than one does and a single solution
 image of its line should be uploaded, the only one is of
 another laser line, the movie records the channel on the IRM light path, a
@@ -432,23 +441,49 @@ saturated, was recorded with another camera setting, or gives no usable
 profile). An ND2 reference recorded **more than 12 hours** before or after the
 movie is used, with an amber note: the lamp, the alignment or the objective may
 have changed in between. A card with such a warning stays open until you close
-it. **A failed fit never fails the upload**: the movie is stored and that
-channel is simply exported uncorrected.
+it. **A refused reference never fails the upload**: the movie is
+stored and that channel stays as recorded. Only a failure in the middle of
+rewriting the frames does, because a stack corrected in part would look fine
+and measure wrong; the upload is then removed and can be repeated.
 
 ### What is corrected, and what is not
 
-Only background-subtracted readouts are divided by F, pixel by pixel, at the
-pixel's position on the camera (registration and drift shifts undone):
+Every stored frame of a corrected channel is rewritten, pixel by pixel:
 
-- `signalMinusBackground` of the microtubule metrics export;
-- `intensity_minus_background` of the kymograph trajectories and segments.
+```
+corrected = L + (recorded − L) / F
+```
 
-Every row names the profile in a provenance column (`flatFieldProfile`,
-`flat_field_profile`): `<reference file>:<reference channel>:<profile id>`,
-blank when uncorrected. The raw columns, the backgrounds, the displayed frames,
-the frame PNGs and the segmentation input are never changed. A corrected value
-is still in camera counts: what the microtubule would read at the field's
-average illumination.
+F is read at the pixel's position on the camera (registration and drift shifts
+undone). L is the level the camera shows without light, so a corrected value is
+still in camera counts: what the pixel would read at the field's average
+illumination. L is the offset D, refined to where the movie's background
+crosses zero illumination, within D's uncertainty: around D itself, which sits
+slightly too high, the corrected background kept 0.3-0.4 counts of its 2.6-2.7
+count fall-off on two real sessions, around L 0.1-0.2. The signal of a
+microtubule does not depend on it, because the band and its ring are corrected
+around the same level.
+
+| Uses the corrected pictures                          | Stays as recorded                         |
+| ---------------------------------------------------- | ----------------------------------------- |
+| the editor, thumbnails and playback                  | the uploaded original (`original.*`)      |
+| segmentation, when it runs on a fluorescent channel  | IRM and any channel without a reference   |
+| kymographs and intensity profiles                    | channels added after upload, still images |
+| every intensity column of the exports                | a frame the microscope never recorded     |
+
+The metrics export re-opens the original at full depth and puts it through the
+same correction first, so an exported intensity is the intensity of the
+displayed frame. **Do not divide exported numbers by an illumination profile
+again.** Every row names the profile in a provenance column
+(`flatFieldProfile`, `flat_field_profile`):
+`<reference file>:<reference channel>:<profile id>`, blank when the channel was
+not corrected.
+
+Two things to expect of a corrected picture: the noise of a dim corner grows
+with its signal (by 1/F, up to about 1.6 times), and the correction is as good
+as the reference. On real microtubules of five Assays sessions, which are
+corrected with the same profile, the ratio of corner to centre rose from 0.67
+to 0.87, not to 1; what makes up the rest is not known.
 
 ---
 

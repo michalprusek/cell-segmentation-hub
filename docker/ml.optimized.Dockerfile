@@ -128,9 +128,10 @@ COPY --chown=app:app backend/segmentation/ .
 # container fails to boot rather than quietly running the stock 89 Mpx limit
 # and refusing every large microscopy frame.
 COPY --chown=app:app backend/src/services/video/pythonHelpers/large_images.py ./large_images.py
-# The flat-field profile (illumination correction of measured intensities) has
-# ONE definition too, beside the helper that builds it at upload. The ML applies
-# it in /mt-metrics and /kymograph; flat on PYTHONPATH for the same reason.
+# The flat-field (illumination) correction has ONE definition too, beside the
+# helper that corrects the stored frames with it at upload. /mt-metrics reads
+# the original, which stays as recorded, and corrects it with the same code;
+# flat on PYTHONPATH for the same reason.
 COPY --chown=app:app backend/src/services/video/pythonHelpers/flat_field.py ./flat_field.py
 
 # Copy entrypoint script for automatic weight management
