@@ -305,6 +305,23 @@ describe('ImageUploader — register-channels prompt', () => {
     expect(screen.getByTestId('file-input')).toBeEnabled();
   });
 
+  it('keeps the first of two drops made before the zone is disabled', async () => {
+    let answer: (project: { id: string; type: string }) => void = () => {};
+    mockGetProject.mockImplementationOnce(
+      () => new Promise(resolve => (answer = resolve))
+    );
+    renderUploader();
+    await waitFor(() => expect(mockGetProject).toHaveBeenCalledWith('p1'));
+    const later = [new File(['y'], 'later.nd2')];
+    await act(async () => {
+      const both = [capturedOnDrop!(files), capturedOnDrop!(later)];
+      answer({ id: 'p1', type: 'spheroid' });
+      await Promise.all(both);
+    });
+    expect(mockStartUpload).toHaveBeenCalledTimes(1);
+    expect(mockStartUpload.mock.calls[0][1]).toBe(files);
+  });
+
   it('uploads into the project the files were dropped into', async () => {
     const { qc, rerender } = await renderAndSettle();
     await dropAndSettle();

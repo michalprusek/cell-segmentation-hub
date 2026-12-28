@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { useParams } from 'react-router-dom';
@@ -60,6 +60,9 @@ const ImageUploader = ({ onUploadComplete }: ImageUploaderProps) => {
   // A drop whose questions are not known yet (the project's type, a .tif's
   // page count). Another drop meanwhile would mix the two.
   const [preparing, setPreparing] = useState(false);
+  // The same, known at once: `preparing` disables the drop zone only after the
+  // next render, and two drops can arrive before it.
+  const preparingRef = useRef(false);
   const [step, setStep] = useState<PromptStep>('registration');
   const [registerChannels, setRegisterChannels] = useState(false);
   // Fluorescent-solution images; they ride with every video of this drop.
@@ -90,6 +93,8 @@ const ImageUploader = ({ onUploadComplete }: ImageUploaderProps) => {
         toast.error(t('images.selectProjectFirst'));
         return;
       }
+      if (preparingRef.current) return;
+      preparingRef.current = true;
       setPreparing(true);
       try {
         // The project's type decides whether anything is asked, so a drop made
@@ -116,6 +121,7 @@ const ImageUploader = ({ onUploadComplete }: ImageUploaderProps) => {
           false
         );
       } finally {
+        preparingRef.current = false;
         setPreparing(false);
       }
     },

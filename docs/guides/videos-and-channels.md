@@ -318,7 +318,8 @@ between sessions.
    then choose **"Yes, correct the images"**. (**"No, upload as recorded"**
    stores the frames as they are. A drop of only `.mp4`, `.avi` or still images
    is not asked about; a single-page `.tif` counts as a still image up to
-   20 MB and as a one-frame video above.)
+   20 MB and as a one-frame video above, unless it is a colour photograph,
+   which stays a still image and is not corrected.)
 2. Choose **one solution image per fluorescent channel**, as `.nd2` or `.tif`
    (at most 8 files, each under 1 GB; a larger one is stopped while it
    uploads). Several fields of one solution in one file are better than one:
@@ -337,8 +338,9 @@ The correction divides the movie by the reference pixel by pixel, so the light
 must fall on both the same way. Record the solution with the **same objective,
 laser, TIRF angle and magnification**, focused on the glass, bright (see *Too
 dim* below) but not saturated, in several fields. The part of the camera chip
-must be the movie's **or a larger one**: a reference of the whole chip is cut to
-the movie's part, so one of them serves every crop.
+must be the movie's. If both files are `.nd2` it can also be **a larger one**: a
+reference of the whole chip is cut to the movie's part, so one of them serves
+every crop.
 
 Where both files are `.nd2`, the recorded settings are compared. Another camera,
 binning, flip, rotation or magnification (more than 5 % in µm per pixel), or a
@@ -498,10 +500,13 @@ crosses zero illumination, within D's uncertainty: around D itself, which sits
 slightly too high, the corrected background kept 0.3-0.4 counts of its 2.6-2.7
 count fall-off on two real sessions, around L 0.1-0.2. The refinement is used
 only when the background follows F (R² of at least 0.3); in a dense or patchy
-layer it does not, and L stays D. When D itself is known to no better than 15
-counts, the card says so (`levelUncertain`): on one plate of 180 dense wells, D
-was then up to 60 counts too high, which moves the dimmest corner of a picture
-by up to 17.5 counts, and at most 11 (3.5) otherwise. In the signal of a
+layer it does not, and L stays D. The card says that the level is uncertain
+(`levelUncertain`) when D itself is known to no better than 15 counts and L
+stays there, or when the part of the background that F does not explain spreads
+over more than 15 counts. On one plate of 180 dense wells, 130 had a usable
+reference. In the 51 without the note, L was at most 8 counts off, which moves
+the dimmest corner of a picture by at most 2.3 counts; in the 79 with it, up to
+60 and 16.5. In the signal of a
 microtubule the error nearly cancels, because the band and its ring are corrected
 around the same level: on a real profile, one count of error in L moved the
 signal of 271 randomly placed lines by at most 0.011 counts. (A stored frame
