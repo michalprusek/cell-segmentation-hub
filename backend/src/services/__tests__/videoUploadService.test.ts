@@ -113,6 +113,7 @@ vi.mock('../video/pythonExtractor', () => ({
   correctDriftInContainer: correctDriftMock,
   buildFlatFieldInContainers: buildFlatFieldMock,
   EXIT_DRIFT_REWRITE_FAILED: 4,
+  EXIT_FLAT_FIELD_REWRITE_FAILED: 4,
 }));
 
 vi.mock('../../utils/config', () => ({
@@ -1154,8 +1155,10 @@ describe('videoUploadService — sparse channels', () => {
 });
 
 describe('videoUploadService — flat-field references', () => {
-  // The profile changes no pixel, so it is never allowed to cost the user an
-  // upload; and IRM is never corrected, which is the TypeScript side's rule
+  // The helper rewrites the stored frames, so it runs after everything that
+  // reads them as recorded (drift) and before everything that shows them
+  // (thumbnail, frame rows). While it has changed nothing, a failure must not
+  // cost the user the upload; and IRM is never corrected, which is the TypeScript side's rule
   // (`isIrmChannel`), so it is applied before the helper sees a channel.
   const REFS = [{ path: '/tmp/multer/ref-1', name: 'InSol 488.nd2' }];
   const CHANNELS = [
@@ -1242,16 +1245,38 @@ describe('videoUploadService — flat-field references', () => {
       { name: 'TIRF_488', displayName: 'TIRF 488', wavelengthNm: 525 },
     ]);
     expect(spec.references).toEqual(REFS);
-    // The movie itself, for its acquisition time (a reference recorded far
-    // from it is flagged on the card).
+    // The movie itself, for its data type and acquisition time.
     expect(spec.video).toBe(
       '/tmp/test-uploads/projects/proj-1/images/container-1/original.nd2'
     );
-    // The offset is read from the frames AS STORED, i.e. de-drifted.
+    // Drift is estimated on the frames as recorded; the thumbnail is drawn
+    // from the corrected ones.
     expect(correctDriftMock.mock.invocationCallOrder[0]).toBeLessThan(
       buildFlatFieldMock.mock.invocationCallOrder[0]
     );
+    expect(buildFlatFieldMock.mock.invocationCallOrder[0]).toBeLessThan(
+      sharpMock.mock.invocationCallOrder[0]
+    );
     expect(result.flatField).toEqual({ channels: APPLIED.channels });
+  });
+
+  it('moves the progress bar while the frames are rewritten, never backwards', async () => {
+    extractMock.mockResolvedValue(single());
+    buildFlatFieldMock.mockImplementation(async spec => {
+      spec.onProgress({ progress: 0.5 });
+      spec.onProgress({ progress: 1 });
+      return APPLIED;
+    });
+    const seen: { progress: number; key?: string }[] = [];
+    await upload({
+      flatFieldReferences: REFS,
+      onProgress: e => seen.push({ progress: e.progress, key: e.messageKey }),
+    });
+    const ours = seen.filter(e => e.key === 'images.upload.op.flatField');
+    expect(ours).toHaveLength(3);
+    expect(ours[2].progress).toBeGreaterThan(ours[0].progress);
+    const all = seen.map(e => e.progress);
+    expect(all).toEqual([...all].sort((a, b) => a - b));
   });
 
   it('builds nothing without references, and says nothing', async () => {
@@ -1269,11 +1294,11 @@ describe('videoUploadService — flat-field references', () => {
     expect(result).not.toHaveProperty('flatField');
   });
 
-  it('keeps the upload when the helper fails, and says every channel was left uncorrected', async () => {
+  it('keeps the upload when the helper fails before it changed a frame, and says so', async () => {
     extractMock.mockResolvedValue(single());
     buildFlatFieldMock.mockRejectedValue(
-      Object.assign(new Error('python helper build_flat_field.py was killed'), {
-        signal: 'SIGKILL',
+      Object.assign(new Error('python helper build_flat_field.py exited 2'), {
+        exitCode: 2,
       })
     );
     const result = await upload({ flatFieldReferences: REFS });
@@ -1294,6 +1319,20 @@ describe('videoUploadService — flat-field references', () => {
     });
   });
 
+  it.each([
+    ['fails while rewriting frames', { exitCode: 4 }],
+    ['is killed before it can say', { signal: 'SIGKILL' }],
+  ])('rolls the upload back when the helper %s', async (_what, how) => {
+    extractMock.mockResolvedValue(single());
+    buildFlatFieldMock.mockRejectedValue(Object.assign(new Error('boom'), how));
+    await expect(upload({ flatFieldReferences: REFS })).rejects.toThrow('boom');
+    expect(fsRmMock).toHaveBeenCalledWith(
+      '/tmp/test-uploads/projects/proj-1/images/container-1',
+      expect.objectContaining({ recursive: true })
+    );
+    expect(prismaImageCreateMany).not.toHaveBeenCalled();
+  });
+
   it('says there was nothing to correct when every channel is label-free', async () => {
     extractMock.mockResolvedValue(
       single([{ name: 'IRM', type: 'irm', isSegmentationSource: true }])
@@ -1303,7 +1342,7 @@ describe('videoUploadService — flat-field references', () => {
     expect(result.flatField).toEqual({ channels: [] });
   });
 
-  it('builds ONE profile for every position of a multi-position upload', async () => {
+  it('corrects every position of a multi-position upload in ONE call, before any is finalized', async () => {
     let nextId = 0;
     prismaImageCreate.mockImplementation(() =>
       Promise.resolve({ id: `container-${++nextId}` })
@@ -1331,7 +1370,12 @@ describe('videoUploadService — flat-field references', () => {
     );
     expect(result.containerIds).toHaveLength(3);
     expect(result.flatField).toEqual({ channels: APPLIED.channels });
-    // The source ND2 is read for its acquisition time, so it goes only after.
+    const [at] = buildFlatFieldMock.mock.invocationCallOrder;
+    expect(correctDriftMock).toHaveBeenCalledTimes(3);
+    expect(Math.max(...correctDriftMock.mock.invocationCallOrder)).toBeLessThan(at);
+    expect(sharpMock).toHaveBeenCalledTimes(3);
+    expect(Math.min(...sharpMock.mock.invocationCallOrder)).toBeGreaterThan(at);
+    // The source ND2 is read for its metadata, so it goes only after.
     const source = '/tmp/test-uploads/projects/proj-1/images/container-1/original.nd2';
     expect(buildFlatFieldMock.mock.calls[0][0].video).toBe(source);
     const rmOfSource = fsRmMock.mock.calls.findIndex(c => c[0] === source);

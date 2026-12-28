@@ -34,7 +34,7 @@ import { config } from '../../utils/config';
 import { logger } from '../../utils/logger';
 import { isSafeChannelName, type ChannelType } from '../video/types';
 import {
-  readFlatFieldProfiles,
+  readFlatFieldCorrections,
   readRegistrationOffsets,
   type FlatFieldProfileJson,
 } from '../video/containerSidecars';
@@ -197,17 +197,16 @@ export interface MTMetricsRow extends MTGrowthFields {
   stdIntensity: number | null;
   medianBackground: number | null;
   meanBackground: number | null;
-  /** The band mean minus the local background. Flat-field corrected (divided
-   *  per pixel by the illumination profile) when `flatFieldProfile` is set. */
+  /** The band mean minus the local background. */
   signalMinusBackground: number | null;
   /**
-   * The illumination profile `signalMinusBackground` was divided by, as
-   * `<reference file>:<reference channel>:<profile id>`, or `null` when it was
-   * not corrected: no reference at upload, a channel the reference did not
-   * cover, an IRM or added (PNG-backed) channel, or a geometry-only row. The
-   * raw columns (`sum/mean/median/stdIntensity`, the backgrounds) are never
-   * corrected. Appended after the columns that shipped before it, like
-   * `channelFrameSource`.
+   * What the picture this row was measured in had been corrected for uneven
+   * illumination with, as `<reference file>:<reference channel>:<profile id>`,
+   * or `null` when it was not corrected: the correction was not asked for at
+   * upload, the reference did not cover the channel, an IRM or added
+   * (PNG-backed) channel, or a geometry-only row. Every intensity of the row,
+   * backgrounds included, is of the picture the editor shows. Appended after
+   * the columns that shipped before it, like `channelFrameSource`.
    */
   flatFieldProfile: string | null;
   /**
@@ -410,9 +409,10 @@ interface MLMTMetricsRequest {
    *  2026-08-28. */
   sparse_fill?: Record<string, Record<string, number>>;
   /** Illumination profiles from the container's `flat_field.json`, volume
-   *  channel machine name -> profile. The ML divides that channel's
-   *  `signal_minus_background` by it per pixel and names it in the row's
-   *  `flat_field_profile`. Omitted when no sampled volume channel has one,
+   *  channel machine name -> profile. The original holds the movie as
+   *  recorded; the ML corrects these channels' planes as the upload corrected
+   *  the stored frames, before it measures anything, and names the profile in
+   *  the row's `flat_field_profile`. Omitted when no sampled volume channel has one,
    *  which keeps the body byte-identical for every container uploaded without
    *  a reference, and an un-recreated ML (`extra="forbid"`) from 422-ing. */
   flat_field?: Record<string, FlatFieldProfileJson>;
@@ -956,16 +956,17 @@ export async function computeMTMetrics(
     // channel's intensity would be read at the wrong pixels.
     const channelOffsets = await readRegistrationOffsets(absoluteOriginalPath);
 
-    // Illumination profiles built at upload from a fluorescent-solution
-    // reference. Only VOLUME channels: an added (PNG-backed) channel was not
-    // acquired with the reference, and the ML would ignore its profile anyway.
-    const flatProfiles = await readFlatFieldProfiles(
+    // Channels whose stored frames the upload corrected for uneven
+    // illumination: the ML puts the original's planes through the same
+    // correction, so the numbers are of the picture the user sees. Only VOLUME
+    // channels: an added (PNG-backed) one is measured from its stored frames.
+    const corrections = await readFlatFieldCorrections(
       path.dirname(absoluteOriginalPath)
     );
     const flatField: Record<string, FlatFieldProfileJson> = {};
     for (const name of names) {
-      if (flatProfiles[name]) {
-        flatField[name] = flatProfiles[name];
+      if (corrections[name]) {
+        flatField[name] = corrections[name].profile;
       }
     }
 
@@ -1732,7 +1733,7 @@ const CSV_HEADERS: readonly (keyof MTMetricsRow)[] = [
   // Growth against the previous observation of the same trackId
   // (`mtGrowthRate.ts`). Appended after `channelFrameSource` by the same rule.
   ...MT_GROWTH_RATE_COLUMNS,
-  // The flat-field profile `signalMinusBackground` was divided by. Appended
+  // What the measured picture was corrected with. Appended
   // after the growth columns (which shipped first) for the same reason.
   'flatFieldProfile',
   // The clock of the growth record (real frame times), appended after the

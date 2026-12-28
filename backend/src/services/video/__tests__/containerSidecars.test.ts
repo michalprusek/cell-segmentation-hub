@@ -1,41 +1,16 @@
-import { describe, it, expect, vi } from 'vitest';
+import * as fs from 'fs/promises';
+import { beforeEach, describe, it, expect, vi } from 'vitest';
 
 vi.mock('../../../utils/logger', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
+import { logger } from '../../../utils/logger';
 import {
   FLAT_FIELD_PROFILE_SCHEMA,
-  channelShifts,
-  flatFieldLabelId,
-  flatFieldProfileId,
+  readFlatFieldCorrections,
   sanitizeFlatFieldProfile,
 } from '../containerSidecars';
-
-describe('channelShifts', () => {
-  const offsets = {
-    '0': [
-      [0, 0],
-      [2, -3],
-    ],
-    '5': [
-      [1, 1],
-      [0, 0],
-    ],
-    '7': [[4, 4]],
-  };
-
-  it("keeps one channel's non-zero shifts by absolute frame index", () => {
-    expect(channelShifts(offsets, 1)).toEqual({ '0': [2, -3] });
-    expect(channelShifts(offsets, 0)).toEqual({ '5': [1, 1], '7': [4, 4] });
-  });
-
-  it('is empty without a sidecar or for an index it does not hold', () => {
-    expect(channelShifts(undefined, 0)).toEqual({});
-    expect(channelShifts(offsets, 3)).toEqual({});
-    expect(channelShifts(offsets, -1)).toEqual({});
-  });
-});
 
 describe('sanitizeFlatFieldProfile', () => {
   const good = {
@@ -49,6 +24,7 @@ describe('sanitizeFlatFieldProfile', () => {
     height: 512,
     offset: 109,
     offset_source: 'estimated',
+    pedestal: 106.5,
     reference: { file: 'insol.nd2', channel: '488', offsetPlanes: 12 },
     n_fields: 6,
     fit_r2: 0.98,
@@ -69,6 +45,9 @@ describe('sanitizeFlatFieldProfile', () => {
       width: 512,
       height: 512,
       offset: 109,
+      // The level the stored frames were corrected around: lost here, the
+      // metrics would be of another picture.
+      pedestal: 106.5,
       reference: { file: 'insol.nd2', channel: '488', offsetPlanes: 12 },
       n_fields: 6,
       fit_r2: 0.98,
@@ -115,65 +94,68 @@ describe('sanitizeFlatFieldProfile', () => {
   });
 });
 
-describe('the profile id the kymograph store compares (#717)', () => {
-  // `PINNED_PROFILE` in pythonHelpers/tests/test_flat_field.py: what
-  // `FlatFieldProfile.to_json` wrote, and the label the ML gives it.
+describe('readFlatFieldCorrections', () => {
+  const LABEL = 'InSol 488.nd2:488 InSol:618f9a087a8c';
   const WRITTEN = {
-    schema: 'spheroseg.flat_field/1',
+    schema: FLAT_FIELD_PROFILE_SCHEMA,
     id: '618f9a087a8c',
-    label: 'InSol 488.nd2:488 InSol:618f9a087a8c',
+    label: LABEL,
     degree: 1,
-    terms: [
-      [0, 0],
-      [0, 1],
-      [1, 0],
-    ],
     coefficients: [1.0000000000000002, 0.0523, -1e-5],
     width: 64,
     height: 48,
     offset: 109.5,
-    offset_source: 'estimated',
-    reference: {
-      file: 'InSol 488.nd2',
-      channel: '488 InSol',
-      source: 'uploaded reference',
-      offsetPlanes: 40,
-    },
-    n_fields: 4,
-    fit_r2: 0.99,
-    corner_over_centre: [0.7, 0.68, 0.66, 0.65],
-    signal_above_offset: null,
-    clipped_fraction: null,
-    fit_residual: null,
-    offset_uncertainty: null,
-    offset_error: null,
+    pedestal: 107.25,
+    reference: { file: 'InSol 488.nd2', channel: '488 InSol' },
+  };
+  const sidecar = (change: Record<string, unknown> = {}) =>
+    JSON.stringify({
+      schema: 'spheroseg.flat_field_sidecar/2',
+      channels: { TIRF_488: WRITTEN },
+      ...change,
+    });
+  const read = (content: string | null) => {
+    vi.mocked(fs.readFile).mockImplementation((async (file: unknown) => {
+      expect(file).toBe('/uploads/c1/flat_field.json');
+      if (content === null) {
+        throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+      }
+      return content;
+    }) as unknown as typeof fs.readFile);
+    return readFlatFieldCorrections('/uploads/c1');
   };
 
-  it('is the id the profile was written with, which the label the ML answers ends with', () => {
-    expect(sanitizeFlatFieldProfile(WRITTEN)).not.toBeNull();
-    expect(flatFieldProfileId(WRITTEN)).toBe('618f9a087a8c');
-    expect(flatFieldLabelId(WRITTEN.label)).toBe(flatFieldProfileId(WRITTEN));
-    // The coefficients go to the ML exactly as written, so it recomputes the
-    // same id.
-    expect(
-      JSON.parse(JSON.stringify(sanitizeFlatFieldProfile(WRITTEN))).coefficients
-    ).toEqual(WRITTEN.coefficients);
+  beforeEach(() => {
+    vi.mocked(logger.warn).mockClear();
+  });
+
+  it("answers each corrected channel's profile and its label", async () => {
+    const out = await read(sidecar());
+    expect(Object.keys(out)).toEqual(['TIRF_488']);
+    expect(out.TIRF_488.label).toBe(LABEL);
+    // Exactly as written: the ML corrects the original with these numbers, as
+    // the upload corrected the frames.
+    expect(JSON.parse(JSON.stringify(out.TIRF_488.profile))).toMatchObject({
+      coefficients: WRITTEN.coefficients,
+      offset: 109.5,
+      pedestal: 107.25,
+    });
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it('is empty and silent for a container that was not corrected', async () => {
+    expect(await read(null)).toEqual({});
+    expect(logger.warn).not.toHaveBeenCalled();
   });
 
   it.each([
-    ['no id', { ...WRITTEN, id: undefined }],
-    ['an id that is no hash', { ...WRITTEN, id: '618F9A087A8C' }],
-    ['a short id', { ...WRITTEN, id: '618f9a' }],
-    ['a number', { ...WRITTEN, id: 618 }],
-    ['not an object', 'profile'],
-  ])('is null for %s', (_what, raw) => {
-    expect(flatFieldProfileId(raw)).toBeNull();
-  });
-
-  it.each([
-    ['the id alone', '618f9a087a8c'],
-    ['a file name with a colon', 'run:2.nd2:488 InSol:618f9a087a8c'],
-  ])('is read from a label of %s', (_what, label) => {
-    expect(flatFieldLabelId(label)).toBe('618f9a087a8c');
+    ['truncated', '{"schema": "spheroseg.flat_field_sidecar/2", "chan'],
+    // Version 1 described uncorrected frames.
+    ['of version 1', sidecar({ schema: 'spheroseg.flat_field_sidecar/1' })],
+    ['without a label', sidecar({ channels: { A: { ...WRITTEN, label: null } } })],
+    ['with a bad profile', sidecar({ channels: { A: { ...WRITTEN, degree: 0 } } })],
+  ])('answers nothing and says so for a sidecar %s', async (_what, content) => {
+    expect(await read(content)).toEqual({});
+    expect(logger.warn).toHaveBeenCalledTimes(1);
   });
 });

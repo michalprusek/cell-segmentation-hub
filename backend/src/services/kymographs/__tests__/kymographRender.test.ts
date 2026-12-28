@@ -1343,7 +1343,7 @@ describe('the kymograph store', () => {
       await fs.writeFile(
         file,
         JSON.stringify({
-          schema: 'spheroseg.flat_field_sidecar/1',
+          schema: 'spheroseg.flat_field_sidecar/2',
           createdAt: '2026-12-18T00:00:00Z',
           references: ['insol.nd2'],
           channels: { GFP: profile },
@@ -1351,9 +1351,8 @@ describe('the kymograph store', () => {
         })
       );
     }
-    const prefix = (name: string) => name.split('.')[0];
 
-    it('the trajectories are stored and served with the profile, under a version of their own', async () => {
+    it('the trajectories are stored and served with the profile', async () => {
       await putSidecar(PROFILE);
       build.mockResolvedValueOnce(imageResult());
       await render(IMAGE);
@@ -1366,70 +1365,18 @@ describe('the kymograph store', () => {
       const second = await render(TRAJECTORIES);
       expect(build).toHaveBeenCalledTimes(2);
       expect(second).toStrictEqual(first);
-      expect(second.flatFieldProfile).toBe(LABEL);
-
-      const files = await storeFiles();
-      const image = files.find(f => f.endsWith('.image.kymo.json'));
-      const auto = files.find(f => f.endsWith('.auto.kymo.json'));
-      expect(files).toHaveLength(2);
-      expect(prefix(auto!)).not.toBe(prefix(image!));
+      expect(await storeFiles()).toHaveLength(2);
     });
 
-    it('another profile is a miss for the trajectories, not for the picture', async () => {
-      await putSidecar(PROFILE);
-      build.mockResolvedValueOnce(imageResult());
-      await render(IMAGE);
-      build.mockResolvedValueOnce(
-        result({ tracks: DETECTED, flatFieldProfile: LABEL })
-      );
-      await render(TRAJECTORIES);
-      expect(build).toHaveBeenCalledTimes(2);
-
-      await putSidecar({ ...PROFILE, coefficients: [1, 0.06, -0.05] });
-      build.mockResolvedValueOnce(
-        result({ tracks: DETECTED, flatFieldProfile: LABEL })
-      );
-      await render(TRAJECTORIES);
-      expect(build).toHaveBeenCalledTimes(3);
-      await render(IMAGE);
-      expect(build).toHaveBeenCalledTimes(3);
-    });
-
-    it('a profile written after the trajectories were stored is a miss: they were not corrected', async () => {
+    it('trajectories stored without the name of their profile are computed again', async () => {
       build.mockResolvedValueOnce(result({ tracks: DETECTED }));
-      const plain = await render(TRAJECTORIES);
-      expect(plain.flatFieldProfile).toBeNull();
+      expect((await render(TRAJECTORIES)).flatFieldProfile).toBeNull();
       await putSidecar(PROFILE);
       build.mockResolvedValueOnce(
         result({ tracks: DETECTED, flatFieldProfile: LABEL })
       );
-      const corrected = await render(TRAJECTORIES);
-      expect(build).toHaveBeenCalledTimes(2);
-      expect(corrected.flatFieldProfile).toBe(LABEL);
-    });
-
-    it('trajectories corrected with another profile than the one on file are served, not stored', async () => {
-      // Review of #717, round 2, finding 4: the stamp is read before the
-      // request, the request reads the sidecar again. An answer naming
-      // another profile id than the stamp's is not kept under the stamp.
-      await putSidecar(PROFILE);
-      build.mockResolvedValue(
-        result({ tracks: DETECTED, flatFieldProfile: 'insol.nd2:488:0123456789ab' })
-      );
-      const response = await render(TRAJECTORIES);
-      expect(response.trajectories).toStrictEqual(DETECTED_ANSWER);
-      expect(await storeFiles()).toEqual([]);
-      await render(TRAJECTORIES);
-      expect(build).toHaveBeenCalledTimes(2);
-    });
-
-    it('uncorrected trajectories under a profile are served, not stored', async () => {
-      await putSidecar(PROFILE);
-      build.mockResolvedValue(result({ tracks: DETECTED }));
-      const response = await render(TRAJECTORIES);
-      expect(response.trajectories).toStrictEqual(DETECTED_ANSWER);
-      expect(await storeFiles()).toEqual([]);
-      await render(TRAJECTORIES);
+      expect((await render(TRAJECTORIES)).flatFieldProfile).toBe(LABEL);
+      expect((await render(TRAJECTORIES)).flatFieldProfile).toBe(LABEL);
       expect(build).toHaveBeenCalledTimes(2);
     });
   });

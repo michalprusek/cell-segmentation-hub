@@ -59,7 +59,7 @@ import { logger } from '../../utils/logger';
 import {
   DEFAULT_INTENSITY_WIDTH,
   buildKymographBatch,
-  kymographFlatFieldStamp,
+  kymographFlatFieldProfile,
   type KymographBatchOutcome,
   type KymographServiceInput,
 } from '../kymographService';
@@ -77,7 +77,6 @@ import {
   kymographStoreFileName,
   kymographStoreVersion,
   pruneStore,
-  storePartVersion,
   toStoredPart,
   writeStoredPart,
   type KymoStorePart,
@@ -238,10 +237,7 @@ export class KymographStoreService {
   /** Per version, not per trackId: a tracking pass re-mints every trackId,
    *  and a part that keeps failing would start over after each. */
   private failureKey(target: KymoStoreTarget, part: KymoStorePart): string {
-    return `${target.container.id}:${target.channel}:${storePartVersion(
-      target,
-      part
-    )}:${part}`;
+    return `${target.container.id}:${target.channel}:${target.version}:${part}`;
   }
 
   private isBackedOff(target: KymoStoreTarget, part: KymoStorePart): boolean {
@@ -330,11 +326,8 @@ export class KymographStoreService {
       fresh: true,
     });
     const withSet = await this.tracksWithSet(containerId, channel);
-    // What the auto parts' requests send as `flat_field`: part of their
-    // version (`storePartVersion`). One read per job; the sidecar is written
-    // once, at upload.
-    const { stamp: flatField, profileId: flatFieldProfileId } =
-      await kymographFlatFieldStamp(row, channel);
+    // One read per job: the frames are corrected once, at upload.
+    const flatFieldProfile = await kymographFlatFieldProfile(row, channel);
 
     const keep = new Set<string>();
     const work: Work[] = [];
@@ -354,21 +347,19 @@ export class KymographStoreService {
         version,
         answerVersion,
         frameStamp,
-        flatField,
-        flatFieldProfileId,
+        flatFieldProfile,
       };
       const parts: KymoStorePart[] = [];
       for (const part of PARTS) {
-        const partVersion = storePartVersion(target, part);
-        keep.add(kymographStoreFileName(partVersion, part));
+        keep.add(kymographStoreFileName(version, part));
         if (
           (part === 'image' || !withSet.has(trackId)) &&
-          !versions.has(`${partVersion}:${part}`) &&
+          !versions.has(`${version}:${part}`) &&
           !this.isBackedOff(target, part) &&
           !(await hasStoredPart(target, part))
         ) {
           parts.push(part);
-          versions.add(`${partVersion}:${part}`);
+          versions.add(`${version}:${part}`);
         }
       }
       if (parts.length > 0) {

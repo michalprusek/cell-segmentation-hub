@@ -258,9 +258,9 @@ export interface KymoRenderResponse {
    *  track index read BEFORE the kymograph was built; null only for a transient render. The editor
    *  sends it back as KymoSaveSetRequest.expectedGeometryHash. */
   geometryHash: string | null;
-  /** The illumination profile the trajectories' `intensityMinusBackground` was divided by
-   *  (`<reference file>:<reference channel>:<id>`, from the fluorescent-solution reference given at
-   *  upload), or null when it was not corrected. Signal and background stay raw counts. */
+  /** What the frames the trajectories' intensities were read from had been corrected for uneven
+   *  illumination with, at upload (`<reference file>:<reference channel>:<id>` of the
+   *  fluorescent-solution reference), or null when they were not. */
   flatFieldProfile: string | null;
 }
 

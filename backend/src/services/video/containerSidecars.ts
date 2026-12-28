@@ -5,8 +5,10 @@
  * - `registration.json`: per-frame `[dy, dx]` offsets by C-axis channel index,
  *   written by the extractor when channel registration ran at upload and
  *   composed with drift correction. A STORED frame is `shift(raw, dy, dx)`.
- * - `flat_field.json`: per-channel illumination profiles, written at upload by
+ * - `flat_field.json`: the channels whose STORED frames were corrected for
+ *   uneven illumination at upload, and the profile of each, written by
  *   `pythonHelpers/build_flat_field.py` from a fluorescent-solution reference.
+ *   The original stays as uploaded, so what reads it applies the profile.
  *
  * Both readers rebuild what they return from validated numbers instead of
  * forwarding the parsed file into an outbound ML request: a hand-edited or
@@ -88,34 +90,15 @@ export async function readRegistrationOffsetsIn(
   }
 }
 
-/**
- * One channel's shifts out of {@link readRegistrationOffsets}: absolute
- * `frameIndex -> [dy, dx]` for C-axis channel `cIndex`. A frame the sidecar has
- * no entry for is left out, which the ML reads as unshifted.
- */
-export function channelShifts(
-  offsets: Record<string, number[][]> | undefined,
-  cIndex: number
-): Record<string, [number, number]> {
-  const out: Record<string, [number, number]> = {};
-  if (!offsets || !Number.isInteger(cIndex) || cIndex < 0) {
-    return out;
-  }
-  for (const [frame, rows] of Object.entries(offsets)) {
-    const o = rows[cIndex];
-    if (o && (o[0] !== 0 || o[1] !== 0)) {
-      out[frame] = [o[0], o[1]];
-    }
-  }
-  return out;
-}
-
 // ---------------------------------------------------------------------------
 //  flat_field.json
 // ---------------------------------------------------------------------------
 
 export const FLAT_FIELD_SIDECAR = 'flat_field.json';
-export const FLAT_FIELD_SIDECAR_SCHEMA = 'spheroseg.flat_field_sidecar/1';
+/** `SIDECAR_SCHEMA` in `build_flat_field.py`. Version 2 says the stored frames
+ *  ARE corrected; version 1 (never written in production) described a profile
+ *  the exports divided by, over uncorrected frames. */
+export const FLAT_FIELD_SIDECAR_SCHEMA = 'spheroseg.flat_field_sidecar/2';
 /** `flat_field.SCHEMA` in `pythonHelpers/flat_field.py`. */
 export const FLAT_FIELD_PROFILE_SCHEMA = 'spheroseg.flat_field/1';
 
@@ -131,6 +114,9 @@ export interface FlatFieldProfileJson {
   height: number;
   offset: number;
   offset_source: string;
+  /** The level a corrected picture is scaled around, null = `offset`. Dropped
+   *  here, the metrics would be read from another picture than the frames. */
+  pedestal: number | null;
   reference: Record<string, string | number>;
   n_fields: number;
   fit_r2: number | null;
@@ -151,7 +137,7 @@ function positiveInt(v: unknown): number | null {
 }
 
 /** A profile rebuilt from known keys, or null when it cannot be one (the
- *  channel is then exported uncorrected, and says so). */
+ *  channel is then measured uncorrected, and the export says so). */
 export function sanitizeFlatFieldProfile(
   raw: unknown
 ): FlatFieldProfileJson | null {
@@ -210,6 +196,7 @@ export function sanitizeFlatFieldProfile(
       typeof d.offset_source === 'string'
         ? d.offset_source.slice(0, 40)
         : 'estimated',
+    pedestal: finiteOrNull(d.pedestal),
     reference,
     n_fields: positiveInt(d.n_fields) ?? 0,
     fit_r2: finiteOrNull(d.fit_r2),
@@ -221,57 +208,28 @@ export function sanitizeFlatFieldProfile(
   };
 }
 
-/** `FlatFieldProfile.id` in `flat_field.py`: 12 hex digits. */
-const FLAT_FIELD_PROFILE_ID = /^[0-9a-f]{12}$/;
+/** Longest provenance label kept (two file-system names and an id). */
+const MAX_LABEL = 600;
 
-/**
- * The id a sidecar profile names, or null when it names none that could be
- * one. `to_json` writes it from the coefficients the sanitized profile
- * carries unchanged, and the ML recomputes it from them, so it is the id the
- * ML ends its answer's `flat_field_profile` with (`<file>:<channel>:<id>`).
- */
-export function flatFieldProfileId(raw: unknown): string | null {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    return null;
-  }
-  const id = (raw as Record<string, unknown>).id;
-  return typeof id === 'string' && FLAT_FIELD_PROFILE_ID.test(id) ? id : null;
-}
-
-/** The id an answer's `flat_field_profile` label ends with: its last
- *  `:`-separated part (`FlatFieldProfile.label` never leaves the id out). */
-export function flatFieldLabelId(label: string): string {
-  return label.slice(label.lastIndexOf(':') + 1);
-}
-
-/** One channel's profile, as sent to the ML, and the id it was written with
- *  (`flatFieldProfileId`), which is not sent. */
-export interface FlatFieldEntry {
+/** What one channel's stored frames were corrected with. */
+export interface FlatFieldCorrection {
   profile: FlatFieldProfileJson;
-  id: string | null;
+  /** `FlatFieldProfile.label`: `<reference file>:<reference channel>:<id>`. */
+  label: string;
 }
 
 /**
- * The illumination profiles of a container, channel machine name -> profile,
- * read from the `flat_field.json` in its directory (next to its original). Empty when the upload
- * came without a reference (every container before 2026-12-18), when the
- * sidecar names no profile, or when it cannot be read; the last is logged,
- * since the export then ships uncorrected numbers the user asked to correct
- * (the provenance column says so per row).
+ * The corrected channels of a container, machine name -> what they were
+ * corrected with, from the `flat_field.json` in its directory. Empty when the
+ * upload did not ask for the correction or no channel got one.
+ *
+ * A sidecar that is there but cannot be used is logged: the stored frames are
+ * corrected, and the metrics, read from the uncorrected original, would not be
+ * (the provenance column is then blank).
  */
-export async function readFlatFieldProfiles(
+export async function readFlatFieldCorrections(
   containerDir: string
-): Promise<Record<string, FlatFieldProfileJson>> {
-  const entries = await readFlatFieldEntries(containerDir);
-  return Object.fromEntries(
-    Object.entries(entries).map(([name, entry]) => [name, entry.profile])
-  );
-}
-
-/** `readFlatFieldProfiles` with each profile's id beside it. */
-export async function readFlatFieldEntries(
-  containerDir: string
-): Promise<Record<string, FlatFieldEntry>> {
+): Promise<Record<string, FlatFieldCorrection>> {
   const sidecarPath = path.join(containerDir, FLAT_FIELD_SIDECAR);
   let parsed: unknown;
   try {
@@ -279,8 +237,8 @@ export async function readFlatFieldEntries(
   } catch (err) {
     if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') {
       logger.warn(
-        `${sidecarPath} present but unreadable; intensities are exported ` +
-          'WITHOUT flat-field correction',
+        `${sidecarPath} present but unreadable; the stored frames are ` +
+          'corrected for the illumination, the metrics will not be',
         'ContainerSidecars',
         { error: err instanceof Error ? err.message : String(err) }
       );
@@ -295,23 +253,24 @@ export async function readFlatFieldEntries(
     typeof sidecar.channels !== 'object'
   ) {
     logger.warn(
-      `${sidecarPath} is not a ${FLAT_FIELD_SIDECAR_SCHEMA} sidecar; ` +
-        'intensities are exported WITHOUT flat-field correction',
+      `${sidecarPath} is not a ${FLAT_FIELD_SIDECAR_SCHEMA} sidecar; the ` +
+        'metrics are measured without illumination correction',
       'ContainerSidecars'
     );
     return {};
   }
-  const out: Record<string, FlatFieldEntry> = {};
+  const out: Record<string, FlatFieldCorrection> = {};
   for (const [name, raw] of Object.entries(
     sidecar.channels as Record<string, unknown>
   )) {
     const profile = sanitizeFlatFieldProfile(raw);
-    if (profile) {
-      out[name] = { profile, id: flatFieldProfileId(raw) };
+    const label = (raw as { label?: unknown } | null)?.label;
+    if (profile && typeof label === 'string' && label) {
+      out[name] = { profile, label: label.slice(0, MAX_LABEL) };
     } else {
       logger.warn(
-        `${sidecarPath}: the profile for one channel is malformed; that ` +
-          'channel is exported WITHOUT flat-field correction',
+        `${sidecarPath}: the profile of one channel is malformed; its stored ` +
+          'frames are corrected for the illumination, its metrics will not be',
         'ContainerSidecars',
         { channel: name.slice(0, 80) }
       );

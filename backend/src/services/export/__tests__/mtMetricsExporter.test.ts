@@ -1403,6 +1403,7 @@ describe('computeMTMetrics — flat-field profiles', () => {
     height: 5,
     offset: 109.5,
     offset_source: 'estimated',
+    pedestal: 107.25,
     reference: {
       file: 'insol.nd2',
       channel: '488',
@@ -1421,7 +1422,7 @@ describe('computeMTMetrics — flat-field profiles', () => {
     files.set(
       sidecarPath,
       JSON.stringify({
-        schema: 'spheroseg.flat_field_sidecar/1',
+        schema: 'spheroseg.flat_field_sidecar/2',
         createdAt: '2026-12-18T00:00:00Z',
         references: ['insol.nd2'],
         channels,
@@ -1496,6 +1497,8 @@ describe('computeMTMetrics — flat-field profiles', () => {
       width: 5,
       height: 5,
       offset: 109.5,
+      // Without it the ML would correct around another level than the upload.
+      pedestal: 107.25,
       reference: { file: 'insol.nd2', channel: '488' },
     });
     expect(rows.map(r => [r.channel, r.flatFieldProfile])).toEqual([
@@ -1552,7 +1555,7 @@ describe('computeMTMetrics — flat-field profiles', () => {
   });
 
   it('a sidecar that is not JSON leaves the export uncorrected, loudly', async () => {
-    files.set(sidecarPath, '{"schema": "spheroseg.flat_field_sidecar/1", "chan');
+    files.set(sidecarPath, '{"schema": "spheroseg.flat_field_sidecar/2", "chan');
     prismaMock.image.findMany.mockResolvedValueOnce([container]);
     axiosPostMock.mockResolvedValueOnce({
       data: { rows: [], frames_processed: 1, frame_height: 5, frame_width: 5 },
@@ -1563,7 +1566,7 @@ describe('computeMTMetrics — flat-field profiles', () => {
     const [, body] = axiosPostMock.mock.calls[0];
     expect(body.flat_field).toBeUndefined();
     expect(logger.warn).toHaveBeenCalledWith(
-      expect.stringContaining('WITHOUT flat-field correction'),
+      expect.stringContaining('present but unreadable'),
       'ContainerSidecars',
       expect.anything()
     );
