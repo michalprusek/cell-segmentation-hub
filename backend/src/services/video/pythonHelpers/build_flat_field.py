@@ -144,7 +144,7 @@ A reference stands for the movie pixel by pixel. Where both files record it
 (ND2), one of another camera, magnification or readout, or of a part of the
 sensor that does not cover the movie's, is refused (``otherSetup``): two movies
 of one day and one size came from regions 233 px apart. One of a LARGER part is
-cut to the movie's (:func:`_crop_to`), so one whole-chip solution serves every
+cut to the movie's (:func:`_cuts`), so one whole-chip solution serves every
 crop.
 
 A reference that fits is used with a warning when it was recorded more than
@@ -174,7 +174,7 @@ import re
 import sys
 import traceback
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Optional
@@ -302,12 +302,13 @@ class Setup:
     #: ``(x0, y0, x1, y1)`` of the frame on the sensor. Its axes are the
     #: picture's: on two movies of one camera cropped differently, the
     #: sensor's own column and row pattern moved by exactly the difference
-    #: (2026-12-28: 232, 370, 138 columns found, 233, 370, 137 recorded). Known
-    #: only for a frame of as many pixels, so never for a binned one.
+    #: (2026-12-28: 232, 370, 138 columns found, 233, 370, 137 recorded).
     region: Optional[tuple[int, int, int, int]] = None
+    #: Pixels of :attr:`region` along each side of one pixel of the frame.
+    binning: int = 1
     um_per_px: Optional[float] = None
-    #: Binning, flips and rotation.
-    readout: Optional[tuple] = None
+    #: Binning (x, y), flips and rotation, each None when not recorded.
+    readout: tuple = (None,) * 5
     #: iLas2's angle; 0 is epi-illumination.
     tirf_angle: Optional[float] = None
 
@@ -320,7 +321,8 @@ class Setup:
                 > PIXEL_SIZE_TOLERANCE * self.um_per_px):
             return (f"recorded at {ref.um_per_px:.4f} um per pixel, not "
                     f"{self.um_per_px:.4f}")
-        if self.readout and ref.readout and self.readout != ref.readout:
+        if (any(a != b for a, b in zip(self.readout, ref.readout) if None not in (a, b))
+                or (self.region and ref.region and self.binning != ref.binning)):
             return "recorded with another binning, flip or rotation of the camera"
         if self.region and ref.region and self._window(ref) is None:
             return (f"recorded on the camera region {ref.region}, which does not cover "
@@ -330,7 +332,9 @@ class Setup:
     def _window(self, ref: "Setup") -> Optional[tuple[slice, slice]]:
         (x0, y0, x1, y1), (a0, b0, a1, b1) = self.region, ref.region  # type: ignore[misc]
         if a0 <= x0 and b0 <= y0 and x1 <= a1 and y1 <= b1:
-            return np.s_[y0 - b0:y1 - b0, x0 - a0:x1 - a0]
+            n = self.binning
+            top, left = (y0 - b0) // n, (x0 - a0) // n
+            return np.s_[top:top + (y1 - y0) // n, left:left + (x1 - x0) // n]
         return None
 
     def window(self, ref: "Setup") -> Optional[tuple[slice, slice]]:
@@ -366,8 +370,15 @@ class RefChannel:
     #: A file of this one channel whose name says it is a solution
     #: (``InSol 488 day2.tif`` with a channel ``C1``).
     file_solution: bool = False
-    #: How it was recorded; its region is the movie's once cropped to it.
     setup: Setup = Setup()
+    #: The same fields cut to a smaller region a channel of the movie was
+    #: recorded on (:func:`_cuts`).
+    cuts: dict[tuple[int, int, int, int], flat_field.ReferenceStack] = field(
+        default_factory=dict)
+
+    def fields_for(self, movie: Setup) -> flat_field.ReferenceStack:
+        """The fields on the pixels of a channel recorded as ``movie``."""
+        return self.cuts.get(movie.region, self.stack)  # type: ignore[arg-type]
 
     @property
     def label(self) -> str:
@@ -649,22 +660,32 @@ def nd2_setups(f, count: int) -> list[Setup]:
         if (x0, y0, x1, y1) == (0, 0, 0, 0):  # the whole sensor
             pixels = formats[0]["Desc"]["SensorPixels"]
             x1, y1 = int(pixels["i0000000000"]), int(pixels["i0000000001"])
-        return (x0, y0, x1, y1) if (x1 - x0, y1 - y0) == size else None
+        # Every pixel of a binned frame is n x n of the region's.
+        n = (x1 - x0) // size[0]
+        if n < 1 or (x1 - x0, y1 - y0) != (n * size[0], n * size[1]):
+            return None
+        return x0, y0, x1, y1
 
     def readout(camera: dict) -> tuple:
-        desc, props = camera["FormatQuality"]["Desc"], camera["PropertiesFast"]
-        return (float(desc["BinningX"]), float(desc["BinningY"]),
-                *(props.get(k) for k in ("Cam0Flip", "Cam0Rotate180", "Rotate")))
+        def of(block: str, key: str):
+            return _optional(lambda: camera[block][key])
 
-    pixel_size = _optional(lambda: _positive(f.voxel_size().x))
+        desc = of("FormatQuality", "Desc") or {}
+        return (*(_optional(lambda: float(desc[k])) for k in ("BinningX", "BinningY")),
+                *(of("PropertiesFast", k) for k in ("Cam0Flip", "Cam0Rotate180", "Rotate")))
+
+    # An uncalibrated file reads as 1 um per pixel.
+    pixel_size = _optional(lambda: _positive(f.voxel_size().x)
+                           if f.metadata.channels[0].volume.axesCalibrated[0] else None)
     out = []
     for part, setting in _nd2_planes(f, count):
         camera = setting.get("CameraSetting") or {}
         name = _optional(lambda: camera.get("CameraUniqueName"))
         angle = _TIRF_ANGLE.search(part)
+        on = _optional(lambda: region(camera))
         out.append(Setup(camera=name if isinstance(name, str) and name else None,
-                         region=_optional(lambda: region(camera)), um_per_px=pixel_size,
-                         readout=_optional(lambda: readout(camera)),
+                         region=on, binning=(on[2] - on[0]) // size[0] if on else 1,
+                         um_per_px=pixel_size, readout=readout(camera),
                          tirf_angle=float(angle.group(1)) if angle else None))
     return out
 
@@ -674,18 +695,15 @@ def nd2_setups(f, count: int) -> list[Setup]:
 # ---------------------------------------------------------------------------
 
 
-def _crop_to(movie: list[Setup], ref: Setup) -> tuple[tuple, Setup]:
-    """``(index, setup)`` that cuts a reference frame to the movie's region.
+def _cuts(movie: list[Setup], ref: Setup) -> dict[tuple, tuple[slice, slice]]:
+    """Region of a movie channel -> the part of a reference frame on it.
 
     A reference recorded on a larger part of the same sensor (a whole chip, or
     a region around the movie's) shows the illumination of the movie's pixels
-    too. Uncut when there is no such region: the pair is then checked as it is
-    (:meth:`Setup.conflict`, and the frame sizes)."""
-    regions = {m.region: m for m in movie if m.window(ref) is not None}
-    if len(regions) != 1:
-        return (), ref
-    only = next(iter(regions.values()))
-    return only.window(ref), replace(ref, region=only.region)  # type: ignore[return-value]
+    too. One cut per region: which channel the reference is for is known only
+    once they are matched, and channels of one movie can differ."""
+    windows = {m.region: m.window(ref) for m in movie if m.region != ref.region}
+    return {region: w for region, w in windows.items() if w is not None}  # type: ignore[misc]
 
 
 def _read_nd2(path: Path, file_label: str, movie: list[Setup]) -> list[RefChannel]:
@@ -704,7 +722,8 @@ def _read_nd2(path: Path, file_label: str, movie: list[Setup]) -> list[RefChanne
         meta = _build_channel_meta(f, c_count)
         excitations = nd2_excitations(f, c_count)
         paths = nd2_channel_paths(f, c_count)
-        crops = [_crop_to(movie, setup) for setup in nd2_setups(f, c_count)]
+        setups = nd2_setups(f, c_count)
+        cuts = [_cuts(movie, setup) for setup in setups]
         # Every position has the same number of timepoints; the first view says
         # how many (and validates the layout before anything else is read).
         views = {0: Nd2Frames(f, position=0 if pos_axis else None)}
@@ -722,11 +741,14 @@ def _read_nd2(path: Path, file_label: str, movie: list[Setup]) -> list[RefChanne
                                wavelength_nm=m.get("wavelengthNm"),
                                dtype=_dtype_name(cyx), acquired_at=acquired_at,
                                excitation_nm=excitations[c], light=paths[c][0],
-                               config=paths[c][1], setup=crops[c][1])
+                               config=paths[c][1], setup=setups[c],
+                               cuts={r: flat_field.ReferenceStack() for r in cuts[c]})
                     for c, m in enumerate(meta)
                 ]
             for c, ch in enumerate(out):
-                ch.stack.add(cyx[c][crops[c][0]], ceiling=ceiling)
+                ch.stack.add(cyx[c], ceiling=ceiling)
+                for region, window in cuts[c].items():
+                    ch.cuts[region].add(cyx[c][window], ceiling=ceiling)
             del cyx
     return out or []
 
@@ -749,8 +771,8 @@ def _read_tiff(path: Path, file_label: str) -> list[RefChannel]:
 
 def read_reference(path: Path, file_label: str,
                    movie: Optional[list[Setup]] = None) -> list[RefChannel]:
-    """Every channel of one reference file, its fields block-averaged and cut
-    to the region the channels of ``movie`` were recorded on.
+    """Every channel of one reference file, its fields block-averaged, whole
+    and cut to the regions the channels of ``movie`` were recorded on.
 
     Raises ``ValueError`` with a reason the user can act on for a file that is
     too large or of a type this deployment cannot read; whatever the readers
@@ -1200,13 +1222,15 @@ def correct_frames(containers: list[Path],
     jobs = []
     for name, profile in profiles.items():
         correction = flat_field.PictureCorrection(profile)
-        jobs += [(correction, *f) for c in containers for f in _stored_frames(c, name)]
+        jobs += [(correction, moved, *f) for c in containers
+                 for moved in [(c / "registration.json").exists()]
+                 for f in _stored_frames(c, name)]
 
     def one(job) -> None:
-        correction, path, dy, dx = job
+        correction, moved, path, dy, dx = job
         with Image.open(path) as im:
             plane = np.asarray(im)
-        save_frame_png(correction(plane, dy=dy, dx=dx), path)
+        save_frame_png(correction(plane, dy=dy, dx=dx, shifted=moved), path)
 
     # Threads: Pillow releases the GIL while it encodes, the bulk of the work.
     with ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 2)) as pool:
@@ -1271,16 +1295,17 @@ def build(containers: list[Path], channels: list[dict],
                 raise ValueError(dtype_error)
             offset, n_planes, shape, movie, noise = movie_offset(
                 containers, name, ref.dtype, source_dtype)
-            if ref.stack.frame_shape is not None and ref.stack.frame_shape != shape:
+            fields = ref.fields_for(ch.get("setup", Setup()))
+            if fields.frame_shape is not None and fields.frame_shape != shape:
                 raise flat_field.FlatFieldError(
                     "size_mismatch",
-                    f"the reference is {ref.stack.frame_shape[1]}x{ref.stack.frame_shape[0]} px, "
+                    f"the reference is {fields.frame_shape[1]}x{fields.frame_shape[0]} px, "
                     f"{name} is {shape[1]}x{shape[0]} px")
-            if len(ref.stack) == 0:
+            if len(fields) == 0:
                 raise flat_field.FlatFieldError(
                     "no_fields", f"every field of {ref.file}:{ref.label} is constant")
             angles = (ch.get("setup", Setup()).tirf_angle, ref.setup.tirf_angle)
-            profile = ref.stack.build(
+            profile = fields.build(
                 offset=offset, offset_source="estimated",
                 reference={"file": ref.file, "channel": ref.label,
                            "source": "uploaded reference",
@@ -1300,7 +1325,7 @@ def build(containers: list[Path], channels: list[dict],
             if None not in angles and abs(angles[0] - angles[1]) > TIRF_ANGLE_TOLERANCE:
                 warnings.append({"code": "otherAngle", "video": angles[0],
                                  "reference": angles[1]})
-            if profile.level_uncertain:
+            if flat_field.level_uncertain(profile, movie):
                 warnings.append({"code": "levelUncertain"})
             outcomes.append(Outcome(name, True, profile=profile, reference_file=ref.file,
                                     reference_channel=ref.label, warnings=warnings))

@@ -271,12 +271,6 @@ class FlatFieldProfile:
     pedestal: Optional[float] = None
 
     @property
-    def level_uncertain(self) -> bool:
-        """The movie has too little dark background to tell :attr:`level`
-        (:data:`LEVEL_DOUBT`)."""
-        return self.pedestal is None and (self.offset_uncertainty or 0.0) > LEVEL_DOUBT
-
-    @property
     def level(self) -> float:
         """The part of a pixel the illumination does not scale, in counts.
 
@@ -1118,31 +1112,50 @@ class ReferenceStack:
 MIN_BACKGROUND_FIT = 0.3
 
 #: Without that line the level is the offset estimate, which sits on whatever
-#: background the darkest blocks hold. When the uncertainty is above this, the
-#: movie has hardly any dark background and the level is said to be uncertain:
-#: on that plate the offset estimate was at most 11 counts high under it (3.5
-#: counts in the dimmest corner of a corrected picture) and 60 (17.5) above it.
+#: background the darkest blocks hold. Above this many counts of doubt the level
+#: is said to be uncertain: the offset's own uncertainty, or how much the
+#: background varies between blocks without following F (95th - 5th percentile,
+#: times the square root of what F leaves unexplained): such a layer may cover
+#: the darkest blocks too. On that plate the level was at most 8 counts off
+#: where neither said so (51 wells; 2.3 counts at the worst point of a corrected
+#: picture) and up to 60 (16.5) elsewhere.
 LEVEL_DOUBT = 15.0
 
 
-def background_fit(movie: np.ndarray, f: np.ndarray) -> float:
-    """R^2 of ``movie = a + c * f`` over medians of :data:`RESIDUAL_BLOCK`
-    square blocks (a microtubule crossing one is outvoted); 0 when ``c`` is not
-    positive or there is nothing to tell."""
+def _tiles(a: np.ndarray) -> np.ndarray:
+    """``a`` in :data:`RESIDUAL_BLOCK` square blocks, one per row."""
     k = RESIDUAL_BLOCK
-    h, w = movie.shape[0] // k, movie.shape[1] // k
+    h, w = a.shape[0] // k, a.shape[1] // k
+    return (np.asarray(a, dtype=np.float64)[:h * k, :w * k]
+            .reshape(h, k, w, k).transpose(0, 2, 1, 3).reshape(h * w, k * k))
 
-    def tiles(a: np.ndarray) -> np.ndarray:
-        return a[:h * k, :w * k].reshape(h, k, w, k).transpose(0, 2, 1, 3).reshape(h * w, k * k)
 
-    m = tiles(np.asarray(movie, dtype=np.float64))
+def background_fit(movie: np.ndarray, f: np.ndarray) -> float:
+    """R^2 of ``movie = a + c * f`` over medians of :func:`_tiles` (a
+    microtubule crossing one is outvoted); 0 when ``c`` is not positive or
+    there is nothing to tell."""
+    m = _tiles(movie)
     whole = np.isfinite(m).all(axis=1)
     if int(whole.sum()) < 6:
         return 0.0
-    y, x = np.median(m[whole], axis=1), tiles(np.asarray(f, dtype=np.float64))[whole].mean(axis=1)
+    y, x = np.median(m[whole], axis=1), _tiles(f)[whole].mean(axis=1)
     if not (y.std() > 0 and x.std() > 0):
         return 0.0
     return max(0.0, float(np.corrcoef(x, y)[0, 1])) ** 2
+
+
+def level_uncertain(profile: FlatFieldProfile, movie: Optional[np.ndarray]) -> bool:
+    """The movie has too little dark background to tell ``profile.level``
+    (:data:`LEVEL_DOUBT`)."""
+    if movie is None:
+        return False
+    m = _tiles(movie)
+    m = np.median(m[np.isfinite(m).all(axis=1)], axis=1)
+    varies = float(np.subtract(*np.percentile(m, [95, 5]))) if m.size else 0.0
+    doubt = varies * math.sqrt(1.0 - background_fit(movie, block_mean(profile.field())))
+    if profile.pedestal is None:
+        doubt = max(doubt, profile.offset_uncertainty or 0.0)
+    return doubt > LEVEL_DOUBT
 
 
 def _pedestal(movie: Optional[np.ndarray], draft: FlatFieldProfile,
@@ -1249,9 +1262,12 @@ class PictureCorrection:
             self._inverse = dict(kept + [((dy, dx), inv)])
         return inv
 
-    def __call__(self, plane: np.ndarray, *, dy: int = 0, dx: int = 0) -> np.ndarray:
+    def __call__(self, plane: np.ndarray, *, dy: int = 0, dx: int = 0,
+                 shifted: bool = True) -> np.ndarray:
         """The corrected plane. ``(dy, dx)``: the stored frame's shift
-        (:meth:`FlatFieldProfile.evaluate`); 0 for a plane of the original."""
+        (:meth:`FlatFieldProfile.evaluate`). ``shifted``: whether registration
+        or drift correction has moved the container's frames at all; without
+        it, zero rows and columns at the edge are what the camera read."""
         a = np.asarray(plane)
         if a.ndim != 2 or not np.issubdtype(a.dtype, np.integer):
             raise FlatFieldError("bad_profile",
@@ -1259,7 +1275,7 @@ class PictureCorrection:
         self.profile.check_frame(*a.shape)
         if never_exposed(a):
             return a.astype(np.uint16)
-        y0, y1, x0, x1 = acquired_box(a)
+        y0, y1, x0, x1 = acquired_box(a) if shifted else (0, a.shape[0], 0, a.shape[1])
         out = a.astype(np.float32)
         out -= self._level
         out *= self._inverse_at(int(dy), int(dx))

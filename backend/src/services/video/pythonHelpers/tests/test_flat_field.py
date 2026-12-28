@@ -748,26 +748,33 @@ def test_the_background_of_a_corrected_movie_is_flat():
 
 
 def _profile_of(planes, F):
+    """The profile, and whether its level is uncertain."""
     sample = ff.MovieSample()
     for p in planes:
         sample.add(p)
-    return ff.build_profile(solution_fields(F, level=3000.0), offset=sample.offset(),
-                            movie=sample.movie(), block_noise=sample.noise())
+    profile = ff.build_profile(solution_fields(F, level=3000.0), offset=sample.offset(),
+                               movie=sample.movie(), block_noise=sample.noise())
+    return profile, ff.level_uncertain(profile, sample.movie())
 
 
 def test_a_background_the_illumination_does_not_explain_gives_no_pedestal():
     """The line's intercept is then anywhere (4 to 339 counts on a plate whose
-    camera offset is 106), so the level stays at the darkest blocks."""
+    camera offset is 106), so the level stays at the darkest blocks. Those are
+    on the layer too, and the level is said to be uncertain."""
     F = radial_flat()
-    against = _profile_of(_movie(2.0 - F, 40.0), F)
+    against, uncertain = _profile_of(_movie(2.0 - F, 40.0), F)
     assert against.pedestal is None and against.level == against.offset
+    # The offset's own uncertainty does not see it: the line falls, not rises.
+    assert against.level > OFFSET + 15 and against.offset_uncertainty < ff.LEVEL_DOUBT
+    assert uncertain
     # A dense layer on one side of the well, twice as bright as on the other.
     side = np.broadcast_to(np.where(np.arange(W) < W // 2, 1.0, 2.0), F.shape)
-    dense = _profile_of(_movie(F * side, 60.0), F)
-    assert dense.pedestal is None and dense.level == dense.offset
-    assert dense.offset_uncertainty > ff.LEVEL_DOUBT and dense.level_uncertain
-    even = _profile_of(_movie(F, 60.0), F)
-    assert even.pedestal == pytest.approx(OFFSET, abs=2.0) and not even.level_uncertain
+    dense, uncertain = _profile_of(_movie(F * side, 60.0), F)
+    assert dense.pedestal is None and dense.level == dense.offset and uncertain
+    # An even layer follows F however bright it is, and a bare field is dark.
+    for background in (60.0, 5.0):
+        even, uncertain = _profile_of(_movie(F, background), F)
+        assert even.level == pytest.approx(OFFSET, abs=2.0) and not uncertain
 
 
 @pytest.mark.parametrize("error", [-5.0, 5.0])

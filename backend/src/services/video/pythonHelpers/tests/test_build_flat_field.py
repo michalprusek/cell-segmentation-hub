@@ -98,21 +98,26 @@ class FakeND2:
                  excitation: Optional[list[Optional[float]]] = None,
                  paths: Optional[list[tuple[str, str]]] = None,
                  configs: Optional[list[str]] = None,
-                 camera: Optional[dict] = None, um: Optional[float] = None):
+                 camera: Optional[dict | list[dict]] = None, um: Optional[float] = None):
         self._planes = planes  # (P, C, H, W)
         self._jd = jd  # absolute Julian Day of the first frame, when recorded
         p, c, h, w = planes.shape
         self.sizes = {"P": p, "C": c, "Y": h, "X": w}
         lines: list[Optional[float]] = list(excitation or [None] * len(names))
         self.metadata = types.SimpleNamespace(channels=[
-            types.SimpleNamespace(channel=types.SimpleNamespace(
-                name=n, emissionLambdaNm=e, excitationLambdaNm=x))
+            types.SimpleNamespace(
+                channel=types.SimpleNamespace(
+                    name=n, emissionLambdaNm=e, excitationLambdaNm=x),
+                volume=types.SimpleNamespace(axesCalibrated=(um is not None,) * 3))
             for n, e, x in zip(names, emission, lines)])
         self._names, self._paths, self._configs = names, paths, configs
-        self._camera, self._um = camera or {}, um  # see camera_setting
+        # See camera_setting; one for every channel, or one each.
+        self._cameras = camera if isinstance(camera, list) else [camera or {}] * len(names)
+        self._um = um
 
     def voxel_size(self):
-        return types.SimpleNamespace(x=self._um, y=self._um)
+        um = self._um or 1.0  # as nd2 answers for an uncalibrated file
+        return types.SimpleNamespace(x=um, y=um)
 
     @property
     def text_info(self) -> dict:
@@ -129,8 +134,8 @@ class FakeND2:
         paths = self._paths or [("", "")] * n
         configs = self._configs or [""] * n
         settings = [{"OpticalConfigs": {"a0": {"OpticalConfigName": f"Prime BSI - TIRF:{cfg}"}},
-                     "CameraSetting": {"LightPathName": lp, **self._camera}}
-                    for cfg, (_text, lp) in zip(configs, paths)]
+                     "CameraSetting": {"LightPathName": lp, **camera}}
+                    for cfg, (_text, lp), camera in zip(configs, paths, self._cameras)]
         return {"ImageMetadataSeqLV|0": {"SLxPictureMetadata": {"PicturePlanes": {
             "SampleSetting": {f"a{j}": settings[n - 1 - j] for j in range(n)},
             "PlaneNew": {f"a{i}": {"SampleIndex": n - 1 - i} for i in range(n)}}}}}
@@ -1416,6 +1421,7 @@ def test_a_reference_of_a_larger_sensor_region_is_cut_to_the_movie_s(tmp_path, f
     (dict(camera=camera_setting((MOVIE[0] + 1, MOVIE[1], MOVIE[2] + 1, MOVIE[3]))), "region"),
     (dict(camera=camera_setting(MOVIE, name="Prime BSI A19H204007")), "camera"),
     (dict(camera=camera_setting(MOVIE, rotate180=False)), "rotation"),
+    (dict(camera=camera_setting(MOVIE, binning=2.0)), "binning"),
     (dict(camera=camera_setting(MOVIE), um=0.065), "um per pixel"),
 ])
 def test_a_reference_of_other_pixels_is_refused_though_its_size_fits(
@@ -1427,9 +1433,93 @@ def test_a_reference_of_other_pixels_is_refused_though_its_size_fits(
     assert not (c / bff.SIDECAR).exists()
 
 
-def test_what_a_file_does_not_record_refuses_nothing(tmp_path, fake_nd2):
-    _, out = _recorded_pair(tmp_path, fake_nd2, {"camera": camera_setting(MOVIE)}, {})
+def _without(camera: dict, block: str, *keys: str) -> dict:
+    return {**camera, block: {k: v for k, v in camera[block].items() if k not in keys}}
+
+
+@pytest.mark.parametrize("ref", [
+    {},
+    dict(camera=_without(camera_setting(MOVIE), "PropertiesFast", "Cam0Flip")),
+    dict(camera={k: v for k, v in camera_setting(MOVIE).items() if k != "PropertiesFast"}),
+    dict(camera=camera_setting(MOVIE), um=None),  # nd2 reads it as 1 um per pixel
+])
+def test_what_a_file_does_not_record_refuses_nothing(tmp_path, fake_nd2, ref):
+    _, out = _recorded_pair(tmp_path, fake_nd2, {"camera": camera_setting(MOVIE)}, ref)
+    assert out["applied"] is True, out
+
+
+def test_a_reference_is_cut_to_the_region_of_the_channel_it_corrects(tmp_path, fake_nd2):
+    """Two cameras, or two settings of one, can crop the channels of one movie
+    differently: a cut made for the IRM channel gave the TIRF one its F."""
+    whole = true_f(2 * H, 2 * W, cy=0.4, cx=0.6)
+    y, x = MOVIE[1] - AROUND[1], MOVIE[0] - AROUND[0]
+    f = whole[y:y + H, x:x + W] / whole[y:y + H, x:x + W].mean()
+    irm_region = (AROUND[0], AROUND[1], AROUND[0] + W, AROUND[1] + H)
+    c = make_container(tmp_path, "c", {"IRM": np.ones((H, W)), "TIRF_488": f})
+    rng = np.random.default_rng(8)
+    ref, video = tmp_path / "ref.bin", tmp_path / "original.nd2"
+    for p in (ref, video):
+        p.write_bytes(b"ND2")
+
+    def answer(tirf_camera: dict) -> dict:
+        fake_nd2[str(ref)] = FakeND2(
+            np.stack([reference_plane(rng, whole)[None] for _ in range(3)]), ["488 InSol"],
+            [525.0], paths=[LASER_PATH], camera=camera_setting(AROUND), um=0.108)
+        fake_nd2[str(video)] = FakeND2(
+            np.stack([movie_frame(rng, f)] * 2)[None], ["IRM", "TIRF 488"], [500.0, 525.0],
+            paths=[IRM_PATH, LASER_PATH], camera=[camera_setting(irm_region), tirf_camera],
+            um=0.108)
+        [out] = build([c], [{"name": "TIRF_488"}], [{"path": str(ref), "name": "insol.nd2"}],
+                      video=video)["channels"]
+        return out
+
+    # Not known where the TIRF frame lies: not guessed from the IRM one.
+    assert answer({})["reason"] == "sizeMismatch"
+    assert answer(camera_setting(MOVIE))["applied"] is True
+    got = ff.profile_from_json(sidecar(c)["channels"]["TIRF_488"]).field()
+    assert np.abs(got - f).max() < 0.01
+
+
+def _binned(region) -> dict:
+    """A region of twice the pixels, read out 2 x 2: a frame of ``H x W``."""
+    return camera_setting(region, binning=2.0)
+
+
+@pytest.mark.parametrize("ref_region,applied", [
+    ((0, 0, 2 * W, 2 * H), True), ((2 * W, 0, 4 * W, 2 * H), False)])
+def test_a_binned_reference_is_of_the_same_part_of_the_sensor(
+        tmp_path, fake_nd2, ref_region, applied):
+    _, out = _recorded_pair(tmp_path, fake_nd2, {"camera": _binned((0, 0, 2 * W, 2 * H))},
+                            {"camera": _binned(ref_region)})
+    assert out["applied"] is applied
+    assert out.get("reason") == (None if applied else "otherSetup")
+
+
+def test_a_binned_reference_of_a_larger_region_is_cut_in_its_own_pixels(tmp_path, fake_nd2):
+    whole = true_f(2 * H, 2 * W, cy=0.4, cx=0.6)
+    y, x = 30, 42
+    f = whole[y:y + H, x:x + W] / whole[y:y + H, x:x + W].mean()
+    c, out = _recorded_pair(
+        tmp_path, fake_nd2, {"camera": _binned((2 * x, 2 * y, 2 * (x + W), 2 * (y + H)))},
+        {"camera": _binned((0, 0, 4 * W, 4 * H))}, f, whole)
     assert out["applied"] is True
+    got = ff.profile_from_json(sidecar(c)["channels"]["TIRF_488"]).field()
+    assert np.abs(got - f).max() < 0.01
+
+
+def test_a_black_edge_of_a_movie_nothing_shifted_is_measured(tmp_path):
+    """A stored 0 stands for "no camera pixel" only where a shift can have left
+    it. An 8-bit movie can read 0 at its edge, and that is a measurement."""
+    c = make_container(tmp_path, "c", {"TIRF_488": true_f()})
+    for p in c.rglob("TIRF_488.png"):
+        a = _png(c, int(p.parent.name)).copy()
+        a[:, -10:] = 0
+        save_frame_png(a, p)
+    ref = write_tiff_reference(tmp_path / "r.tif", true_f())
+    [out] = build([c], [{"name": "TIRF_488"}],
+                  [{"path": str(ref), "name": "InSol 488.tif"}])["channels"]
+    assert out["applied"] is True
+    assert (_png(c, 0) > 0).all()
 
 
 def test_the_whole_sensor_is_recorded_as_no_region():
@@ -1437,8 +1527,11 @@ def test_the_whole_sensor_is_recorded_as_no_region():
                 paths=[LASER_PATH], camera=camera_setting((0, 0, 0, 0)))
     [setup] = bff.nd2_setups(f, 1)
     assert setup.region == (0, 0, 2048, 2048)
-    # A binned frame has fewer pixels than its region: no pixel-for-pixel map.
+    # A binned frame has fewer pixels than its region.
     f.sizes = {**f.sizes, "Y": 1024, "X": 1024}
+    [setup] = bff.nd2_setups(f, 1)
+    assert (setup.region, setup.binning) == ((0, 0, 2048, 2048), 2)
+    f.sizes = {**f.sizes, "Y": 1000, "X": 1024}
     assert bff.nd2_setups(f, 1)[0].region is None
 
 
