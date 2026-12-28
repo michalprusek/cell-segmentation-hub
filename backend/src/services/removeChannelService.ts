@@ -423,9 +423,6 @@ export async function removeChannelFromFrames(
     // removed channel are rewritten.
     const removedSuffix = `/${channelName}.png`;
     for (const frame of frames) {
-      if (!plan.removedFrameIds.includes(frame.id)) {
-        continue;
-      }
       if (!frame.originalPath || !frame.originalPath.endsWith(removedSuffix)) {
         continue;
       }

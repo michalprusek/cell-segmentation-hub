@@ -249,6 +249,42 @@ describe('removeChannelFromFrames — the frame row still points at the file', (
     );
   });
 
+  it('repoints a gap frame that lost its picture with the exposure', async () => {
+    const extra = (t: string) =>
+      `projects/p1/images/vid1/frames/${t}/extra.png`;
+    prismaMock.image.findMany
+      .mockResolvedValueOnce([frame('f0', 0)])
+      .mockResolvedValueOnce([
+        {
+          id: CONTAINER,
+          channels: [
+            OTHER,
+            { ...CH, sparseSource: true, sparseFill: { '1': 0 } },
+          ],
+        },
+      ])
+      .mockResolvedValueOnce([
+        { id: 'f0', frameIndex: 0, originalPath: extra('0000') },
+        { id: 'f1', frameIndex: 1, originalPath: extra('0001') },
+        { id: 'f2', frameIndex: 2, originalPath: extra('0002') },
+      ]);
+
+    await removeChannelFromFrames({
+      projectId: 'p1',
+      channelName: 'extra',
+      imageIds: ['f0'],
+    });
+
+    const repointed = prismaMock.image.update.mock.calls
+      .filter(c => c[0].data.originalPath)
+      .map(c => [c[0].where.id, c[0].data.originalPath]);
+    // f2 keeps its own exposure.
+    expect(repointed).toEqual([
+      ['f0', 'projects/p1/images/vid1/frames/0000/base.png'],
+      ['f1', 'projects/p1/images/vid1/frames/0001/base.png'],
+    ]);
+  });
+
   it('refuses to strip a frame of its last remaining channel', async () => {
     // Not the same axis as "which channel may go": a frame with no channels
     // left has no pixels at all, which is deleting the frame, and that is a
