@@ -621,3 +621,136 @@ def test_movie_sample_keeps_block_means_not_planes():
         ff.MovieSample().offset()
     assert e.value.reason == "no_planes"
 
+
+# --- a corrected picture ------------------------------------------------------
+
+
+def _profile(F, **kw):
+    """A profile holding the polynomial surface ``F`` itself, not a noisy fit."""
+    fields = [OFFSET + F * 5e4 * s for s in (0.9, 1.0, 1.1)]
+    p = ff.build_profile(fields, offset=OFFSET, reference={"file": "r.tif"})
+    return ff.FlatFieldProfile(**{**p.__dict__, **kw})
+
+
+def test_a_corrected_picture_is_the_one_an_even_light_gives():
+    F = poly_flat()
+    y, x = np.mgrid[0:H, 0:W]
+    sample = 40.0 + 300.0 * ((x + 2 * y) % 97 < 4)
+    raw = np.rint(OFFSET + F * sample).astype(np.uint16)
+    got = ff.PictureCorrection(_profile(F))(raw)
+    assert got.dtype == np.uint16
+    # Half a count of the camera's rounding, divided by the dimmest F, and our own.
+    assert np.abs(got - (OFFSET + sample)).max() <= 0.5 / F.min() + 0.6
+
+
+def test_a_shifted_picture_is_the_shifted_corrected_picture():
+    """Correct-then-shift (the original, in the metrics endpoint) and
+    shift-then-correct (the stored frames) are one picture, to the count."""
+    from channel_registration import shift_frame
+
+    raw = np.rint(OFFSET + poly_flat() * 80 + RNG.normal(0, 5, (H, W))).astype(np.uint16)
+    correct = ff.PictureCorrection(_profile(poly_flat(), pedestal=OFFSET - 1.7))
+    for dy, dx in ((0, 0), (-23, 41), (17, -8)):
+        np.testing.assert_array_equal(
+            correct(shift_frame(raw, dy, dx), dy=dy, dx=dx),
+            shift_frame(correct(raw), dy, dx))
+
+
+def test_an_8_bit_corner_is_not_cut_at_255():
+    F = poly_flat()
+    raw = np.full((H, W), 20, np.uint8)
+    raw[:6, :40] = 250
+    got = ff.PictureCorrection(_profile(F, offset=10.0, pedestal=None))(raw)
+    np.testing.assert_allclose(got[:6, :40], 10 + 240 / F[:6, :40], atol=0.6)
+    assert got[:6, :40].min() > 300
+
+
+def test_a_plane_that_was_never_acquired_stays_as_it_is():
+    correct = ff.PictureCorrection(_profile(poly_flat()))
+    for value in (0, 100):
+        plane = np.full((H, W), value, np.uint16)
+        plane[:5] = 0  # the border of a shifted frame
+        np.testing.assert_array_equal(correct(plane, dy=5), plane)
+
+
+def test_a_picture_of_another_size_or_type_is_refused():
+    correct = ff.PictureCorrection(_profile(poly_flat()))
+    for bad in (np.zeros((H, W + 1), np.uint16), np.ones((H, W)), np.ones((H, W, 3), np.uint8)):
+        with pytest.raises(ff.FlatFieldError):
+            correct(bad)
+
+
+def _movie(F, background, n=40, offset=OFFSET):
+    return [np.rint(offset + F * background + RNG.normal(0, 1.5, F.shape)).astype(np.uint16)
+            for _ in range(n)]
+
+
+def _fall_off(img):
+    """Centre minus the mean of the corners, medians of 48 px squares."""
+    k = 48
+    corners = [img[:k, :k], img[:k, -k:], img[-k:, :k], img[-k:, -k:]]
+    cy, cx = H // 2, W // 2
+    return float(np.median(img[cy - k // 2:cy + k // 2, cx - k // 2:cx + k // 2])
+                 - np.mean([np.median(c) for c in corners]))
+
+
+def test_the_background_of_a_corrected_movie_is_flat():
+    """The offset estimate sits on the dimmest background, so a picture
+    corrected around it keeps part of its fall-off; the pedestal does not."""
+    F, background = radial_flat(), 25.0
+    planes = _movie(F, background)
+    sample = ff.MovieSample()
+    for p in planes:
+        sample.add(p)
+    profile = ff.build_profile(solution_fields(F, level=3000.0), offset=sample.offset(),
+                               movie=sample.movie(), block_noise=sample.noise())
+    assert profile.offset > OFFSET + 5  # on the background, as documented
+    mean = lambda q: np.mean([ff.PictureCorrection(q)(p) for p in planes], axis=0)  # noqa: E731
+    raw = _fall_off(np.mean(planes, axis=0))
+    around_offset = _fall_off(mean(ff.FlatFieldProfile(**{**profile.__dict__, "pedestal": None})))
+    assert raw > 5
+    assert around_offset > 0.3 * raw
+    assert abs(_fall_off(mean(profile))) < 0.05 * raw
+
+
+def test_the_pedestal_stays_within_what_is_known_of_the_offset():
+    """A movie whose background runs AGAINST the illumination puts the line's
+    intercept far above anything the offset can be."""
+    F = radial_flat()
+    planes = _movie(2.0 - F, 40.0)
+    sample = ff.MovieSample()
+    for p in planes:
+        sample.add(p)
+    profile = ff.build_profile(solution_fields(F, level=3000.0), offset=sample.offset(),
+                               movie=sample.movie(), block_noise=sample.noise())
+    line = ff.movie_background(sample.movie(), ff.block_mean(F))
+    assert line["intercept"] > profile.offset + profile.offset_uncertainty
+    assert profile.level == pytest.approx(profile.offset + profile.offset_uncertainty)
+
+
+@pytest.mark.parametrize("error", [-5.0, 5.0])
+def test_a_wrong_level_does_not_move_a_locally_subtracted_signal(error):
+    """A filament from the centre into a corner, measured against the ring
+    beside it: the level is off by 5 counts, the signal by under 1 %."""
+    F = poly_flat()
+    y, x = np.mgrid[0:H, 0:W].astype(float)
+    along = np.array([W / 2 - 20, H / 2 - 20])
+    d = np.abs(x * along[1] - y * along[0]) / np.hypot(*along)
+    inside = (x > 15) & (x < W / 2) & (y > 10)
+    mt, ring = (d <= 2.5) & inside, (d > 4) & (d <= 9) & inside
+    raw = np.rint(OFFSET + F * (20.0 + 60.0 * (d <= 2.5))).astype(np.uint16)
+
+    def signal(level):
+        img = ff.PictureCorrection(_profile(F, pedestal=level))(raw).astype(float)
+        return img[mt].mean() - np.median(img[ring])
+
+    assert signal(OFFSET) == pytest.approx(60.0, rel=0.01)
+    assert signal(OFFSET + error) == pytest.approx(60.0, rel=0.01)
+
+
+def test_the_pedestal_survives_json_and_an_old_profile_has_none():
+    p = _profile(poly_flat(), pedestal=106.25)
+    d = json.loads(json.dumps(p.to_json()))
+    assert ff.profile_from_json(d).level == 106.25
+    del d["pedestal"]
+    assert ff.profile_from_json(d).level == p.offset

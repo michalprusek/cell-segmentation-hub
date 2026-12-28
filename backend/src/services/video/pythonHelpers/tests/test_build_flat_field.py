@@ -235,15 +235,146 @@ def test_a_corner_microtubule_reads_like_a_centre_one_after_correction(tmp_path)
     assert cor_centre == pytest.approx(signal, rel=0.05)
 
 
-def test_frames_are_never_rewritten(tmp_path):
-    f = true_f()
-    c = make_container(tmp_path, "c", {"TIRF_488": f})
-    ref = write_tiff_reference(tmp_path / "r.tif", f)
-    digest = lambda: sorted(  # noqa: E731
-        hashlib.sha256(p.read_bytes()).hexdigest() for p in c.rglob("*.png"))
-    before = digest()
-    build([c], [{"name": "TIRF_488"}], [{"path": str(ref), "name": "InSol 488.tif"}])
-    assert digest() == before
+SHIFT = (-9, -20)  # stored = shift(raw, dy, dx): registration composed with drift
+SIGNAL = 60.0
+
+
+def _mt(y: int, x0: int, x1: int) -> np.ndarray:
+    m = np.zeros((H, W), bool)
+    m[y - 1:y + 2, x0:x1] = True
+    return m
+
+
+#: The same microtubule twice, where the STORED frame shows it.
+MT_CORNER, MT_CENTRE = _mt(76, 72, 102), _mt(H // 2, 40, 80)
+
+
+def lit_container(root: Path, shift=SHIFT, frames: int = 6) -> Path:
+    """TIRF_488 under ``true_f`` with two equally bright microtubules, shifted
+    by ``shift`` like a registered frame, beside an IRM channel. The last TIRF
+    frame was never acquired (a constant plane)."""
+    from channel_registration import shift_frame, write_registration_sidecar
+
+    dy, dx = shift
+    rng = np.random.default_rng(5)
+    f, c = true_f(), root / "c"
+    sample = 6.0 + SIGNAL * np.roll(MT_CORNER | MT_CENTRE, (-dy, -dx), axis=(0, 1))
+    for t in range(frames):
+        d = c / "frames" / f"{t:04d}"
+        d.mkdir(parents=True)
+        raw = np.rint(D + f * sample + rng.normal(0, 1.0, f.shape)).astype(np.uint16)
+        if t == frames - 1:
+            raw = np.full((H, W), 100, np.uint16)
+        save_frame_png(shift_frame(raw, dy, dx), d / "TIRF_488.png")
+        save_frame_png(rng.integers(900, 1100, (H, W)).astype(np.uint16), d / "IRM.png")
+    if shift != (0, 0):
+        write_registration_sidecar(c, ["IRM", "TIRF_488"],
+                                   {t: [[0, 0], list(shift)] for t in range(frames)})
+    return c
+
+
+def _png(c: Path, t: int, channel: str = "TIRF_488") -> np.ndarray:
+    from PIL import Image
+
+    with Image.open(c / "frames" / f"{t:04d}" / f"{channel}.png") as im:
+        return np.asarray(im)
+
+
+def _digests(c: Path, channel: str) -> list[str]:
+    return [hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in sorted(c.rglob(f"{channel}.png"))]
+
+
+def _f_under(mt: np.ndarray, shift) -> float:
+    """Mean true F at the sensor pixels that recorded ``mt``."""
+    ys, xs = np.nonzero(mt)
+    return float(true_f()[ys - shift[0], xs - shift[1]].mean())
+
+
+def _over_background(img: np.ndarray, mt: np.ndarray) -> float:
+    ys, xs = np.nonzero(mt)
+    ring = np.zeros_like(mt)
+    ring[ys.min() - 6:ys.max() + 7, xs.min():xs.max() + 1] = True
+    return float(img[mt].mean() - np.median(img[ring & ~(MT_CORNER | MT_CENTRE)]))
+
+
+@pytest.mark.parametrize("shift", [(0, 0), SHIFT])
+def test_the_stored_frames_become_the_picture_an_even_light_gives(tmp_path, shift):
+    c = lit_container(tmp_path, shift)
+    ref = write_tiff_reference(tmp_path / "r.tif", true_f())
+    before, irm = [_png(c, t) for t in range(6)], _digests(c, "IRM")
+    report = build([c], [{"name": "TIRF_488"}], [{"path": str(ref), "name": "InSol 488.tif"}])
+    assert report["channels"][0]["applied"] is True
+    after = [_png(c, t) for t in range(6)]
+
+    raw, img = np.mean(before[:5], axis=0), np.mean(after[:5], axis=0)
+    for mt in (MT_CORNER, MT_CENTRE):
+        assert _over_background(raw, mt) == pytest.approx(
+            SIGNAL * _f_under(mt, shift), rel=0.03)
+    assert _over_background(img, MT_CORNER) == pytest.approx(SIGNAL, rel=0.03)
+    assert _over_background(img, MT_CENTRE) == pytest.approx(SIGNAL, rel=0.03)
+    # What was not a measurement is still what it was: the zero fill of the
+    # shifted border, pixel for pixel, and the plane never acquired.
+    for a, b in zip(before, after):
+        assert b.dtype == np.uint16
+        np.testing.assert_array_equal(a == 0, b == 0)
+    assert (before[0] == 0).any() == (shift != (0, 0))
+    np.testing.assert_array_equal(before[5], after[5])
+    assert _digests(c, "IRM") == irm
+
+
+def test_reading_the_shift_the_wrong_way_would_show():
+    """The fixture tells the right shift from a forgotten or reversed one: F
+    differs between the places by more than the 3 % the test above allows."""
+    right = _f_under(MT_CORNER, SHIFT)
+    assert right < 0.75 * _f_under(MT_CENTRE, SHIFT)
+    for wrong in ((0, 0), (-SHIFT[0], -SHIFT[1])):
+        assert abs(_f_under(MT_CORNER, wrong) / right - 1) > 0.1
+
+
+def test_a_refused_channel_keeps_its_frames_byte_for_byte(tmp_path):
+    c = lit_container(tmp_path)
+    dim = write_tiff_reference(tmp_path / "r.tif", true_f(), level=20.0)
+    before = _digests(c, "TIRF_488")
+    report = build([c], [{"name": "TIRF_488"}], [{"path": str(dim), "name": "InSol 488.tif"}])
+    assert report["channels"][0]["reason"] == "weakReference"
+    assert _digests(c, "TIRF_488") == before
+
+
+def _spec(c: Path, ref: Path, movie: Path) -> str:
+    return json.dumps({"containers": [str(c)], "channels": [{"name": "TIRF_488"}],
+                       "references": [{"path": str(ref), "name": "InSol 488.tif"}],
+                       "video": str(movie)})
+
+
+def test_a_rewrite_that_fails_says_the_container_must_not_be_kept(
+        tmp_path, monkeypatch, capsys):
+    c = lit_container(tmp_path)
+    ref = write_tiff_reference(tmp_path / "r.tif", true_f())
+    real, calls = bff.save_frame_png, []
+
+    def full_disk(arr, path):
+        calls.append(path)
+        if len(calls) > 2:
+            raise OSError(28, "No space left on device")
+        real(arr, path)
+
+    monkeypatch.setattr(bff, "save_frame_png", full_disk)
+    assert bff.main([_spec(c, ref, raw_movie(tmp_path))]) == bff.EXIT_REWRITE_FAILED == 4
+    # No sidecar: nothing may say that these frames are corrected.
+    assert not (c / bff.SIDECAR).exists()
+    assert "must not be kept" in capsys.readouterr().err
+
+
+def test_a_corrected_container_is_not_corrected_twice(tmp_path, capsys):
+    c = lit_container(tmp_path)
+    spec = _spec(c, write_tiff_reference(tmp_path / "r.tif", true_f()), raw_movie(tmp_path))
+    assert bff.main([spec]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[-2] == "PROGRESS 1.0000 6 6" and json.loads(out[-1])["channels"][0]["applied"]
+    once = _digests(c, "TIRF_488")
+    assert bff.main([spec]) == 2
+    assert _digests(c, "TIRF_488") == once
 
 
 def test_nd2_reference_matches_each_channel_by_its_laser_line(tmp_path, fake_nd2):

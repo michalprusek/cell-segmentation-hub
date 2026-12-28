@@ -1,19 +1,27 @@
-"""CLI: build an uploaded container's illumination (flat-field) profiles.
+"""CLI: correct an uploaded container's pictures for uneven illumination.
 
 WHAT IT IS FOR
 --------------
 A TIRF field is not lit evenly: once the camera offset is subtracted, the
 corners of the 2026-12-17 InSol (fluorescent solution) images read 0.60-0.69 of
 the centre, with the brightest point off centre. The same microtubule therefore
-reads up to ~1.6x brighter in the middle of the frame than in a corner. Dividing
-the BACKGROUND-SUBTRACTED readout by the profile F (mean 1, so values stay in
-counts) removes that. ``flat_field.py`` holds the profile; this script builds it
-for one upload from the fluorescent-solution reference file(s) the user picked
-in the upload dialog, and writes it next to the container's original as
-``flat_field.json``. The exporters (MT metrics, kymograph velocities) read the
-sidecar and send the profile to the ML service, which applies it per pixel.
-Nothing here touches a pixel: the frames, the display and the segmentation
-input stay exactly as extracted.
+reads up to ~1.6x brighter in the middle of the frame than in a corner. The
+user is asked at upload whether to correct that. If so, this script
+
+1. fits the illumination F (mean 1, so values stay in counts) from the
+   fluorescent-solution reference file(s) picked in the upload dialog
+   (``flat_field.py``);
+2. REWRITES every stored frame of each corrected channel with the corrected
+   picture (``flat_field.PictureCorrection``), so the editor, the segmentation
+   and the kymographs all work on it;
+3. records the profile next to the container's original as
+   ``flat_field.json``. The sidecar means "the frames of these channels ARE
+   corrected". The MT metrics export sends the profile to the ML service, which
+   puts the planes of the original through the same correction before it
+   measures them. The original file itself is never changed.
+
+It runs after channel registration and drift correction, so a stored frame may
+be shifted; F is read at the sensor pixel (``registration.json``).
 
 WHY A SEPARATE REFERENCE, AND WHY THE OFFSET COMES FROM THE MOVIE
 ------------------------------------------------------------------
@@ -132,12 +140,16 @@ reference recorded more than :data:`MAX_HOURS_APART` hours away from it is
 still used, but the channel's outcome carries a ``timeApart`` warning (the lamp,
 the alignment or the TIRF angle may have changed in between).
 
-Writes ``<container>/flat_field.json`` into EVERY container dir (the positions
-of one multi-position upload share the camera and the illumination, so they
-share the profile) and prints one JSON object: per channel either ``applied``
-with the profile's id and label, or ``applied: false`` with a ``reason`` code
-(:data:`REASONS`) and a message. Exit 0 whenever it could decide, including
-when nothing could be corrected; 2 on a malformed spec.
+Corrects the frames of EVERY container dir (the positions of one multi-position
+upload share the camera and the illumination, so they share the profile), writes
+``<container>/flat_field.json`` and prints ``PROGRESS`` lines and one JSON
+object: per channel either ``applied`` with the profile's id and label, or
+``applied: false`` with a ``reason`` code (:data:`REASONS`) and a message; such a
+channel's frames are not touched. Exit 0 whenever it could decide, including
+when nothing could be corrected; 2 on a malformed spec or a container that is
+already corrected (a second pass would divide twice); :data:`EXIT_REWRITE_FAILED`
+when the rewrite failed, with some frames corrected and some not: the caller
+must not keep the container.
 """
 from __future__ import annotations
 
@@ -145,15 +157,18 @@ import json
 import os
 import re
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 import numpy as np
 from PIL import Image
 
 import flat_field
+from channel_registration import read_registration_sidecar
+from frame_png import save_frame_png
 from large_images import raise_pil_pixel_limit
 
 raise_pil_pixel_limit()
@@ -195,7 +210,12 @@ _PLANE = re.compile(r"Plane #\d+:")
 #: Sidecar file name, next to the container's ``original.*`` and
 #: ``registration.json``.
 SIDECAR = "flat_field.json"
-SIDECAR_SCHEMA = "spheroseg.flat_field_sidecar/1"
+#: ``/1`` (2026-12-18) described a profile the exports divided by, over frames
+#: that were NOT corrected. ``/2``: the stored frames are corrected.
+SIDECAR_SCHEMA = "spheroseg.flat_field_sidecar/2"
+
+#: The frames are in a mixed state (``correct_drift.EXIT_REWRITE_FAILED``).
+EXIT_REWRITE_FAILED = 4
 
 #: Reference planes read per file, spread evenly over its positions and
 #: timepoints. Each is block-averaged on arrival, so 64 fields of 2048 x 2048
@@ -983,9 +1003,53 @@ _FF_REASONS = {
 }
 
 
+class RewriteFailed(RuntimeError):
+    """Frames may be corrected in part; the containers must not be kept."""
+
+
+def correct_frames(containers: list[Path],
+                   profiles: dict[str, flat_field.FlatFieldProfile],
+                   on_progress: Optional[Callable[[int, int], None]] = None) -> int:
+    """Rewrite the stored frames of ``profiles``' channels, corrected. Returns
+    how many files it wrote.
+
+    A stored frame is ``shift(raw, dy, dx)`` with the offsets of
+    ``registration.json`` (channel registration composed with drift); without
+    the file nothing was shifted.
+    """
+    jobs = []
+    for name, profile in profiles.items():
+        correction = flat_field.PictureCorrection(profile)
+        for container in containers:
+            sidecar = read_registration_sidecar(container)
+            names, offsets = (sidecar[0], sidecar[1]) if sidecar else ([], {})
+            c = names.index(name) if name in names else None
+            for path in _frame_pngs(container, name):
+                row = offsets.get(int(path.parent.name)) if c is not None else None
+                dy, dx = row[c] if row else (0, 0)
+                jobs.append((correction, path, int(dy), int(dx)))
+
+    def one(job) -> None:
+        correction, path, dy, dx = job
+        with Image.open(path) as im:
+            plane = np.asarray(im)
+        save_frame_png(correction(plane, dy=dy, dx=dx), path)
+
+    # Threads: Pillow releases the GIL while it encodes, the bulk of the work.
+    with ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 2)) as pool:
+        for done, _ in enumerate(pool.map(one, jobs), start=1):
+            if on_progress is not None:
+                on_progress(done, len(jobs))
+    return len(jobs)
+
+
 def build(containers: list[Path], channels: list[dict],
-          references: list[dict], video: Optional[Path] = None) -> dict:
-    """Read the references, match, fit, write the sidecars. Returns the report."""
+          references: list[dict], video: Optional[Path] = None,
+          on_progress: Optional[Callable[[int, int], None]] = None) -> dict:
+    """Read the references, match, fit, correct the frames, write the sidecars.
+
+    Returns the report. Raises :class:`RewriteFailed` once frames may have
+    been written and not all of it succeeded."""
     video_time = video_acquired_at(video)
     try:
         source_dtype: Optional[str] = video_dtype(video)
@@ -1068,8 +1132,14 @@ def build(containers: list[Path], channels: list[dict],
         "skipped": {o.channel: {"reason": o.reason, "message": o.message}
                     for o in outcomes if o.profile is None},
     }
-    for c in containers:
-        write_sidecar(c, sidecar)
+    try:
+        correct_frames(containers, {o.channel: o.profile for o in outcomes
+                                    if o.profile is not None}, on_progress)
+        # Last, so that a sidecar always means corrected frames.
+        for c in containers:
+            write_sidecar(c, sidecar)
+    except Exception as exc:  # noqa: BLE001 - whatever it was, the frames are mixed
+        raise RewriteFailed(f"{type(exc).__name__}: {exc}") from exc
     return {"channels": [o.to_json() for o in outcomes], "references": ref_report}
 
 
@@ -1097,7 +1167,21 @@ def main(argv: list[str]) -> int:
         print("build_flat_field.py: every container must be an existing directory",
               file=sys.stderr)
         return 2
-    report = build(containers, channels, references, video)
+    if any((c / SIDECAR).exists() for c in containers):
+        print("build_flat_field.py: a container is already corrected", file=sys.stderr)
+        return 2
+
+    def progress(done: int, total: int) -> None:
+        if done % 5 == 0 or done == total:
+            print(f"PROGRESS {done / total:.4f} {done} {total}", flush=True)
+
+    try:
+        report = build(containers, channels, references, video, progress)
+    except RewriteFailed as exc:
+        print(f"flat-field: REWRITE FAILED PART-WAY ({exc}). Some frames are "
+              "corrected and some are not; this container must not be kept.",
+              file=sys.stderr)
+        return EXIT_REWRITE_FAILED
     print(json.dumps(report))
     return 0
 
