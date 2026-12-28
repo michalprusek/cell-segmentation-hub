@@ -673,6 +673,40 @@ def test_a_plane_that_was_never_acquired_stays_as_it_is():
         np.testing.assert_array_equal(correct(plane, dy=5), plane)
 
 
+def test_a_measured_pixel_is_never_written_as_the_border():
+    """0 in a stored frame means "no camera pixel here" to every reader. An
+    8-bit movie without much offset reaches it by correction (1 -> below 0)."""
+    raw = np.full((H, W), 1, np.uint8)
+    raw[:, W // 2:] = 40
+    raw[H // 2, W // 2 + 5] = 0  # read as 0 by the camera, not a border
+    correct = ff.PictureCorrection(_profile(poly_flat(), offset=20.0, pedestal=None))
+    assert correct(raw).min() == 1
+    shifted = np.zeros_like(raw)
+    shifted[7:, 3:] = raw[:-7, :-3]
+    got = correct(shifted, dy=7, dx=3)
+    assert not got[:7].any() and not got[:, :3].any() and got[7:, 3:].min() == 1
+
+
+def test_a_frame_of_zeros_and_one_other_value_was_exposed():
+    plane = np.full((H, W), 180, np.uint8)
+    plane[::7, ::5] = 0
+    assert not ff.never_exposed(plane)
+    F = poly_flat()
+    got = ff.PictureCorrection(_profile(F, offset=20.0, pedestal=None))(plane)
+    assert got[1, 1] == pytest.approx(20 + 160 / F[1, 1], abs=0.6)
+
+
+def test_only_the_blocks_at_a_shifted_border_are_left_out_of_the_background():
+    plane = np.full((H, W), 100, np.uint16)
+    plane[50, 60] = 0
+    plane[80, 90] = 140
+    plane[:5] = 0
+    plane[:, -3:] = 0
+    b = ff.movie_block(plane)
+    assert np.isnan(b[:2]).all() and np.isnan(b[:, -1]).all()
+    assert np.isfinite(b[2:, :(W - 3) // 4]).all()
+
+
 def test_a_picture_of_another_size_or_type_is_refused():
     correct = ff.PictureCorrection(_profile(poly_flat()))
     for bad in (np.zeros((H, W + 1), np.uint16), np.ones((H, W)), np.ones((H, W, 3), np.uint8)):
@@ -713,19 +747,27 @@ def test_the_background_of_a_corrected_movie_is_flat():
     assert abs(_fall_off(mean(profile))) < 0.05 * raw
 
 
-def test_the_pedestal_stays_within_what_is_known_of_the_offset():
-    """A movie whose background runs AGAINST the illumination puts the line's
-    intercept far above anything the offset can be."""
-    F = radial_flat()
-    planes = _movie(2.0 - F, 40.0)
+def _profile_of(planes, F):
     sample = ff.MovieSample()
     for p in planes:
         sample.add(p)
-    profile = ff.build_profile(solution_fields(F, level=3000.0), offset=sample.offset(),
-                               movie=sample.movie(), block_noise=sample.noise())
-    line = ff.movie_background(sample.movie(), ff.block_mean(F))
-    assert line["intercept"] > profile.offset + profile.offset_uncertainty
-    assert profile.level == pytest.approx(profile.offset + profile.offset_uncertainty)
+    return ff.build_profile(solution_fields(F, level=3000.0), offset=sample.offset(),
+                            movie=sample.movie(), block_noise=sample.noise())
+
+
+def test_a_background_the_illumination_does_not_explain_gives_no_pedestal():
+    """The line's intercept is then anywhere (4 to 339 counts on a plate whose
+    camera offset is 106), so the level stays at the darkest blocks."""
+    F = radial_flat()
+    against = _profile_of(_movie(2.0 - F, 40.0), F)
+    assert against.pedestal is None and against.level == against.offset
+    # A dense layer on one side of the well, twice as bright as on the other.
+    side = np.broadcast_to(np.where(np.arange(W) < W // 2, 1.0, 2.0), F.shape)
+    dense = _profile_of(_movie(F * side, 60.0), F)
+    assert dense.pedestal is None and dense.level == dense.offset
+    assert dense.offset_uncertainty > ff.LEVEL_DOUBT and dense.level_uncertain
+    even = _profile_of(_movie(F, 60.0), F)
+    assert even.pedestal == pytest.approx(OFFSET, abs=2.0) and not even.level_uncertain
 
 
 @pytest.mark.parametrize("error", [-5.0, 5.0])

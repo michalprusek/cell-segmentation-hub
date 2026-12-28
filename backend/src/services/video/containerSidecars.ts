@@ -100,7 +100,8 @@ export const FLAT_FIELD_SIDECAR = 'flat_field.json';
  *  the exports divided by, over uncorrected frames. */
 export const FLAT_FIELD_SIDECAR_SCHEMA = 'spheroseg.flat_field_sidecar/2';
 
-/** Longest provenance label kept (two file-system names and an id). */
+/** Longest provenance label kept (two file-system names and an id). A longer
+ *  one is cut at the front: the profile's id is its last part. */
 const MAX_LABEL = 600;
 
 /**
@@ -141,7 +142,8 @@ export async function readFlatFieldLabels(
   if (
     schema !== FLAT_FIELD_SIDECAR_SCHEMA ||
     !channels ||
-    typeof channels !== 'object'
+    typeof channels !== 'object' ||
+    Array.isArray(channels)
   ) {
     return unusable(`not a ${FLAT_FIELD_SIDECAR_SCHEMA} sidecar`);
   }
@@ -151,7 +153,7 @@ export async function readFlatFieldLabels(
     if (typeof label !== 'string' || !label) {
       return unusable('a channel has no label');
     }
-    labels.set(name, label.slice(0, MAX_LABEL));
+    labels.set(name, label.slice(-MAX_LABEL));
   }
   return labels;
 }

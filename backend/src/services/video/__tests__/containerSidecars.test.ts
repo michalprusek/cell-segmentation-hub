@@ -49,6 +49,15 @@ describe('readFlatFieldLabels', () => {
     expect(logger.error).not.toHaveBeenCalled();
   });
 
+  it('keeps the profile id of a label that is too long', async () => {
+    const label = `${'x'.repeat(700)}.nd2:488 InSol:618f9a087a8c`;
+    const labels = await read(
+      sidecar({ channels: { A: { ...WRITTEN, label } } })
+    );
+    expect(labels!.get('A')).toHaveLength(600);
+    expect(labels!.get('A')).toMatch(/:618f9a087a8c$/);
+  });
+
   // Empty would say that every stored frame is as recorded.
   it.each([
     ['truncated', '{"schema": "spheroseg.flat_field_sidecar/2", "chan'],
@@ -56,6 +65,7 @@ describe('readFlatFieldLabels', () => {
     // Version 1 described uncorrected frames.
     ['of version 1', sidecar({ schema: 'spheroseg.flat_field_sidecar/1' })],
     ['without channels', sidecar({ channels: undefined })],
+    ['whose channels are a list', sidecar({ channels: [] })],
     [
       'with a channel without a label',
       sidecar({ channels: { A: WRITTEN, B: { ...WRITTEN, label: null } } }),

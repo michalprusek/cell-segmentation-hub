@@ -76,7 +76,9 @@ type PythonNd2Result = PythonResult | { positions: PythonPosition[] };
 async function runHelper<T = PythonResult>(
   scriptName: string,
   args: readonly string[],
-  onProgress?: ProgressCallback
+  onProgress?: ProgressCallback,
+  /** For an input that can outgrow one argument (128 KB on Linux). */
+  stdin?: string
 ): Promise<T> {
   const interpreter = process.env.PYTHON_BIN || 'python3';
   const scriptPath = path.join(HELPERS_DIR, scriptName);
@@ -121,6 +123,12 @@ async function runHelper<T = PythonResult>(
     });
     child.stderr.on('data', c => (stderr += c.toString()));
     child.on('error', reject);
+    if (stdin !== undefined) {
+      // A helper that ends without reading breaks the pipe; how it ended
+      // ('close') says why, and an unhandled 'error' here ends the process.
+      child.stdin.on('error', () => undefined);
+      child.stdin.end(stdin);
+    }
     child.on('close', (code, signal) => {
       // A helper KILLED by a signal reports code === null, and the reason
       // lives entirely in `signal`. Dropping it printed "exited null:" with an
@@ -514,8 +522,15 @@ export interface FlatFieldChannelOutcome {
   channel: string;
   applied: boolean;
   /** Applied, but worth a look: `timeApart` = the reference was recorded
-   *  `hours` away from the movie (more than 12 h; ND2 times only). */
-  warning?: { code: string; hours?: number };
+   *  `hours` away from the movie (more than 12 h); `otherAngle` = at the TIRF
+   *  angle `reference`, the movie at `video`; `levelUncertain` = the movie has
+   *  hardly any dark background to read the camera's level from. */
+  warnings?: {
+    code: string;
+    hours?: number;
+    video?: number;
+    reference?: number;
+  }[];
   /** Set when applied: the profile's content id and its provenance label
    *  (`<reference file>:<reference channel>:<id>`), the same label the
    *  corrected rows carry. */
@@ -528,8 +543,9 @@ export interface FlatFieldChannelOutcome {
   cornerOverCentre?: number[];
   /** Set when not applied: a stable code (`noReference`, `ambiguous`,
    *  `otherLine`, `irmChannel`, `lineConflict`, `unreadable`,
-   *  `sizeMismatch`, `unsupportedData`, `noPlanes`, `weakReference`,
-   *  `badFit`, `notSmooth`, `saturated`, `offsetMismatch`, `other`;
+   *  `sizeMismatch`, `otherSetup`, `unsupportedData`, `noPlanes`,
+   *  `weakReference`, `badFit`, `notSmooth`, `saturated`, `offsetMismatch`,
+   *  `other`;
    *  `REASONS` in build_flat_field.py) and the helper's own sentence. */
   reason?: string;
   message?: string;
@@ -564,8 +580,9 @@ export async function buildFlatFieldInContainers(spec: {
   const { onProgress, ...request } = spec;
   const result = await runHelper<FlatFieldBuildResult>(
     'build_flat_field.py',
-    [JSON.stringify(request)],
-    onProgress
+    ['-'],
+    onProgress,
+    JSON.stringify(request)
   );
   logger.info('Flat-field correction finished', 'VideoExtractor', {
     containers: spec.containers.length,

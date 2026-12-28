@@ -97,7 +97,8 @@ class FakeND2:
                  jd: Optional[float] = None,
                  excitation: Optional[list[Optional[float]]] = None,
                  paths: Optional[list[tuple[str, str]]] = None,
-                 configs: Optional[list[str]] = None):
+                 configs: Optional[list[str]] = None,
+                 camera: Optional[dict] = None, um: Optional[float] = None):
         self._planes = planes  # (P, C, H, W)
         self._jd = jd  # absolute Julian Day of the first frame, when recorded
         p, c, h, w = planes.shape
@@ -108,6 +109,10 @@ class FakeND2:
                 name=n, emissionLambdaNm=e, excitationLambdaNm=x))
             for n, e, x in zip(names, emission, lines)])
         self._names, self._paths, self._configs = names, paths, configs
+        self._camera, self._um = camera or {}, um  # see camera_setting
+
+    def voxel_size(self):
+        return types.SimpleNamespace(x=self._um, y=self._um)
 
     @property
     def text_info(self) -> dict:
@@ -124,7 +129,7 @@ class FakeND2:
         paths = self._paths or [("", "")] * n
         configs = self._configs or [""] * n
         settings = [{"OpticalConfigs": {"a0": {"OpticalConfigName": f"Prime BSI - TIRF:{cfg}"}},
-                     "CameraSetting": {"LightPathName": lp}}
+                     "CameraSetting": {"LightPathName": lp, **self._camera}}
                     for cfg, (_text, lp) in zip(configs, paths)]
         return {"ImageMetadataSeqLV|0": {"SLxPictureMetadata": {"PicturePlanes": {
             "SampleSetting": {f"a{j}": settings[n - 1 - j] for j in range(n)},
@@ -148,6 +153,18 @@ class FakeND2:
             raise AttributeError("no frame metadata")
         return types.SimpleNamespace(channels=[types.SimpleNamespace(
             time=types.SimpleNamespace(absoluteJulianDayNumber=self._jd))])
+
+
+def camera_setting(region: tuple[int, int, int, int], name: str = "Prime BSI A23H204005",
+                   rotate180: bool = True, binning: float = 1.0) -> dict:
+    """A camera setting as NIS-Elements writes it (Prime BSI, 2026-02-06)."""
+    def quad(values):
+        return {f"i{i:010d}": v for i, v in enumerate(values)}
+
+    fmt = {"Desc": {"BinningX": binning, "BinningY": binning, "SensorPixels": quad((2048, 2048))},
+           "SensorUser": quad(region)}
+    return {"CameraUniqueName": name, "FormatFast": fmt, "FormatQuality": fmt,
+            "PropertiesFast": {"Cam0Flip": False, "Cam0Rotate180": rotate180, "Rotate": 0.0}}
 
 
 @pytest.fixture
@@ -684,7 +701,7 @@ def test_the_file_24_job_corrects_new_and_561_from_themselves_and_never_the_irm(
     fake_nd2[str(ref)] = (_job_nd2(**FILE_24) if ref_records_paths else
                           _job_nd2(**{**FILE_24, "paths": None, "configs": None}))
     assert bff.video_channels(video)["TIRF_488_AD"] == {
-        "excitationNm": None, "light": "irm", "config": "IRM"}
+        "excitationNm": None, "light": "irm", "config": "IRM", "setup": bff.Setup()}
     report = build([c], channels, [{"path": str(ref), "name": "InSol job.nd2"}],
                    video=video)
     by = {o["channel"]: o for o in report["channels"]}
@@ -1043,7 +1060,7 @@ def test_the_reviewers_upload_corrects_neither_channel(tmp_path, fake_nd2):
                    [{"path": str(ref), "name": "solution.nd2"}])
     assert [(o["applied"], o["reason"]) for o in report["channels"]] == [
         (False, "noReference"), (False, "noReference")]
-    assert sidecar(c)["channels"] == {}
+    assert not (c / bff.SIDECAR).exists()
 
 
 def test_the_lines_the_files_store_pair_a_reference_and_a_movie_named_without_one(
@@ -1095,7 +1112,7 @@ def test_build_refuses_a_line_it_cannot_match_whatever_the_matcher_says(
     [out] = build([c], [{"name": channel}],
                   [{"path": str(ref), "name": ref_name}])["channels"]
     assert out["applied"] is False and out["reason"] == reason
-    assert sidecar(c)["channels"] == {}
+    assert not (c / bff.SIDECAR).exists()
 
 
 @pytest.mark.parametrize("channel,ref,reason", [
@@ -1121,7 +1138,7 @@ def test_build_runs_the_last_check_on_what_the_matcher_returns(tmp_path, monkeyp
     [out] = build([c], [{"name": "TIRF_488", "light": "irm"}],
                   [{"path": str(ref), "name": "InSol 488.tif"}])["channels"]
     assert out["applied"] is False and out["reason"] == "irmChannel"
-    assert sidecar(c)["channels"] == {}
+    assert not (c / bff.SIDECAR).exists()
 
 
 def test_a_line_on_one_side_only_is_not_guessed():
@@ -1165,8 +1182,7 @@ def test_a_reference_barely_above_the_offset_is_refused(tmp_path):
     report = build([c], [{"name": "TIRF_488"}], [{"path": str(ref), "name": "InSol 488.tif"}])
     [out] = report["channels"]
     assert out["applied"] is False and out["reason"] == "weakReference"
-    assert sidecar(c)["channels"] == {}
-    assert sidecar(c)["skipped"]["TIRF_488"]["reason"] == "weakReference"
+    assert not (c / bff.SIDECAR).exists()
 
 
 def test_a_reference_of_another_size_is_refused(tmp_path):
@@ -1237,7 +1253,7 @@ def test_a_movie_whose_type_its_header_does_not_give_is_refused(tmp_path, make, 
                       make(tmp_path))["channels"]
     assert out["applied"] is False and out["reason"] == "unsupportedData"
     assert needle in out["message"]
-    assert sidecar(c)["channels"] == {}
+    assert not (c / bff.SIDECAR).exists()
 
 
 def _write(path: Path, data: bytes) -> Path:
@@ -1320,16 +1336,141 @@ def _nd2_pair(tmp_path, fake_nd2, ref_jd, video_jd=JD_VIDEO):
 def test_a_reference_recorded_18_h_from_the_movie_is_used_with_a_warning(tmp_path, fake_nd2):
     [out] = _nd2_pair(tmp_path, fake_nd2, JD_VIDEO + 0.75)["channels"]
     assert out["applied"] is True
-    assert out["warning"] == {"code": "timeApart", "hours": 18}
+    assert out["warnings"] == [{"code": "timeApart", "hours": 18}]
 
 
 def test_a_reference_of_the_same_session_carries_no_warning(tmp_path, fake_nd2):
     [out] = _nd2_pair(tmp_path, fake_nd2, JD_VIDEO - 0.25)["channels"]
     assert out["applied"] is True
-    assert out.get("warning") is None
+    assert "warnings" not in out
 
 
 def test_without_recorded_times_there_is_no_warning(tmp_path, fake_nd2):
     [out] = _nd2_pair(tmp_path, fake_nd2, None)["channels"]
     assert out["applied"] is True
-    assert out.get("warning") is None
+    assert "warnings" not in out
+
+
+# --- how the two were recorded (review of PR #754, 2026-12-28) ---------------
+
+
+#: A chip region twice the movie's each way, and the movie's place in it.
+AROUND = (100, 40, 100 + 2 * W, 40 + 2 * H)
+MOVIE = (100 + 37, 40 + 61, 100 + 37 + W, 40 + 61 + H)
+
+
+def _angle(text: str) -> list[tuple[str, str]]:
+    return [(f"{LASER_PATH[0]}\r\n Ilas2 TIRF Angle: {text}", LASER_PATH[1])]
+
+
+def _recorded_pair(tmp_path, fake_nd2, movie: dict, ref: dict, f=None, ref_f=None):
+    """A movie of ``f`` and a reference of ``ref_f``, as recorded."""
+    f = true_f() if f is None else f
+    ref_f = f if ref_f is None else ref_f
+    c = make_container(tmp_path, "c", {"TIRF_488": f})
+    rng = np.random.default_rng(6)
+    ref_path, video = tmp_path / "ref.bin", tmp_path / "original.nd2"
+    for p in (ref_path, video):
+        p.write_bytes(b"ND2")
+    one = dict(configs=["TIRF 488"], paths=[LASER_PATH], um=0.10833)
+    fake_nd2[str(ref_path)] = FakeND2(
+        np.stack([reference_plane(rng, ref_f)[None] for _ in range(3)]),
+        ["488 InSol"], [525.0], **{**one, **ref})
+    fake_nd2[str(video)] = FakeND2(movie_frame(rng, f)[None, None], ["TIRF 488"], [525.0],
+                                   **{**one, **movie})
+    [out] = build([c], [{"name": "TIRF_488"}], [{"path": str(ref_path), "name": "insol.nd2"}],
+                  video=video)["channels"]
+    return c, out
+
+
+def test_a_reference_of_a_larger_sensor_region_is_cut_to_the_movie_s(tmp_path, fake_nd2):
+    """One solution image of the whole chip serves every crop: users crop each
+    experiment differently (20 regions in 76 production movies)."""
+    whole = true_f(2 * H, 2 * W, cy=0.4, cx=0.6)
+    y, x = MOVIE[1] - AROUND[1], MOVIE[0] - AROUND[0]
+    f = whole[y:y + H, x:x + W]
+    f = f / f.mean()
+    c, out = _recorded_pair(tmp_path, fake_nd2, {"camera": camera_setting(MOVIE)},
+                            {"camera": camera_setting(AROUND)}, f, whole)
+    assert out["applied"] is True and "warnings" not in out
+    got = ff.profile_from_json(sidecar(c)["channels"]["TIRF_488"]).field()
+    assert got.shape == (H, W) and np.abs(got - f).max() < 0.01
+
+
+@pytest.mark.parametrize("ref,why", [
+    (dict(camera=camera_setting((MOVIE[0] + 1, MOVIE[1], MOVIE[2] + 1, MOVIE[3]))), "region"),
+    (dict(camera=camera_setting(MOVIE, name="Prime BSI A19H204007")), "camera"),
+    (dict(camera=camera_setting(MOVIE, rotate180=False)), "rotation"),
+    (dict(camera=camera_setting(MOVIE), um=0.065), "um per pixel"),
+])
+def test_a_reference_of_other_pixels_is_refused_though_its_size_fits(
+        tmp_path, fake_nd2, ref, why):
+    """Two movies of one day, camera and size lay 233 px apart on the sensor:
+    F read there is ~7 % (rms) wrong, up to 23 %, and the size alone says nothing."""
+    c, out = _recorded_pair(tmp_path, fake_nd2, {"camera": camera_setting(MOVIE)}, ref)
+    assert out["applied"] is False and out["reason"] == "otherSetup" and why in out["message"]
+    assert not (c / bff.SIDECAR).exists()
+
+
+def test_what_a_file_does_not_record_refuses_nothing(tmp_path, fake_nd2):
+    _, out = _recorded_pair(tmp_path, fake_nd2, {"camera": camera_setting(MOVIE)}, {})
+    assert out["applied"] is True
+
+
+def test_the_whole_sensor_is_recorded_as_no_region():
+    f = FakeND2(np.zeros((1, 1, 2048, 2048), np.uint16), ["TIRF 488"], [525.0],
+                paths=[LASER_PATH], camera=camera_setting((0, 0, 0, 0)))
+    [setup] = bff.nd2_setups(f, 1)
+    assert setup.region == (0, 0, 2048, 2048)
+    # A binned frame has fewer pixels than its region: no pixel-for-pixel map.
+    f.sizes = {**f.sizes, "Y": 1024, "X": 1024}
+    assert bff.nd2_setups(f, 1)[0].region is None
+
+
+@pytest.mark.parametrize("angle,warned", [("0.0000 (true)", True), ("0.9206 (116 nm)", True),
+                                          ("0.9720 (68 nm)", False)])
+def test_a_reference_at_another_tirf_angle_is_used_with_a_warning(
+        tmp_path, fake_nd2, angle, warned):
+    """An Assays InSol is recorded in epi (angle 0), its TIRF 488 at 0.9728."""
+    c, out = _recorded_pair(tmp_path, fake_nd2, {"paths": _angle("0.9728 (67 nm)")},
+                            {"paths": _angle(angle)})
+    assert out["applied"] is True
+    at = float(angle.split()[0])
+    assert out.get("warnings") == (
+        [{"code": "otherAngle", "video": 0.9728, "reference": at}] if warned else None)
+    assert sidecar(c)["channels"]["TIRF_488"]["reference"]["tirfAngle"] == at
+
+
+def test_a_movie_without_dark_background_is_corrected_with_a_warning(tmp_path):
+    """A dense layer on one side: nothing says where the level is."""
+    layer = np.where(np.arange(W) < W // 2, 1.0, 2.0)
+    c = make_container(tmp_path, "c", {"TIRF_488": true_f() * layer * 10})
+    ref = write_tiff_reference(tmp_path / "r.tif", true_f(), level=5000.0)
+    [out] = build([c], [{"name": "TIRF_488"}],
+                  [{"path": str(ref), "name": "InSol 488.tif"}])["channels"]
+    assert out["applied"] is True and out["warnings"] == [{"code": "levelUncertain"}]
+
+
+# --- an answer that says what happened to the frames --------------------------
+
+
+def test_the_answer_is_ready_before_the_first_frame_changes(tmp_path, monkeypatch):
+    """Exit 3 lets the backend keep the upload as recorded, so nothing that
+    can fail may stand between the rewrite and the answer."""
+    c = lit_container(tmp_path)
+    before = _png(c, 0)
+    monkeypatch.setattr(bff.Outcome, "to_json", lambda self: 1 / 0)
+    ref = write_tiff_reference(tmp_path / "r.tif", true_f())
+    assert bff.main([_spec(c, ref, raw_movie(tmp_path))]) == bff.EXIT_NOTHING_WRITTEN
+    np.testing.assert_array_equal(_png(c, 0), before)
+    assert not (c / bff.SIDECAR).exists()
+
+
+def test_the_spec_can_come_on_stdin(tmp_path, monkeypatch, capsys):
+    import io
+
+    c = lit_container(tmp_path)
+    ref = write_tiff_reference(tmp_path / "r.tif", true_f())
+    monkeypatch.setattr(sys, "stdin", io.StringIO(_spec(c, ref, raw_movie(tmp_path))))
+    assert bff.main(["-"]) == 0
+    assert json.loads(capsys.readouterr().out.splitlines()[-1])["channels"][0]["applied"] is True

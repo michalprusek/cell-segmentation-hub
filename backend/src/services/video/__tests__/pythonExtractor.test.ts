@@ -52,6 +52,7 @@ vi.mock('url', async importOriginal => {
 
 import { spawn } from 'child_process';
 import {
+  buildFlatFieldInContainers,
   extractTiffStack,
   extractNd2,
   correctDriftInContainer,
@@ -156,6 +157,35 @@ describe('pythonExtractor', () => {
       await extractTiffStack('/a', '/b');
 
       expect(mockSpawn.mock.calls[0][0]).toBe('python3');
+    });
+  });
+
+  describe('buildFlatFieldInContainers', () => {
+    it('hands the spec over on stdin, past the 128 KB one argument may have', async () => {
+      const fake = makeFakeChild();
+      const stdin = Object.assign(new EventEmitter(), { end: vi.fn() });
+      Object.assign(fake.child, { stdin });
+      setupSpawn(fake);
+      resolveWith(fake, [JSON.stringify({ channels: [], references: [] })]);
+      const containers = Array.from(
+        { length: 1536 }, // the most positions one ND2 may have
+        (_, i) => `/app/uploads/projects/${'p'.repeat(36)}/images/${'c'.repeat(32)}${i}`
+      );
+
+      const done = buildFlatFieldInContainers({
+        containers,
+        channels: [{ name: 'TIRF_488' }],
+        references: [{ path: '/tmp/r', name: 'InSol 488.nd2' }],
+      });
+      // A helper that died before reading: its exit is the answer, not EPIPE.
+      expect(() => stdin.emit('error', new Error('EPIPE'))).not.toThrow();
+      await done;
+
+      const [, args] = mockSpawn.mock.calls[0];
+      expect(args.slice(1)).toEqual(['-']);
+      const sent = String(stdin.end.mock.calls[0][0]);
+      expect(sent.length).toBeGreaterThan(128 * 1024);
+      expect(JSON.parse(sent).containers).toEqual(containers);
     });
   });
 

@@ -123,6 +123,27 @@ describe('removeChannelFromFrames', () => {
     expect(deleted.some(p => p.includes('extra_more'))).toBe(false);
   });
 
+  it('deletes the blank picture of a gap whose exposure went', async () => {
+    // Outside coverage and `sparseFill` nothing says it is no exposure, and the
+    // metrics of a corrected channel would read it as zeros.
+    setupFindMany({
+      selected: [frame('f0', 0)],
+      channels: [SURVIVOR, { ...CH, sparseSource: true, sparseFill: { '1': 0 } }],
+      allFrames: [frame('f0', 0), frame('f1', 1), frame('f2', 2)],
+    });
+
+    await removeChannelFromFrames({
+      projectId: 'p1',
+      channelName: 'extra',
+      imageIds: ['f0'],
+    });
+
+    expect(rm.mock.calls.map(c => String(c[0]))).toEqual([
+      '/uploads/projects/p1/images/vid1/frames/0000/extra.png',
+      '/uploads/projects/p1/images/vid1/frames/0001/extra.png',
+    ]);
+  });
+
   it('measures full coverage against the CONTAINER, not the selection', async () => {
     // One frame selected out of three: the channel must end up partial, not
     // deleted. Passing the selection as "all frames" would wipe the channel.
