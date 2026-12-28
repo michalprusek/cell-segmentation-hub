@@ -450,6 +450,11 @@ The fit is refused rather than trusted when the reference cannot carry it:
   `(reference − fit) / fit`. On the five sessions a profile read 0.46-0.64 %
   and a single four-field file at most 1.35 %; two files with a local
   structure read 2.8 % and 3.2 % and were refused.
+- **No illumination in it.** F must explain at least half of what the reference
+  shows (R² over its 4×4 block means). An image of the sample offered instead of
+  a solution is almost always too dim already (71 of 72 real ones); the
+  remaining movie read 0.16 and 0.35, the solutions accepted 0.65-0.99. An
+  evenly lit solution is refused by this as well, and needs no correction.
 - **Saturated.** A field with pixels at the camera's ceiling is left out (its
   brightest part is cut off flat); a reference with nothing else is refused.
 

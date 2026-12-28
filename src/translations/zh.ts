@@ -486,7 +486,8 @@ export default {
         unsupportedData: '其帧不是相机原始计数',
         noPlanes: '没有可用于估计相机偏置的帧',
         weakReference: '相对于影像的背景，参考图像太暗，无法得到可靠的分布',
-        badFit: '参考图像无法得到可用的照明分布',
+        badFit:
+          '参考图像中看不出清晰的照明分布（是否是样品图像而非溶液图像？）',
         otherLine: '参考文件属于另一条激光线',
         irmChannel: '其文件记录它使用的是 IRM 光路',
         lineConflict: '通道名称与文件中存储的激光谱线不一致',

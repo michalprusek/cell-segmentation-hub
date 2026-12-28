@@ -528,7 +528,8 @@ export default {
         noPlanes: 'no hay fotograma para estimar el offset de la cámara',
         weakReference:
           'la referencia es demasiado tenue frente al fondo del vídeo para un perfil fiable',
-        badFit: 'la referencia no da un perfil de iluminación utilizable',
+        badFit:
+          'la referencia no muestra un perfil de iluminación claro (¿es una imagen de la muestra en lugar de la solución?)',
         otherLine: 'la referencia es de otra línea láser',
         irmChannel: 'su archivo lo registra en la trayectoria de luz IRM',
         lineConflict:

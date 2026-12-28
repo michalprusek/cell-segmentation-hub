@@ -1185,6 +1185,21 @@ def test_a_reference_barely_above_the_offset_is_refused(tmp_path):
     assert not (c / bff.SIDECAR).exists()
 
 
+def test_a_bright_picture_of_the_sample_is_not_taken_for_a_solution(tmp_path):
+    """Bright enough and smooth over 32 px, but what it shows is its own grain
+    and hardly any illumination: F would only add a pattern to the pictures."""
+    c = make_container(tmp_path, "c", {"TIRF_488": true_f()})
+    grain = np.random.default_rng(5).normal(1.0, 0.05, (H // 4, W // 4))
+    sample = np.kron(grain, np.ones((4, 4))) * true_f(k=0.02)
+    ref = write_tiff_reference(tmp_path / "InSol 488.tif", sample)
+    before = sorted((p, p.read_bytes()) for p in c.rglob("*.png"))
+    [out] = build([c], [{"name": "TIRF_488", "displayName": "TIRF 488"}],
+                  [{"path": str(ref), "name": ref.name}])["channels"]
+    assert (out["applied"], out["reason"]) == (False, "badFit"), out
+    assert "sample" in out["message"]
+    assert sorted((p, p.read_bytes()) for p in c.rglob("*.png")) == before
+
+
 def test_a_reference_of_another_size_is_refused(tmp_path):
     c = make_container(tmp_path, "c", {"TIRF_488": true_f()})
     ref = write_tiff_reference(tmp_path / "r.tif", true_f(H, W + 32))

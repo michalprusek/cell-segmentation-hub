@@ -527,7 +527,8 @@ export default {
         noPlanes: 'chybí snímek, ze kterého by šel odhadnout offset kamery',
         weakReference:
           'reference je proti pozadí videa na spolehlivý profil příliš tmavá',
-        badFit: 'z reference nevyšel použitelný profil osvětlení',
+        badFit:
+          'z reference není vidět jasný profil osvětlení (není to snímek vzorku místo roztoku?)',
         otherLine: 'referenční soubor je z jiné laserové linky',
         irmChannel: 'soubor ho zaznamenal na světelné cestě IRM',
         lineConflict:

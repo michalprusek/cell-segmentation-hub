@@ -526,7 +526,8 @@ export default {
         noPlanes: 'no frame to estimate the camera offset from',
         weakReference:
           'the reference is too dim against the background of the video for a reliable profile',
-        badFit: 'the reference gives no usable illumination profile',
+        badFit:
+          'the reference shows no clear illumination profile (is it an image of the sample instead of the solution?)',
         otherLine: 'the reference is of another laser line',
         irmChannel: 'its file records it on the IRM light path',
         lineConflict:

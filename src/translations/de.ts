@@ -535,7 +535,8 @@ export default {
           'es gibt kein Bild, aus dem sich der Kamera-Offset schätzen lässt',
         weakReference:
           'die Referenz ist gegenüber dem Hintergrund des Videos für ein verlässliches Profil zu dunkel',
-        badFit: 'die Referenz ergibt kein brauchbares Ausleuchtungsprofil',
+        badFit:
+          'die Referenz zeigt kein klares Ausleuchtungsprofil (ist es ein Bild der Probe statt der Lösung?)',
         otherLine: 'die Referenz gehört zu einer anderen Laserlinie',
         irmChannel: 'die Datei zeichnet ihn auf dem IRM-Lichtweg auf',
         lineConflict:

@@ -257,6 +257,16 @@ TIRF_ANGLE_TOLERANCE = 0.02
 #: Two pixel sizes further apart than this are two magnifications. One camera
 #: here records 0.10833 and, recalibrated, 0.10902 (0.6 %).
 PIXEL_SIZE_TOLERANCE = 0.05
+
+#: The least part of a reference's variation that the fitted F must explain
+#: (R^2 over its 4 x 4 block means). A picture of the sample offered instead of
+#: a solution is nearly always refused as too dim (71 of 72 real ones,
+#: 2026-12-29), but one movie passed every gate with an F that explained 16 and
+#: 35 % of it. The 45 solution files accepted beside them read 0.65-0.99.
+#: Only here, not in ``flat_field``, which Assays shares: an evenly lit solution
+#: scores low too. What is refused for that varies across the field by less than
+#: the reference's own grain, so little is lost by leaving the pictures alone.
+MIN_REFERENCE_FIT = 0.5
 # Julian Day Number of the Unix epoch; ND2 stores the acquisition instant as a
 # JD float (see backend/essays/module/mt_pipeline/layout.py).
 _JD_UNIX_EPOCH = 2440587.5
@@ -1277,6 +1287,12 @@ def build(containers: list[Path], channels: list[dict],
                            "offsetPlanes": n_planes,
                            "videoTirfAngle": angles[0], "tirfAngle": angles[1]},
                 movie=movie, block_noise=noise)
+            if profile.fit_r2 is not None and profile.fit_r2 < MIN_REFERENCE_FIT:
+                raise flat_field.FlatFieldError(
+                    "degenerate",
+                    f"a smooth illumination explains only {100 * profile.fit_r2:.0f} % of what "
+                    f"{ref.file}:{ref.label} shows (at least {100 * MIN_REFERENCE_FIT:.0f} % is "
+                    "needed): a picture of the sample, or a field too evenly lit to correct")
             warnings: list[dict] = []
             apart = hours_apart(video_time, ref.acquired_at)
             if apart is not None and apart > MAX_HOURS_APART:

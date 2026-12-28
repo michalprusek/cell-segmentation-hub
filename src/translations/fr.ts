@@ -530,7 +530,8 @@ export default {
         noPlanes: 'aucune image ne permet d’estimer l’offset de la caméra',
         weakReference:
           'la référence est trop faible par rapport au fond de la vidéo pour un profil fiable',
-        badFit: 'la référence ne donne pas de profil d’éclairage utilisable',
+        badFit:
+          'la référence ne montre pas de profil d’éclairage net (est-ce une image de l’échantillon plutôt que de la solution ?)',
         otherLine: 'la référence est d’une autre raie laser',
         irmChannel: 'son fichier l’enregistre sur le trajet lumineux IRM',
         lineConflict:
