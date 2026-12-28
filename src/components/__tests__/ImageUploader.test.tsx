@@ -133,7 +133,8 @@ function renderUploader() {
 
 // Render, then flush the project-type query, so the drop finds the type known.
 async function renderAndSettle() {
-  const { qc } = renderUploader();
+  const utils = renderUploader();
+  const { qc } = utils;
   // Wait on the QUERY CACHE, not on a promise or a tick count.
   //
   // The component reads `useQuery({queryKey: ['project', id]}).data`. Earlier
@@ -148,6 +149,7 @@ async function renderAndSettle() {
   await act(async () => {
     await Promise.resolve();
   });
+  return utils;
 }
 
 /** Drop files and flush the resulting state update before returning.
@@ -279,6 +281,44 @@ describe('ImageUploader — register-channels prompt', () => {
     });
     expect(screen.getByText(PROMPT)).toBeInTheDocument();
     expect(mockStartUpload).not.toHaveBeenCalled();
+  });
+
+  it('takes no second drop while the first one is being looked at', async () => {
+    let answer: (project: { id: string; type: string }) => void = () => {};
+    mockGetProject.mockImplementationOnce(
+      () => new Promise(resolve => (answer = resolve))
+    );
+    renderUploader();
+    await waitFor(() => expect(mockGetProject).toHaveBeenCalledWith('p1'));
+    expect(screen.getByTestId('file-input')).toBeEnabled();
+    let dropped: unknown;
+    await act(async () => {
+      dropped = capturedOnDrop!(files);
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('file-input')).toBeDisabled();
+    await act(async () => {
+      answer({ id: 'p1', type: 'spheroid' });
+      await dropped;
+    });
+    expect(mockStartUpload).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('file-input')).toBeEnabled();
+  });
+
+  it('uploads into the project the files were dropped into', async () => {
+    const { qc, rerender } = await renderAndSettle();
+    await dropAndSettle();
+    mockParams = { id: 'p2' };
+    rerender(
+      <QueryClientProvider client={qc}>
+        <ImageUploader onUploadComplete={onUploadComplete} />
+      </QueryClientProvider>
+    );
+    await waitFor(() => expect(mockGetProject).toHaveBeenCalledWith('p2'));
+    await act(async () => {
+      fireEvent.click(screen.getByText('images.registerChannels.decline'));
+    });
+    expect(mockStartUpload.mock.calls[0][0]).toBe('p1');
   });
 
   it('uploads nothing when the project cannot be loaded, and says so', async () => {

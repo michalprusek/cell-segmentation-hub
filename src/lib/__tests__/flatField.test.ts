@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   FLAT_FIELD_REASONS,
   FLAT_FIELD_REFERENCE_MAX_BYTES,
+  FLAT_FIELD_WARNINGS,
   MAX_FLAT_FIELD_REFERENCES,
   flatFieldNotices,
   illuminationCanBeCorrected,
@@ -66,13 +67,17 @@ describe('flatFieldNotices', () => {
     expect(notices[2].reasonKey).toBe('images.flatField.reason.noReference');
   });
 
-  it('warns, without refusing, when the reference was recorded far from the video', () => {
+  it('has a line for every doubt about a corrected channel', () => {
     const notices = flatFieldNotices('movie.nd2', {
       channels: [
         {
           channel: 'TIRF_488',
           applied: true,
-          warning: { code: 'timeApart', hours: 30 },
+          warnings: [
+            { code: 'timeApart', hours: 30 },
+            { code: 'otherAngle', reference: 0, video: 0.9728 },
+            { code: 'fromAnotherBuild' },
+          ],
         },
         { channel: 'TIRF_561', applied: true },
       ],
@@ -86,6 +91,16 @@ describe('flatFieldNotices', () => {
       {
         key: 'images.flatField.timeApart',
         params: { file: 'movie.nd2', channel: 'TIRF_488', hours: 30 },
+        level: 'warn',
+      },
+      {
+        key: 'images.flatField.otherAngle',
+        params: {
+          file: 'movie.nd2',
+          channel: 'TIRF_488',
+          reference: 0,
+          video: 0.9728,
+        },
         level: 'warn',
       },
     ]);
@@ -185,8 +200,13 @@ describe('flat-field translations', () => {
     for (const reason of FLAT_FIELD_REASONS) {
       expect(ff.reason[reason], `${lang} reason.${reason}`).toBeTruthy();
     }
+    for (const code of FLAT_FIELD_WARNINGS) {
+      expect(ff[code], `${lang} ${code}`).toContain('{{file}}');
+      expect(ff[code], `${lang} ${code}`).toContain('{{channel}}');
+    }
     expect(ff.timeApart).toContain('{{hours}}');
-    expect(ff.timeApart).toContain('{{channel}}');
+    expect(ff.otherAngle).toContain('{{reference}}');
+    expect(ff.otherAngle).toContain('{{video}}');
     expect(ff.applied).toContain('{{file}}');
     expect(ff.applied).toContain('{{channels}}');
     expect(ff.notApplied).toContain('{{channel}}');

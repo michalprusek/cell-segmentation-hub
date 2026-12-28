@@ -492,7 +492,7 @@ export default {
     },
     flatField: {
       promptTitle: 'Correct uneven illumination?',
-      help: 'TIRF light is stronger in the middle of the field than at its edges, so the same microtubule looks brighter in the centre. If you say yes, the pictures themselves are corrected at upload: the editor, the segmentation, the kymographs and the exported intensities all use the corrected frames. This cannot be switched off later; the original data are kept as recorded. The correction needs an image of a fluorescent solution taken with the same settings. The movie cannot be its own reference: a raw TIRF frame is mostly camera offset, so it looks flat even when the illumination is not.',
+      help: 'TIRF light is stronger in the middle of the field than at its edges, so the same microtubule looks brighter in the centre. If you say yes, the pictures themselves are corrected at upload: the editor, the segmentation, the kymographs and the exported intensities all use the corrected frames. This cannot be switched off later; the original data are kept as recorded. The correction needs an image of a fluorescent solution taken with the same objective, laser, TIRF angle and magnification, on the same part of the camera chip as the video or a larger one. The movie cannot be its own reference: a raw TIRF frame is mostly camera offset, so it looks flat even when the illumination is not.',
       decline: 'No, upload as recorded',
       confirm: 'Yes, correct the images',
       upload: 'Correct & upload',
@@ -514,15 +514,18 @@ export default {
       nothingToCorrect:
         '{{file}}: nothing was corrected for uneven illumination, there is no fluorescent video channel in it.',
       reason: {
-        noReference: 'no reference file matches it',
+        noReference:
+          'no reference file matches it (the laser line must be readable in both files)',
         ambiguous:
           'more than one reference matches it: upload a single solution image of its laser line',
         unreadable: 'the reference file could not be read',
         sizeMismatch: 'the reference has a different frame size',
+        otherSetup:
+          'the reference was recorded with another camera, camera mode or magnification, or on a part of the chip that does not cover the video',
         unsupportedData: 'its frames are not raw camera counts',
         noPlanes: 'no frame to estimate the camera offset from',
         weakReference:
-          'the reference is too dim for a reliable profile: a small error in the camera offset would distort it',
+          'the reference is too dim against the background of the video for a reliable profile',
         badFit: 'the reference gives no usable illumination profile',
         otherLine: 'the reference is of another laser line',
         irmChannel: 'its file records it on the IRM light path',
@@ -536,6 +539,10 @@ export default {
       },
       timeApart:
         '{{file}}: the reference for {{channel}} was recorded {{hours}} h apart from the video. If the microscope was realigned in between, record a new one.',
+      otherAngle:
+        '{{file}}: the reference for {{channel}} was recorded at another TIRF angle (reference {{reference}}, video {{video}}), so the light may fall differently on it. For a reliable correction, record the solution at the angle of the video.',
+      levelUncertain:
+        '{{file}}: {{channel}} was corrected, but the video has little dark background to tell its light level from, so dim places may be off by several counts.',
     },
     projectRequired: 'You must select a project before you can upload images',
     pending: 'Pending',
@@ -2029,7 +2036,7 @@ export default {
         kymographs:
           'Once a video has tracked microtubules, the project page offers a Kymographs view and the video editor a Kymographs button that opens the kymograph editor.',
         flatField:
-          'Uneven illumination (flat field), asked at upload: after you drop an .nd2 or .tif into a microtubule project, the app asks whether to correct it. Answering yes needs an image of a fluorescent solution for each fluorescent channel, taken with the same settings. The frames themselves are then corrected, once and for good, so a filament in a corner looks and measures much closer to the same filament in the centre (uncorrected, corners read up to about 40 % dimmer), and the editor, the segmentation, the kymographs and the exports all use the corrected pictures. The original data are kept as recorded. The solution image is needed because a raw TIRF frame looks evenly lit: about 90 % of every pixel is the camera offset, and the unevenness is in the few counts above it. Without a reference nothing is corrected; IRM, added channels, still images and movies uploaded as .mp4 or .avi (encoded frames, not camera counts) never are. A reference of another laser line, one too dim for a reliable profile, one with a bubble or an edge in it, or a saturated one is not used, and the upload card says why.',
+          'Uneven illumination (flat field), asked at upload: after you drop an .nd2 or .tif into a microtubule project, the app asks whether to correct it. Answering yes needs an image of a fluorescent solution for each fluorescent channel, focused on the glass and taken with the same objective, laser, TIRF angle and magnification, on the same part of the camera chip or a larger one (one image of the whole chip serves every crop). The frames themselves are then corrected, once and for good, so a filament in a corner looks and measures much closer to the same filament in the centre (uncorrected, corners read up to about 40 % dimmer), and the editor, the segmentation, the kymographs and the exports all use the corrected pictures. The original data are kept as recorded. The solution image is needed because a raw TIRF frame looks evenly lit: about 90 % of every pixel is the camera offset, and the unevenness is in the few counts above it. Without a reference nothing is corrected; IRM, added channels, still images and movies uploaded as .mp4 or .avi (encoded frames, not camera counts) never are. A reference of another laser line, one too dim for a reliable profile, one recorded with another camera, magnification or part of the chip, one with a bubble or an edge in it, or a saturated one is not used, and the upload card says why.',
       },
     },
 

@@ -494,7 +494,7 @@ export default {
     },
     flatField: {
       promptTitle: 'Corriger l’éclairage inégal ?',
-      help: 'La lumière TIRF est plus intense au centre du champ que sur les bords : le même microtubule paraît donc plus brillant au centre. Si vous répondez oui, ce sont les images elles-mêmes qui sont corrigées au téléversement : l’éditeur, la segmentation, les kymographes et les intensités exportées utilisent alors les images corrigées. Ce choix ne peut pas être annulé ensuite ; les données originales sont conservées telles qu’elles ont été enregistrées. La correction nécessite une image d’une solution fluorescente prise avec les mêmes réglages. La vidéo ne peut pas servir de référence à elle-même : une image TIRF brute est surtout constituée de l’offset de la caméra, elle paraît donc uniforme même quand l’éclairage ne l’est pas.',
+      help: 'La lumière TIRF est plus intense au centre du champ que sur les bords : le même microtubule paraît donc plus brillant au centre. Si vous répondez oui, ce sont les images elles-mêmes qui sont corrigées au téléversement : l’éditeur, la segmentation, les kymographes et les intensités exportées utilisent alors les images corrigées. Ce choix ne peut pas être annulé ensuite ; les données originales sont conservées telles qu’elles ont été enregistrées. La correction nécessite une image d’une solution fluorescente prise avec le même objectif, le même laser, le même angle TIRF et le même grossissement, sur la même partie du capteur de la caméra que la vidéo ou une plus grande. La vidéo ne peut pas servir de référence à elle-même : une image TIRF brute est surtout constituée de l’offset de la caméra, elle paraît donc uniforme même quand l’éclairage ne l’est pas.',
       decline: 'Non, téléverser tel quel',
       confirm: 'Oui, corriger les images',
       upload: 'Corriger et téléverser',
@@ -517,16 +517,19 @@ export default {
       nothingToCorrect:
         '{{file}} : rien n’a été corrigé pour l’éclairage inégal, le fichier ne contient aucun canal fluorescent de vidéo.',
       reason: {
-        noReference: 'aucun fichier de référence ne lui correspond',
+        noReference:
+          'aucun fichier de référence ne lui correspond (la raie laser doit être lisible dans les deux fichiers)',
         ambiguous:
           'plusieurs références lui correspondent : chargez une seule image de solution de sa raie laser',
         unreadable: 'le fichier de référence n’a pas pu être lu',
         sizeMismatch: 'la référence a une autre taille d’image',
+        otherSetup:
+          'la référence a été prise avec une autre caméra, un autre mode de caméra ou un autre grossissement, ou sur une partie du capteur qui ne couvre pas la vidéo',
         unsupportedData:
           'ses images ne sont pas des valeurs brutes de la caméra',
         noPlanes: 'aucune image ne permet d’estimer l’offset de la caméra',
         weakReference:
-          'la référence est trop faible pour un profil fiable : une petite erreur sur l’offset de la caméra le fausserait',
+          'la référence est trop faible par rapport au fond de la vidéo pour un profil fiable',
         badFit: 'la référence ne donne pas de profil d’éclairage utilisable',
         otherLine: 'la référence est d’une autre raie laser',
         irmChannel: 'son fichier l’enregistre sur le trajet lumineux IRM',
@@ -541,6 +544,10 @@ export default {
       },
       timeApart:
         '{{file}} : la référence de {{channel}} a été acquise à {{hours}} h de la vidéo. Si le microscope a été réaligné entre-temps, acquérez-en une nouvelle.',
+      otherAngle:
+        '{{file}} : la référence de {{channel}} a été prise à un autre angle TIRF (référence {{reference}}, vidéo {{video}}), la lumière peut donc s’y répartir autrement. Pour une correction fiable, enregistrez la solution à l’angle de la vidéo.',
+      levelUncertain:
+        '{{file}} : {{channel}} a été corrigé, mais la vidéo a peu de fond sombre permettant d’estimer le niveau sans lumière ; les zones faibles peuvent s’écarter de quelques comptes.',
     },
     projectRequired:
       'Vous devez sélectionner un projet avant de pouvoir télécharger des images',
@@ -2042,7 +2049,7 @@ export default {
         kymographs:
           'Dès qu’une vidéo a des microtubules suivis, la page du projet propose une vue Kymographes et l’éditeur vidéo un bouton Kymographes qui ouvre l’éditeur de kymographes.',
         flatField:
-          'Éclairage inégal (flat field), question posée au téléversement : après le dépôt d’un .nd2 ou .tif dans un projet de microtubules, l’application demande s’il faut le corriger. Pour répondre oui, il faut une image d’une solution fluorescente pour chaque canal fluorescent, prise avec les mêmes réglages. Les images elles-mêmes sont alors corrigées, une seule fois et définitivement, de sorte que l’aspect et la mesure d’un filament dans un coin se rapprochent nettement de ceux du même filament au centre (sans correction, les coins paraissent jusqu’à environ 40 % plus sombres), et l’éditeur, la segmentation, les kymographes et les exports utilisent les images corrigées. Les données originales sont conservées telles qu’elles ont été enregistrées. L’image de solution est nécessaire car une image TIRF brute semble uniformément éclairée : environ 90 % de chaque pixel est l’offset de la caméra, et l’inégalité tient dans les quelques comptes au-dessus. Sans référence, rien n’est corrigé ; l’IRM, les canaux ajoutés, les images fixes et les vidéos importées en .mp4 ou .avi (images encodées, pas les comptes de la caméra) ne le sont jamais. Une référence d’une autre raie laser, trop faible pour un profil fiable, avec une bulle ou un bord de chambre, ou saturée n’est pas utilisée, et la carte de téléversement dit pourquoi.',
+          'Éclairage inégal (flat field), question posée au téléversement : après le dépôt d’un .nd2 ou .tif dans un projet de microtubules, l’application demande s’il faut le corriger. Pour répondre oui, il faut une image d’une solution fluorescente pour chaque canal fluorescent, mise au point sur le verre et prise avec le même objectif, le même laser, le même angle TIRF et le même grossissement, sur la même partie du capteur ou une plus grande (une image du capteur entier convient à tous les recadrages). Les images elles-mêmes sont alors corrigées, une seule fois et définitivement, de sorte que l’aspect et la mesure d’un filament dans un coin se rapprochent nettement de ceux du même filament au centre (sans correction, les coins paraissent jusqu’à environ 40 % plus sombres), et l’éditeur, la segmentation, les kymographes et les exports utilisent les images corrigées. Les données originales sont conservées telles qu’elles ont été enregistrées. L’image de solution est nécessaire car une image TIRF brute semble uniformément éclairée : environ 90 % de chaque pixel est l’offset de la caméra, et l’inégalité tient dans les quelques comptes au-dessus. Sans référence, rien n’est corrigé ; l’IRM, les canaux ajoutés, les images fixes et les vidéos importées en .mp4 ou .avi (images encodées, pas les comptes de la caméra) ne le sont jamais. Une référence d’une autre raie laser, trop faible pour un profil fiable, prise avec une autre caméra, un autre grossissement ou une autre partie du capteur, avec une bulle ou un bord de chambre, ou saturée n’est pas utilisée, et la carte de téléversement dit pourquoi.',
       },
     },
 

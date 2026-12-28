@@ -51,8 +51,15 @@ const ImageUploader = ({ onUploadComplete }: ImageUploaderProps) => {
   // to register the channels, then, for formats that hold camera counts,
   // whether to correct uneven illumination. Both change the stored frames for
   // good, so neither has a default. The dropped files wait here until both are
-  // answered. `null` = no pending prompt.
-  const [pendingFiles, setPendingFiles] = useState<File[] | null>(null);
+  // answered, with the project they were dropped into. `null` = no pending
+  // prompt.
+  const [pending, setPending] = useState<{
+    projectId: string;
+    files: File[];
+  } | null>(null);
+  // A drop whose questions are not known yet (the project's type, a .tif's
+  // page count). Another drop meanwhile would mix the two.
+  const [preparing, setPreparing] = useState(false);
   const [step, setStep] = useState<PromptStep>('registration');
   const [registerChannels, setRegisterChannels] = useState(false);
   // Fluorescent-solution images; they ride with every video of this drop.
@@ -61,7 +68,7 @@ const ImageUploader = ({ onUploadComplete }: ImageUploaderProps) => {
 
   // A closed dialog forgets its answers, so the next drop is asked again.
   const closePrompt = useCallback(() => {
-    setPendingFiles(null);
+    setPending(null);
     setStep('registration');
     setRegisterChannels(false);
     setReferences([]);
@@ -83,22 +90,34 @@ const ImageUploader = ({ onUploadComplete }: ImageUploaderProps) => {
         toast.error(t('images.selectProjectFirst'));
         return;
       }
-      // The project's type decides whether anything is asked, so a drop made
-      // before it is known waits for it: uploaded unasked, the frames could
-      // not be corrected any more.
-      const target = project ?? (await refetchProject()).data;
-      if (!target) {
-        toast.error(t('errors.operations.loadProject'));
-        return;
+      setPreparing(true);
+      try {
+        // The project's type decides whether anything is asked, so a drop made
+        // before it is known waits for it: uploaded unasked, the frames could
+        // not be corrected any more.
+        const target = project ?? (await refetchProject()).data;
+        if (!target) {
+          toast.error(t('errors.operations.loadProject'));
+          return;
+        }
+        // MT projects: ask before the upload starts (the backend re-gates to
+        // MT anyway). Other project types have neither step, so upload
+        // straight away.
+        if (target.type === 'microtubules') {
+          setAsksIllumination(await illuminationCanBeCorrected(acceptedFiles));
+          setPending({ projectId, files: acceptedFiles });
+          return;
+        }
+        startUpload(
+          projectId,
+          acceptedFiles,
+          undefined,
+          onUploadComplete,
+          false
+        );
+      } finally {
+        setPreparing(false);
       }
-      // MT projects: ask before the upload starts (the backend re-gates to MT
-      // anyway). Other project types have neither step, so upload straight away.
-      if (target.type === 'microtubules') {
-        setAsksIllumination(await illuminationCanBeCorrected(acceptedFiles));
-        setPendingFiles(acceptedFiles);
-        return;
-      }
-      startUpload(projectId, acceptedFiles, undefined, onUploadComplete, false);
     },
     [projectId, t, startUpload, onUploadComplete, project, refetchProject]
   );
@@ -107,10 +126,10 @@ const ImageUploader = ({ onUploadComplete }: ImageUploaderProps) => {
   // references are passed only when the frames are to be corrected.
   const beginUpload = useCallback(
     (register: boolean, correctWith?: File[]) => {
-      if (!projectId || !pendingFiles) return;
+      if (!pending) return;
       startUpload(
-        projectId,
-        pendingFiles,
+        pending.projectId,
+        pending.files,
         undefined,
         onUploadComplete,
         register,
@@ -118,7 +137,7 @@ const ImageUploader = ({ onUploadComplete }: ImageUploaderProps) => {
       );
       closePrompt();
     },
-    [projectId, pendingFiles, startUpload, onUploadComplete, closePrompt]
+    [pending, startUpload, onUploadComplete, closePrompt]
   );
 
   const answerRegistration = useCallback(
@@ -146,7 +165,7 @@ const ImageUploader = ({ onUploadComplete }: ImageUploaderProps) => {
       />
 
       <DropZone
-        disabled={!projectId || isUploading || pendingFiles !== null}
+        disabled={!projectId || isUploading || preparing || pending !== null}
         onDrop={onDrop}
       />
 
@@ -162,7 +181,7 @@ const ImageUploader = ({ onUploadComplete }: ImageUploaderProps) => {
 
       {/* MT-only: after a drop, ask what to do to the frames. */}
       <AlertDialog
-        open={pendingFiles !== null}
+        open={pending !== null}
         onOpenChange={open => {
           if (!open) closePrompt();
         }}
