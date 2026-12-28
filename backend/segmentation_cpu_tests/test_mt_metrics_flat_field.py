@@ -202,13 +202,45 @@ def test_a_gap_frame_reads_the_exposure_that_stands_in_for_it(tmp_path, monkeypa
     assert resp.channel_summaries[1].frames == 2
 
 
+@pytest.mark.parametrize("damage", [
+    lambda p: p.unlink(),
+    lambda p: p.write_bytes(p.read_bytes()[:2000]),
+    lambda p: p.write_bytes(b"not a picture"),
+])
 def test_a_stored_frame_that_is_gone_is_counted_not_measured_from_the_original(
-        tmp_path, monkeypatch):
+        tmp_path, monkeypatch, damage):
     path, _ = _upload(tmp_path, monkeypatch)
-    (tmp_path / "frames" / "0001" / "A.png").unlink()
+    damage(tmp_path / "frames" / "0001" / "A.png")
     resp = mt._mt_metrics_sync(_request(path))
     assert resp.missing_frames == {"A": 1}
     assert {t for t, _ in _rows(resp)} == {0, 2}
+    assert resp.channel_summaries[1].frames == 2
+
+
+def test_a_channel_with_no_stored_frame_left_has_no_total(tmp_path, monkeypatch):
+    """A mean of 0.0 over 0 pixels reads as a measurement."""
+    path, _ = _upload(tmp_path, monkeypatch)
+    for t in range(len(SHIFTS)):
+        (tmp_path / "frames" / f"{t:04d}" / "A.png").unlink()
+    resp = mt._mt_metrics_sync(_request(path))
+    assert resp.missing_frames == {"A": 3}
+    assert [s.channel for s in resp.channel_summaries] == ["IRM"]
+
+
+def test_a_dark_pixel_the_correction_sends_below_zero_is_still_measured(
+        tmp_path, monkeypatch, profile):
+    """Without a camera offset an 8-bit movie reads 1 and 0 in the dark. Written
+    as 0 by the correction, its columns read as a shifted frame's border."""
+    path, _ = _upload(tmp_path, monkeypatch, shifts=[((0, 0), (0, 0))])
+    png = tmp_path / "frames" / "0000" / "A.png"
+    plane = np.full((H, W), 60, np.uint8)
+    plane[:, -30:] = 1
+    save_frame_png(plane, png)
+    q = ff.FlatFieldProfile(**{**profile.__dict__, "offset": 20.0, "pedestal": None})
+    bff.correct_frames([tmp_path], {"A": q})
+    resp = mt._mt_metrics_sync(_request(path, frames=1))
+    assert _rows(resp)[0, "edge"].pixel_count == _rows(resp, "IRM")[0, "edge"].pixel_count > 0
+    assert resp.channel_summaries[1].pixel_count == H * W
 
 
 def test_the_request_contract():

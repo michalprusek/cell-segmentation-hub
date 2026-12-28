@@ -350,7 +350,8 @@ class MTMetricsResponse(BaseModel):
     frames_processed: int
     frame_height: int
     frame_width: int
-    # Corrected channel -> how many of the file's frames have no stored frame.
+    # Corrected channel -> how many of the file's frames have no readable stored
+    # frame.
     # Those give no rows. Empty when all are there; Node knows whether the user
     # removed the channel from them or the files are gone.
     missing_frames: Dict[str, int] = {}
@@ -550,10 +551,10 @@ def _stored_box(frame: np.ndarray) -> Optional[Tuple[int, int, int, int]]:
     """The acquired part of a stored frame, as :func:`_shifted_box`; None when
     that is the whole frame (or nothing is).
 
-    Read off the picture: a camera's pixel carries its offset and is never
-    exactly 0, the fill of a shifted frame always is. The recorded shifts could
-    not say it: they are the SUM of registration and drift, and two shifts that
-    cancel out have both cut the picture.
+    Read off the picture: the fill of a shifted frame is 0, and the correction
+    writes no measured pixel as 0 (``flat_field.PictureCorrection``). The
+    recorded shifts could not say it: they are the SUM of registration and
+    drift, and two shifts that cancel out have both cut the picture.
     """
     box = mt_measure.mask_bbox(frame != 0)
     return None if box is None or tuple(box) == (0, frame.shape[0], 0, frame.shape[1]) else box
@@ -567,7 +568,8 @@ def _load_png_frame(
 ) -> Optional[np.ndarray]:
     """Load a PNG-backed channel's raster for frame ``t`` as a 2-D float64
     array, or None when the PNG is absent (partial coverage — an added channel
-    may cover only some frames) or its shape doesn't match (height, width).
+    may cover only some frames), cannot be decoded (one damaged file must not
+    cost an export the videos already measured) or is not (height, width).
 
     ``name`` is validated against the channel-name whitelist and the resolved
     path is asserted to stay under the storage root before any read.
@@ -581,7 +583,13 @@ def _load_png_frame(
         return None
     from PIL import Image
 
-    arr = np.asarray(Image.open(p))
+    try:
+        with Image.open(p) as im:
+            arr = np.asarray(im)
+    except (OSError, SyntaxError) as exc:  # Pillow's for a truncated or broken PNG
+        logger.error("mt-metrics: png channel %s frame %d cannot be read: %s",
+                     scrub(name), t, scrub(str(exc)))
+        return None
     if arr.ndim == 3:
         arr = arr.mean(axis=2)
     if arr.shape != (height, width):
@@ -1005,13 +1013,14 @@ def _mt_metrics_sync(req: MTMetricsRequest) -> MTMetricsResponse:
             total += float(arr.sum())
             pix += (y1 - y0) * (x1 - x0)
             frames_present += 1
-        channel_summaries.append(MTChannelSummary(
-            channel=name,
-            total_intensity=total,
-            mean_intensity=(total / pix) if pix else 0.0,
-            pixel_count=pix,
-            frames=frames_present,
-        ))
+        if pix:  # else nothing was measured, and 0 would read as a measurement
+            channel_summaries.append(MTChannelSummary(
+                channel=name,
+                total_intensity=total,
+                mean_intensity=total / pix,
+                pixel_count=pix,
+                frames=frames_present,
+            ))
     for name, n in missing.items():
         logger.warning("mt-metrics: %d of %d stored frames of corrected channel %s are missing",
                        n, T, scrub(name))

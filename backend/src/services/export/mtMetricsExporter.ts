@@ -1076,14 +1076,17 @@ export async function computeMTMetrics(
     }
 
     // `frameIds` is the coverage left after the user removed the channel from
-    // some frames; without it every frame should have been there.
+    // some frames: that many are expected to be gone. Without it, none.
+    const frameCount = container.frameCount ?? 0;
     for (const [channel, n] of Object.entries(
       mlResponse.missing_frames ?? {}
     )) {
-      if (!containerChannels.find(c => c.name === channel)?.frameIds) {
+      const kept = containerChannels.find(c => c.name === channel)?.frameIds;
+      const lost = n - (kept ? Math.max(0, frameCount - kept.length) : 0);
+      if (lost > 0) {
         skipped.push(
-          `Video ${container.name ?? videoId}: ${n} stored frame(s) of channel ${channel} ` +
-            'are missing — they have no intensity rows.'
+          `Video ${container.name ?? videoId}: ${lost} stored frame(s) of channel ${channel} ` +
+            'are missing or cannot be read — they have no intensity rows.'
         );
       }
     }

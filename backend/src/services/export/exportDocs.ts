@@ -380,9 +380,9 @@ notice a missing column.
 - **areaPx / areaUm2** — area of the thickness-wide sampling band around the
   centerline (blank on a geometry-only fallback row).
 - **pixelCount** — number of pixels in the sampling band that were measured
-  (blank on a geometry-only fallback row). Smaller than \`areaPx\` only where
-  registration or drift correction moved the channel's picture and left an
-  empty border under the band.
+  (blank on a geometry-only fallback row). It equals \`areaPx\`; both are
+  smaller where registration or drift correction moved the channel's picture
+  and left an empty border under the band.
 - **sumIntensity / meanIntensity / medianIntensity / stdIntensity** — 16-bit
   signal statistics inside the band for this channel (blank on a
   geometry-only fallback row).
@@ -547,8 +547,8 @@ same microtubule each get their own row, with their own intensity and their
 own local background.
 
 Because the sampling band and the background ring are pure geometry, they are
-built once per frame and reused for every channel — so \`lengthPx\` and
-\`areaPx\` are identical across a microtubule's channel rows, and so is
+built once per frame and reused for every channel — so \`lengthPx\` is
+identical across a microtubule's channel rows, and so are \`areaPx\` and
 \`pixelCount\` except at the empty border of a shifted picture. Otherwise only
 the intensity/background columns differ.
 
@@ -589,14 +589,15 @@ point is often slightly off-centre. The same microtubule therefore reads up to
 ~40 % dimmer in a corner than in the centre.
 
 The upload asks whether to correct this. If the answer was yes, with an image
-of a uniform fluorescent solution taken with the same settings, the
+of a uniform fluorescent solution recorded the same way, the
 illumination profile F (mean 1 over the frame) was fitted from that image and
 the **pictures themselves were corrected at upload**: every pixel I became
 L + (I − L) / F, with F read at the pixel's position on the camera
 (registration and drift shifts undone) and L the level the camera shows without
 light. A corrected pixel is still in camera counts, of the field's average
-illumination, so a microtubule in a corner and one in the centre are
-comparable. The noise of a dim corner is scaled up with its signal.
+illumination, so a microtubule in a corner reads much closer to the same one in
+the centre; how close depends on the reference. The noise of a dim corner is
+scaled up with its signal.
 
 The corrected picture is what the editor shows, what was segmented, and what
 every intensity in this export is measured from: the statistics, the
@@ -617,7 +618,8 @@ line without pivoting yourself.
 - The identity and geometry columns (\`frameIndex\`, \`imageName\`, \`label\`,
   \`mtType\`, \`instanceId\`, \`trackId\`, \`lengthPx\`, \`lengthUm\`,
   \`areaPx\`, \`areaUm2\`, \`pixelCount\`) appear **once**, because they do not
-  depend on the channel.
+  depend on the channel (at the empty border of a shifted picture, where the
+  areas and counts can, they are the first channel's).
 - Every other column is named **\`<channel>_<measure>\`** — e.g.
   \`IRM_meanIntensity\`, \`TIRF_488_meanIntensity\`,
   \`IRM_signalMinusBackground\`. The nine per-channel columns are

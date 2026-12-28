@@ -1512,20 +1512,29 @@ describe('computeMTMetrics — channels corrected for uneven illumination', () =
     ]);
   });
 
-  it('says when stored frames are gone, not when the user removed the channel from them', async () => {
-    correct('TIRF_488', 'TIRF_640');
-    const { skipped } = await run([], {
-      over: {
-        channels: container.channels.map(c =>
-          c.name === 'TIRF_640' ? { ...c, frameIds: ['frame-0'] } : c
-        ),
-      },
-      answer: { missing_frames: { TIRF_488: 3, TIRF_640: 5 } },
-    });
-    expect(skipped).toEqual([
-      expect.stringMatching(/movie\.nd2: 3 stored frame\(s\) of channel TIRF_488/),
-    ]);
-  });
+  it.each([
+    [5, []],
+    // Five of six frames were taken out by the user; the sixth is lost.
+    [6, [expect.stringMatching(/movie\.nd2: 1 stored frame\(s\) of channel TIRF_640/)]],
+  ])(
+    'says when stored frames are gone, not when the user removed the channel from them (%i of 6)',
+    async (missing, extra) => {
+      correct('TIRF_488', 'TIRF_640');
+      const { skipped } = await run([], {
+        over: {
+          frameCount: 6,
+          channels: container.channels.map(c =>
+            c.name === 'TIRF_640' ? { ...c, frameIds: ['frame-0'] } : c
+          ),
+        },
+        answer: { missing_frames: { TIRF_488: 3, TIRF_640: missing } },
+      });
+      expect(skipped).toEqual([
+        expect.stringMatching(/movie\.nd2: 3 stored frame\(s\) of channel TIRF_488/),
+        ...extra,
+      ]);
+    }
+  );
 
   it('gives a long movie time to read its stored frames, however few are exported', async () => {
     correct('TIRF_488');
