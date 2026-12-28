@@ -1,11 +1,13 @@
 /**
  * Limits on the fluorescent-solution reference files that ride along with a
  * video upload whose frames are to be corrected for uneven illumination (form
- * field `flatFieldReference`; the upload dialog asks). Their own module, free of side effects, because both the
+ * field `flatFieldReference`, with `correctIllumination=true`; the upload
+ * dialog asks). Their own module, free of side effects, because both the
  * multer middleware and the video controller read them.
  *
  * `build_flat_field.py` fits a profile from them, corrects the stored frames
- * with it and keeps only the profile (`flat_field.json`); the files themselves are deleted after the request.
+ * with it and keeps only the profile (`flat_field.json`); the files themselves
+ * are deleted after the request.
  */
 
 /** One per fluorescent channel is the intended use; eight is generous. */

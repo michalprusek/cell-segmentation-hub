@@ -493,7 +493,7 @@ export default {
     },
     flatField: {
       promptTitle: '¿Corregir la iluminación desigual?',
-      help: 'La luz TIRF es más intensa en el centro del campo que en los bordes, así que el mismo microtúbulo se ve más brillante en el centro. Si respondes que sí, al subir se corrigen las propias imágenes: el editor, la segmentación, los kimógrafos y las intensidades exportadas usan los fotogramas corregidos. No se puede desactivar después; el archivo original se conserva tal como se grabó. La corrección necesita una imagen de una solución fluorescente tomada con los mismos ajustes. El propio vídeo no sirve de referencia: un fotograma TIRF sin procesar es sobre todo offset de la cámara, por lo que parece uniforme aunque la iluminación no lo sea.',
+      help: 'La luz TIRF es más intensa en el centro del campo que en los bordes, así que el mismo microtúbulo se ve más brillante en el centro. Si respondes que sí, al subir se corrigen las propias imágenes: el editor, la segmentación, los kimógrafos y las intensidades exportadas usan los fotogramas corregidos. No se puede desactivar después; los datos originales se conservan tal como se grabaron. La corrección necesita una imagen de una solución fluorescente tomada con los mismos ajustes. El propio vídeo no sirve de referencia: un fotograma TIRF sin procesar es sobre todo offset de la cámara, por lo que parece uniforme aunque la iluminación no lo sea.',
       decline: 'No, subir tal como se grabó',
       confirm: 'Sí, corregir las imágenes',
       upload: 'Corregir y subir',
@@ -513,6 +513,8 @@ export default {
         '{{file}}: las imágenes de {{channels}} se han corregido por la iluminación desigual.',
       notApplied:
         '{{file}}: las imágenes de {{channel}} no se han corregido por la iluminación desigual y quedan tal como se grabaron, {{reason}}.',
+      nothingToCorrect:
+        '{{file}}: no se corrigió nada por la iluminación desigual, el archivo no tiene ningún canal fluorescente de vídeo.',
       reason: {
         noReference: 'ningún archivo de referencia le corresponde',
         ambiguous:
@@ -2033,7 +2035,7 @@ export default {
         kymographs:
           'En cuanto un vídeo tiene microtúbulos seguidos, la página del proyecto ofrece una vista Kimógrafos y el editor de vídeo un botón Kimógrafos que abre el editor de kimógrafos.',
         flatField:
-          'Iluminación desigual (flat field), se pregunta al subir: tras soltar un .nd2 o .tif en un proyecto de microtúbulos, la aplicación pregunta si debe corregirla. Para responder que sí hace falta una imagen de una solución fluorescente por cada canal fluorescente, tomada con los mismos ajustes. Entonces se corrigen los propios fotogramas, una sola vez y de forma definitiva, de modo que un filamento en una esquina se ve y se mide tan brillante como el mismo filamento en el centro (sin corregir, las esquinas se leen hasta un 40 % más oscuras), y el editor, la segmentación, los kimógrafos y las exportaciones usan las imágenes corregidas. El archivo original se conserva tal como se grabó. La imagen de la solución es necesaria porque un fotograma TIRF en bruto parece iluminado de forma uniforme: cerca del 90 % de cada píxel es el offset de la cámara, y la desigualdad está en las pocas cuentas por encima de él. Sin referencia no se corrige nada; el IRM, los canales añadidos, las imágenes fijas y los vídeos subidos como .mp4 o .avi (fotogramas codificados, no cuentas de la cámara) nunca se corrigen. Una referencia de otra línea láser, demasiado tenue para un perfil fiable, con una burbuja o un borde de la cámara, o saturada no se usa, y la tarjeta de subida dice por qué.',
+          'Iluminación desigual (flat field), se pregunta al subir: tras soltar un .nd2 o .tif en un proyecto de microtúbulos, la aplicación pregunta si debe corregirla. Para responder que sí hace falta una imagen de una solución fluorescente por cada canal fluorescente, tomada con los mismos ajustes. Entonces se corrigen los propios fotogramas, una sola vez y de forma definitiva, de modo que el aspecto y la medida de un filamento en una esquina se acercan mucho a los del mismo filamento en el centro (sin corregir, las esquinas se leen hasta un 40 % más oscuras), y el editor, la segmentación, los kimógrafos y las exportaciones usan las imágenes corregidas. Los datos originales se conservan tal como se grabaron. La imagen de la solución es necesaria porque un fotograma TIRF en bruto parece iluminado de forma uniforme: cerca del 90 % de cada píxel es el offset de la cámara, y la desigualdad está en las pocas cuentas por encima de él. Sin referencia no se corrige nada; el IRM, los canales añadidos, las imágenes fijas y los vídeos subidos como .mp4 o .avi (fotogramas codificados, no cuentas de la cámara) nunca se corrigen. Una referencia de otra línea láser, demasiado tenue para un perfil fiable, con una burbuja o un borde de la cámara, o saturada no se usa, y la tarjeta de subida dice por qué.',
       },
     },
 

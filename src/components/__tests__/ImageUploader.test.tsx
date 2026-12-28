@@ -8,13 +8,14 @@ import {
 } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import React from 'react';
+import { toast } from 'sonner';
 import ImageUploader from '@/components/ImageUploader';
 
 // --- Mocks -------------------------------------------------------------
 
 // DropZone: capture the parent's onDrop so the drop-flow tests can invoke it,
 // and render an <input> so rendering tests have a queryable element.
-let capturedOnDrop: ((files: File[]) => void) | null = null;
+let capturedOnDrop: ((files: File[]) => void | Promise<void>) | null = null;
 vi.mock('@/components/upload/DropZone', () => ({
   default: ({
     onDrop,
@@ -99,7 +100,7 @@ vi.mock('@/contexts/useLanguage', () => ({
   }),
 }));
 
-// Project type drives the MT-only register-channels prompt.
+// Project type drives the MT-only prompts.
 let mockProjectType = 'microtubules';
 const mockGetProject = vi.fn(() =>
   Promise.resolve({ id: 'p1', type: mockProjectType })
@@ -130,19 +131,15 @@ function renderUploader() {
   return { ...utils, qc };
 }
 
-// Render, then flush the project-type query so `isMicrotubuleProject` is
-// resolved before we trigger the drop (onDrop closes over it).
+// Render, then flush the project-type query, so the drop finds the type known.
 async function renderAndSettle() {
   const { qc } = renderUploader();
   // Wait on the QUERY CACHE, not on a promise or a tick count.
   //
-  // `isMicrotubuleProject` reads `useQuery({queryKey: ['project', id]}).data`.
-  // Earlier versions of this helper awaited one microtask, then the exact
-  // promise `getProject` returned -- both still flaked, because neither says
-  // anything about when React Query commits the result. Until it does,
-  // `project` is undefined, the drop takes the non-MT path and uploads
-  // directly, and the prompt assertion fails in ~8 ms. Fast, not a timeout:
-  // that is what separates this from the CI-latency flake it resembled.
+  // The component reads `useQuery({queryKey: ['project', id]}).data`. Earlier
+  // versions of this helper awaited one microtask, then the exact promise
+  // `getProject` returned -- both still flaked, because neither says anything
+  // about when React Query commits the result.
   //
   // Cache occupancy is the actual precondition, so wait for exactly that, then
   // flush the re-render it triggers.
@@ -164,12 +161,11 @@ async function renderAndSettle() {
  *  expectation, just one that ran out of time, and a different test in the
  *  block lost the race each run.
  *
- *  Awaiting an async `act` flushes the update here, so callers can assert
- *  synchronously with `getByText` and no timeout is involved at all. */
+ *  Awaiting the drop inside an async `act` flushes the update here, so callers
+ *  can assert synchronously with `getByText` and no timeout is involved. */
 async function dropAndSettle(dropped: File[] = files) {
   await act(async () => {
-    capturedOnDrop!(dropped);
-    await Promise.resolve();
+    await capturedOnDrop!(dropped);
   });
 }
 
@@ -261,6 +257,39 @@ describe('ImageUploader — register-channels prompt', () => {
     await dropAndSettle();
     expect(screen.getByText(PROMPT)).toBeInTheDocument();
     fireEvent.click(screen.getByText('common.cancel'));
+    expect(mockStartUpload).not.toHaveBeenCalled();
+  });
+
+  it('a drop made before the project is loaded is asked all the same', async () => {
+    let answer: (project: { id: string; type: string }) => void = () => {};
+    mockGetProject.mockImplementationOnce(
+      () => new Promise(resolve => (answer = resolve))
+    );
+    renderUploader();
+    await waitFor(() => expect(mockGetProject).toHaveBeenCalledWith('p1'));
+    let dropped: unknown;
+    await act(async () => {
+      dropped = capturedOnDrop!(files);
+      await Promise.resolve();
+    });
+    expect(mockStartUpload).not.toHaveBeenCalled();
+    await act(async () => {
+      answer({ id: 'p1', type: 'microtubules' });
+      await dropped;
+    });
+    expect(screen.getByText(PROMPT)).toBeInTheDocument();
+    expect(mockStartUpload).not.toHaveBeenCalled();
+  });
+
+  it('uploads nothing when the project cannot be loaded, and says so', async () => {
+    mockGetProject.mockRejectedValueOnce(new Error('offline'));
+    mockGetProject.mockRejectedValueOnce(new Error('offline'));
+    const { qc } = renderUploader();
+    await waitFor(() =>
+      expect(qc.getQueryState(['project', 'p1'])?.status).toBe('error')
+    );
+    await dropAndSettle();
+    expect(toast.error).toHaveBeenCalledWith('errors.operations.loadProject');
     expect(mockStartUpload).not.toHaveBeenCalled();
   });
 
@@ -371,13 +400,17 @@ describe('ImageUploader — uneven illumination question', () => {
   );
 
   it.each([
-    ['stack.tif', true],
-    ['STACK.TIFF', true],
-    ['clip.mp4', false],
-    ['photo.png', false],
-  ])('a drop of %s: asked = %s', async (name, asked) => {
+    ['stack.tif', 21, true],
+    ['STACK.TIFF', 21, true],
+    // A small single-page .tif is uploaded as a still image.
+    ['still.tif', 1, false],
+    ['clip.mp4', 21, false],
+    ['photo.png', 1, false],
+  ])('a drop of %s of %i MB: asked = %s', async (name, megabytes, asked) => {
     await renderAndSettle();
-    await dropAndSettle([new File(['x'], name)]);
+    const file = new File(['x'], name);
+    Object.defineProperty(file, 'size', { value: megabytes * 1024 * 1024 });
+    await dropAndSettle([file]);
     // The first question's buttons say whether another one follows.
     click(
       asked
@@ -397,9 +430,12 @@ describe('ImageUploader — uneven illumination question', () => {
       'images.flatField.wrongType'
     );
     expect(screen.getAllByTestId('flat-field-file')).toHaveLength(1);
-    // The same file picked twice is listed once.
+    // The same file picked twice is listed once; another of that name and size
+    // (the solution of another day) is another file.
     pick(good);
     expect(screen.getAllByTestId('flat-field-file')).toHaveLength(1);
+    pick(new File([new Blob(['r'])], good.name, { lastModified: 1 }));
+    expect(screen.getAllByTestId('flat-field-file')).toHaveLength(2);
   });
 
   it('a removed reference leaves the upload waiting again', async () => {

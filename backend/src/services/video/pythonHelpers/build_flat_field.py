@@ -16,9 +16,9 @@ user is asked at upload whether to correct that. If so, this script
    and the kymographs all work on it;
 3. records the profile next to the container's original as
    ``flat_field.json``. The sidecar means "the frames of these channels ARE
-   corrected". The MT metrics export sends the profile to the ML service, which
-   puts the planes of the original through the same correction before it
-   measures them. The original file itself is never changed.
+   corrected", and the MT metrics export measures those channels from their
+   stored frames instead of the original. The original file itself is never
+   changed.
 
 It runs after channel registration and drift correction, so a stored frame may
 be shifted; F is read at the sensor pixel (``registration.json``).
@@ -146,10 +146,11 @@ upload share the camera and the illumination, so they share the profile), writes
 object: per channel either ``applied`` with the profile's id and label, or
 ``applied: false`` with a ``reason`` code (:data:`REASONS`) and a message; such a
 channel's frames are not touched. Exit 0 whenever it could decide, including
-when nothing could be corrected; 2 on a malformed spec or a container that is
-already corrected (a second pass would divide twice); :data:`EXIT_REWRITE_FAILED`
-when the rewrite failed, with some frames corrected and some not: the caller
-must not keep the container.
+when nothing could be corrected; :data:`EXIT_NOTHING_WRITTEN` when it failed
+with every frame still as recorded. After ANY other end the caller must not keep
+the containers: 2 on a malformed spec or a container that is already corrected
+(a second pass would divide twice), :data:`EXIT_REWRITE_FAILED` when some frames
+are corrected and some are not, a signal, or an answer that never arrived.
 """
 from __future__ import annotations
 
@@ -157,6 +158,7 @@ import json
 import os
 import re
 import sys
+import traceback
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -167,7 +169,7 @@ import numpy as np
 from PIL import Image
 
 import flat_field
-from channel_registration import read_registration_sidecar
+from channel_registration import read_registration_sidecar, shift_frame
 from frame_png import save_frame_png
 from large_images import raise_pil_pixel_limit
 
@@ -214,6 +216,9 @@ SIDECAR = "flat_field.json"
 #: that were NOT corrected. ``/2``: the stored frames are corrected.
 SIDECAR_SCHEMA = "spheroseg.flat_field_sidecar/2"
 
+#: Failed before the first frame was written: they are as recorded. The only
+#: failure after which the caller may keep the containers.
+EXIT_NOTHING_WRITTEN = 3
 #: The frames are in a mixed state (``correct_drift.EXIT_REWRITE_FAILED``).
 EXIT_REWRITE_FAILED = 4
 
@@ -893,12 +898,29 @@ def match_reference(channel: dict, candidates: list[RefChannel],
            "(e.g. 488 InSol)" if unnamed else ""))
 
 
-def _frame_pngs(container: Path, channel: str) -> list[Path]:
+def _stored_frames(container: Path, channel: str) -> list[tuple[Path, int, int]]:
+    """Every stored frame of ``channel`` with the shift ``(dy, dx)`` it carries.
+
+    A stored frame is ``shift(raw, dy, dx)`` with the offsets of
+    ``registration.json`` (channel registration composed with drift); without
+    the file nothing was shifted. Raises ``FileNotFoundError`` when a frame of
+    the container lacks this channel: a channel is corrected whole or not at all.
+    """
     frames = container / "frames"
     if not frames.is_dir():
         return []
-    return [d / f"{channel}.png" for d in sorted(frames.iterdir())
-            if (d / f"{channel}.png").is_file()]
+    sidecar = read_registration_sidecar(container)
+    names, offsets = (sidecar[0], sidecar[1]) if sidecar else ([], {})
+    c = names.index(channel) if channel in names else None
+    out = []
+    for d in sorted(p for p in frames.iterdir() if p.is_dir()):
+        path = d / f"{channel}.png"
+        if not path.is_file():
+            raise FileNotFoundError(f"frame {d.name} has no stored picture of {channel}")
+        row = offsets.get(int(d.name)) if c is not None else None
+        dy, dx = row[c] if row else (0, 0)
+        out.append((path, int(dy), int(dx)))
+    return out
 
 
 RAW_DTYPES = ("uint8", "uint16")
@@ -966,12 +988,19 @@ def movie_offset(containers: list[Path], channel: str, reference_dtype: str,
     if (source_dtype == "uint8") != (reference_dtype == "uint8"):
         raise ValueError(f"the movie holds {source_dtype} counts and the reference "
                          f"{reference_dtype}; they are not one camera setting")
-    paths = [p for c in containers for p in _frame_pngs(c, channel)]
-    if not paths:
+    stored = [f for c in containers for f in _stored_frames(c, channel)]
+    if not stored:
         raise flat_field.FlatFieldError("no_planes", f"no stored frame of {channel}")
     sample = flat_field.MovieSample(MAX_OFFSET_PLANES)
     shape: Optional[tuple[int, int]] = None
-    for p in _spread(paths, MAX_OFFSET_PLANES):
+    first = _spread(stored, MAX_OFFSET_PLANES)
+    # The rest is read only while planes are missing: a channel exposed every
+    # other frame can have its gaps on every one of the spread-out frames.
+    taken = set(first)
+    rest = [f for f in stored if f not in taken]
+    for p, dy, dx in first + rest:
+        if sample.full:
+            break
         with Image.open(p) as im:
             a = np.asarray(im)
         if a.ndim != 2:
@@ -983,7 +1012,9 @@ def movie_offset(containers: list[Path], channel: str, reference_dtype: str,
                 f"{channel} is stored as {bits}-bit frames and the reference holds "
                 f"{reference_dtype} counts; only raw uint8/uint16 data can be corrected")
         shape = (int(a.shape[0]), int(a.shape[1]))
-        sample.add(a)
+        # Back to the sensor's pixels, where F is: a shifted background against
+        # an unshifted F tilts the line the level is read from.
+        sample.add(shift_frame(a, -dy, -dx))
         del a
     return sample.offset(), len(sample), shape, sample.movie(), sample.noise()  # type: ignore[return-value]
 
@@ -1011,23 +1042,11 @@ def correct_frames(containers: list[Path],
                    profiles: dict[str, flat_field.FlatFieldProfile],
                    on_progress: Optional[Callable[[int, int], None]] = None) -> int:
     """Rewrite the stored frames of ``profiles``' channels, corrected. Returns
-    how many files it wrote.
-
-    A stored frame is ``shift(raw, dy, dx)`` with the offsets of
-    ``registration.json`` (channel registration composed with drift); without
-    the file nothing was shifted.
-    """
+    how many files it wrote."""
     jobs = []
     for name, profile in profiles.items():
         correction = flat_field.PictureCorrection(profile)
-        for container in containers:
-            sidecar = read_registration_sidecar(container)
-            names, offsets = (sidecar[0], sidecar[1]) if sidecar else ([], {})
-            c = names.index(name) if name in names else None
-            for path in _frame_pngs(container, name):
-                row = offsets.get(int(path.parent.name)) if c is not None else None
-                dy, dx = row[c] if row else (0, 0)
-                jobs.append((correction, path, int(dy), int(dx)))
+        jobs += [(correction, *f) for c in containers for f in _stored_frames(c, name)]
 
     def one(job) -> None:
         correction, path, dy, dx = job
@@ -1182,6 +1201,9 @@ def main(argv: list[str]) -> int:
               "corrected and some are not; this container must not be kept.",
               file=sys.stderr)
         return EXIT_REWRITE_FAILED
+    except Exception:  # noqa: BLE001 - build() turns every later one into RewriteFailed
+        traceback.print_exc()
+        return EXIT_NOTHING_WRITTEN
     print(json.dumps(report))
     return 0
 

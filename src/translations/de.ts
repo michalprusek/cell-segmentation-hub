@@ -498,7 +498,7 @@ export default {
     },
     flatField: {
       promptTitle: 'Ungleichmäßige Ausleuchtung korrigieren?',
-      help: 'Das TIRF-Licht ist in der Mitte des Bildfelds stärker als am Rand, sodass derselbe Mikrotubulus in der Mitte heller aussieht. Wenn Sie Ja wählen, werden beim Hochladen die Bilder selbst korrigiert: Editor, Segmentierung, Kymographen und exportierte Intensitäten verwenden dann die korrigierten Bilder. Das lässt sich später nicht ausschalten; die Originaldatei bleibt wie aufgenommen erhalten. Die Korrektur braucht eine Aufnahme einer fluoreszierenden Lösung mit denselben Einstellungen. Das Video selbst taugt nicht als Referenz: Ein rohes TIRF-Bild besteht größtenteils aus dem Kamera-Offset und wirkt deshalb gleichmäßig, auch wenn die Ausleuchtung es nicht ist.',
+      help: 'Das TIRF-Licht ist in der Mitte des Bildfelds stärker als am Rand, sodass derselbe Mikrotubulus in der Mitte heller aussieht. Wenn Sie Ja wählen, werden beim Hochladen die Bilder selbst korrigiert: Editor, Segmentierung, Kymographen und exportierte Intensitäten verwenden dann die korrigierten Bilder. Das lässt sich später nicht ausschalten; die Originaldaten bleiben wie aufgenommen erhalten. Die Korrektur braucht eine Aufnahme einer fluoreszierenden Lösung mit denselben Einstellungen. Das Video selbst taugt nicht als Referenz: Ein rohes TIRF-Bild besteht größtenteils aus dem Kamera-Offset und wirkt deshalb gleichmäßig, auch wenn die Ausleuchtung es nicht ist.',
       decline: 'Nein, wie aufgenommen hochladen',
       confirm: 'Ja, Bilder korrigieren',
       upload: 'Korrigieren & hochladen',
@@ -519,6 +519,8 @@ export default {
         '{{file}}: Die Bilder von {{channels}} wurden auf ungleichmäßige Ausleuchtung korrigiert.',
       notApplied:
         '{{file}}: Die Bilder von {{channel}} wurden nicht auf ungleichmäßige Ausleuchtung korrigiert und bleiben wie aufgenommen, {{reason}}.',
+      nothingToCorrect:
+        '{{file}}: Nichts wurde auf ungleichmäßige Ausleuchtung korrigiert, die Datei enthält keinen Fluoreszenzkanal eines Videos.',
       reason: {
         noReference: 'keine Referenzdatei passt dazu',
         ambiguous:
@@ -2052,7 +2054,7 @@ export default {
         kymographs:
           'Sobald ein Video verfolgte Mikrotubuli hat, bietet die Projektseite eine Ansicht Kymographen und der Video-Editor eine Schaltfläche Kymographen, die den Kymograph-Editor öffnet.',
         flatField:
-          'Ungleichmäßige Ausleuchtung (Flat Field), Frage beim Hochladen: Nachdem Sie eine .nd2- oder .tif-Datei in einem Mikrotubuli-Projekt abgelegt haben, fragt die App, ob sie korrigiert werden soll. Für ein Ja brauchen Sie für jeden Fluoreszenzkanal eine Aufnahme einer fluoreszierenden Lösung mit denselben Einstellungen. Dann werden die Bilder selbst korrigiert, einmalig und endgültig, sodass ein Filament in einer Ecke so hell aussieht und gemessen wird wie dasselbe Filament in der Mitte (unkorrigiert sind die Ecken bis zu etwa 40 % dunkler), und Editor, Segmentierung, Kymographen und Exporte verwenden die korrigierten Bilder. Die Originaldatei bleibt wie aufgenommen erhalten. Die Lösungsaufnahme ist nötig, weil ein rohes TIRF-Bild gleichmäßig ausgeleuchtet aussieht: Etwa 90 % jedes Pixelwerts sind der Kamera-Offset, und die Ungleichmäßigkeit steckt in den wenigen Zählwerten darüber. Ohne Referenz wird nichts korrigiert; IRM, hinzugefügte Kanäle, Einzelbilder und als .mp4 oder .avi hochgeladene Filme (kodierte Bilder, keine Kamerawerte) werden nie korrigiert. Eine Referenz einer anderen Laserlinie, eine für ein verlässliches Profil zu dunkle, eine mit Luftblase oder Kammerrand und eine übersteuerte werden nicht verwendet, und die Upload-Karte sagt warum.',
+          'Ungleichmäßige Ausleuchtung (Flat Field), Frage beim Hochladen: Nachdem Sie eine .nd2- oder .tif-Datei in einem Mikrotubuli-Projekt abgelegt haben, fragt die App, ob sie korrigiert werden soll. Für ein Ja brauchen Sie für jeden Fluoreszenzkanal eine Aufnahme einer fluoreszierenden Lösung mit denselben Einstellungen. Dann werden die Bilder selbst korrigiert, einmalig und endgültig, sodass ein Filament in einer Ecke demselben Filament in der Mitte in Aussehen und Messwert deutlich näher kommt (unkorrigiert sind die Ecken bis zu etwa 40 % dunkler), und Editor, Segmentierung, Kymographen und Exporte verwenden die korrigierten Bilder. Die Originaldaten bleiben wie aufgenommen erhalten. Die Lösungsaufnahme ist nötig, weil ein rohes TIRF-Bild gleichmäßig ausgeleuchtet aussieht: Etwa 90 % jedes Pixelwerts sind der Kamera-Offset, und die Ungleichmäßigkeit steckt in den wenigen Zählwerten darüber. Ohne Referenz wird nichts korrigiert; IRM, hinzugefügte Kanäle, Einzelbilder und als .mp4 oder .avi hochgeladene Filme (kodierte Bilder, keine Kamerawerte) werden nie korrigiert. Eine Referenz einer anderen Laserlinie, eine für ein verlässliches Profil zu dunkle, eine mit Luftblase oder Kammerrand und eine übersteuerte werden nicht verwendet, und die Upload-Karte sagt warum.',
       },
     },
 

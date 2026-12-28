@@ -306,12 +306,26 @@ export class VideoController {
         ResponseHelper.error(res, 'No file uploaded', 400);
         return;
       }
+      // Until 2026-12-28 the option was called `flatField` and corrected only
+      // the exported numbers. A page (or script) that still sends it did not
+      // tell its user that the pictures would change for good.
+      if (req.body?.flatField === 'true' || req.body?.flatField === true) {
+        await cleanupTmp();
+        ResponseHelper.error(
+          res,
+          'The illumination correction has changed: it now corrects the ' +
+            'pictures themselves. Reload the page and upload the video again.',
+          400
+        );
+        return;
+      }
       // Flat-field references: refused up front, before any extraction, so a
       // wrong pick costs the user a second, not the whole upload. Only when
       // the option is on: with it off, references that came anyway are not
       // read, checked or used, only deleted (cleanupReferences).
       const wantsFlatField =
-        req.body?.flatField === 'true' || req.body?.flatField === true;
+        req.body?.correctIllumination === 'true' ||
+        req.body?.correctIllumination === true;
       for (const ref of wantsFlatField ? references : []) {
         const name = flatFieldReferenceName(ref.originalname);
         const ext = path.extname(ref.originalname).toLowerCase();

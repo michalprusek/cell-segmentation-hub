@@ -113,7 +113,7 @@ vi.mock('../video/pythonExtractor', () => ({
   correctDriftInContainer: correctDriftMock,
   buildFlatFieldInContainers: buildFlatFieldMock,
   EXIT_DRIFT_REWRITE_FAILED: 4,
-  EXIT_FLAT_FIELD_REWRITE_FAILED: 4,
+  EXIT_FLAT_FIELD_NOTHING_WRITTEN: 3,
 }));
 
 vi.mock('../../utils/config', () => ({
@@ -1297,8 +1297,8 @@ describe('videoUploadService — flat-field references', () => {
   it('keeps the upload when the helper fails before it changed a frame, and says so', async () => {
     extractMock.mockResolvedValue(single());
     buildFlatFieldMock.mockRejectedValue(
-      Object.assign(new Error('python helper build_flat_field.py exited 2'), {
-        exitCode: 2,
+      Object.assign(new Error('python helper build_flat_field.py exited 3'), {
+        exitCode: 3,
       })
     );
     const result = await upload({ flatFieldReferences: REFS });
@@ -1321,7 +1321,10 @@ describe('videoUploadService — flat-field references', () => {
 
   it.each([
     ['fails while rewriting frames', { exitCode: 4 }],
+    ['crashes', { exitCode: 1 }],
+    ['finds frames that are corrected already', { exitCode: 2 }],
     ['is killed before it can say', { signal: 'SIGKILL' }],
+    ['answers something that is not JSON', {}],
   ])('rolls the upload back when the helper %s', async (_what, how) => {
     extractMock.mockResolvedValue(single());
     buildFlatFieldMock.mockRejectedValue(Object.assign(new Error('boom'), how));

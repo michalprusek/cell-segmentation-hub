@@ -83,6 +83,7 @@ import {
   buildKymograph,
   buildKymographBatch,
   everyTrackHasTimeEdge,
+  FLAT_FIELD_UNREADABLE,
   kymographFlatFieldProfile,
   KymographTrackNotFoundError,
   loadKymographContainerContext,
@@ -738,22 +739,11 @@ describe('buildKymograph', () => {
     );
     const files = new Map<string, string>();
 
+    // The keys the Node side does not read are left out.
     const profile = {
       schema: 'spheroseg.flat_field/1',
-      id: 'a1b2c3d4e5f6',
       label: 'insol.nd2:488:a1b2c3d4e5f6',
-      degree: 1,
       coefficients: [1, 0.05, -0.05],
-      width: 64,
-      height: 64,
-      offset: 109.5,
-      offset_source: 'estimated',
-      reference: { file: 'insol.nd2', channel: '488' },
-      n_fields: 4,
-      fit_r2: 0.99,
-      corner_over_centre: [0.7, 0.68, 0.66, 0.65],
-      signal_above_offset: 820,
-      clipped_fraction: 0,
     };
 
     beforeEach(() => {
@@ -856,6 +846,11 @@ describe('buildKymograph', () => {
       };
       expect(await kymographFlatFieldProfile(container, 'TIRF_488')).toBe(label);
       expect(await kymographFlatFieldProfile(container, 'gone')).toBeNull();
+      // Null says "as recorded", so a file that cannot be read says itself.
+      files.set(path.join(containerDir, 'flat_field.json'), '{"schema"');
+      expect(await kymographFlatFieldProfile(container, 'TIRF_488')).toBe(
+        FLAT_FIELD_UNREADABLE
+      );
       files.delete(path.join(containerDir, 'flat_field.json'));
       expect(await kymographFlatFieldProfile(container, 'TIRF_488')).toBeNull();
     });

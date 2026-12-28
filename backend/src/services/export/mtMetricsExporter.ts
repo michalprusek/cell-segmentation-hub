@@ -34,9 +34,8 @@ import { config } from '../../utils/config';
 import { logger } from '../../utils/logger';
 import { isSafeChannelName, type ChannelType } from '../video/types';
 import {
-  readFlatFieldCorrections,
+  readFlatFieldLabels,
   readRegistrationOffsets,
-  type FlatFieldProfileJson,
 } from '../video/containerSidecars';
 import {
   buildInstanceLabelMap,
@@ -353,6 +352,10 @@ interface VideoChannelMeta {
    *  pixels live only in the per-frame PNGs, not the original volume, so they
    *  are sampled via ``png_channels`` rather than a C-axis index. */
   pngBacked?: boolean;
+  /** The frames that still have the channel, once the user removed it from
+   *  some (`removeChannelService`); an added channel's partial coverage.
+   *  Absent = every frame. */
+  frameIds?: string[];
   /** True when the microscope only refreshed this channel every N-th frame
    *  (see `ChannelMeta.sparseSource`). The un-acquired planes are still in the
    *  original file as a constant fill, so the ML side must be told to read the
@@ -408,14 +411,13 @@ interface MLMTMetricsRequest {
    *  sampled channel is sparse, which is every container extracted before
    *  2026-08-28. */
   sparse_fill?: Record<string, Record<string, number>>;
-  /** Illumination profiles from the container's `flat_field.json`, volume
-   *  channel machine name -> profile. The original holds the movie as
-   *  recorded; the ML corrects these channels' planes as the upload corrected
-   *  the stored frames, before it measures anything, and names the profile in
-   *  the row's `flat_field_profile`. Omitted when no sampled volume channel has one,
-   *  which keeps the body byte-identical for every container uploaded without
-   *  a reference, and an un-recreated ML (`extra="forbid"`) from 422-ing. */
-  flat_field?: Record<string, FlatFieldProfileJson>;
+  /** Channels whose stored frames the upload corrected for uneven
+   *  illumination (the container's `flat_field.json`). The original holds them
+   *  as recorded, so they are measured from the stored frames, the picture the
+   *  user sees, and are not in `channel_names`. Omitted when there is none,
+   *  which keeps the body byte-identical for every other container; an ML that
+   *  does not know the field refuses it (`extra="forbid"`). */
+  corrected_channels?: string[];
 }
 
 interface MLMTMetricsResponseRow {
@@ -447,9 +449,6 @@ interface MLMTMetricsResponseRow {
   median_background: number | null;
   mean_background: number | null;
   signal_minus_background: number | null;
-  /** Optional: an ML build from before flat-field correction has no such
-   *  field, and is only ever sent a body without `flat_field`. */
-  flat_field_profile?: string | null;
 }
 
 interface MLMTMetricsResponseChannelSummary {
@@ -487,9 +486,10 @@ interface MLMTMetricsResponse {
   frames_processed: number;
   frame_height: number;
   frame_width: number;
-  /** Channel -> why the profile sent for it was NOT applied (fitted for
-   *  another frame size). Those rows carry no `flat_field_profile`. */
-  flat_field_skipped?: Record<string, string>;
+  /** Corrected channel -> how many frames of the video have no stored frame of
+   *  it. They give no rows. Optional: only an ML that was sent
+   *  `corrected_channels` answers it. */
+  missing_frames?: Record<string, number>;
 }
 
 // ----------------------------------------------------------------------------
@@ -847,10 +847,11 @@ export async function computeMTMetrics(
       )
     );
 
-    const { indices, names, skipped: channelSkipped } = resolveChannelIndices(
-      containerChannels,
-      volumeSelected
-    );
+    const {
+      indices: volumeIndices,
+      names: volumeNames,
+      skipped: channelSkipped,
+    } = resolveChannelIndices(containerChannels, volumeSelected);
     if (channelSkipped.length) {
       logger.warn(
         'MT metrics: some selected channels not found on this video',
@@ -858,7 +859,7 @@ export async function computeMTMetrics(
         { projectId, videoId, skipped: channelSkipped }
       );
     }
-    if (!indices.length && !pngChannelNames.length) {
+    if (!volumeIndices.length && !pngChannelNames.length) {
       logger.warn(
         'MT metrics: no channels resolved for this video; skipping',
         'mtMetricsExporter',
@@ -957,18 +958,26 @@ export async function computeMTMetrics(
     const channelOffsets = await readRegistrationOffsets(absoluteOriginalPath);
 
     // Channels whose stored frames the upload corrected for uneven
-    // illumination: the ML puts the original's planes through the same
-    // correction, so the numbers are of the picture the user sees. Only VOLUME
-    // channels: an added (PNG-backed) one is measured from its stored frames.
-    const corrections = await readFlatFieldCorrections(
+    // illumination are measured from those frames, so the numbers are of the
+    // picture the user sees; the others from the original. An added
+    // (PNG-backed) channel is not one, whatever its name: the upload never saw
+    // it.
+    const correctedWith = await readFlatFieldLabels(
       path.dirname(absoluteOriginalPath)
     );
-    const flatField: Record<string, FlatFieldProfileJson> = {};
-    for (const name of names) {
-      if (corrections[name]) {
-        flatField[name] = corrections[name].profile;
-      }
+    if (correctedWith === null) {
+      skipped.push(
+        `Video ${container.name ?? videoId}: its record of the illumination correction ` +
+          '(flat_field.json) cannot be read, so it is not known which channels ' +
+          'are corrected — intensity metrics omitted.'
+      );
+      continue;
     }
+    const corrected = volumeNames.filter(name => correctedWith.has(name));
+    const names = volumeNames.filter(name => !correctedWith.has(name));
+    const indices = volumeIndices.filter(
+      (_, i) => !correctedWith.has(volumeNames[i])
+    );
 
     // Channels this container only acquired every N-th frame. Sent so the gap
     // frames are measured on the plane that stands in for them and stamped with
@@ -978,7 +987,7 @@ export async function computeMTMetrics(
     // proteins; a label-free channel (IRM/BF/DIC/TL) carries no protein and is
     // excluded here rather than on the ML side, because the "IRM needs POSITIVE
     // evidence" typing rule lives in this codebase, not that one.
-    const sampledNames = new Set([...names, ...pngChannelNames]);
+    const sampledNames = new Set([...volumeNames, ...pngChannelNames]);
     const fluorescentChannels = containerChannels
       .filter(c => c.type === 'fluorescent' && sampledNames.has(c.name))
       .map(c => c.name);
@@ -989,8 +998,7 @@ export async function computeMTMetrics(
     }
 
     const sparseFill = buildSparseFillRequest(containerChannels, [
-      ...names,
-      ...pngChannelNames,
+      ...sampledNames,
     ]);
 
     const body: MLMTMetricsRequest = {
@@ -1004,7 +1012,7 @@ export async function computeMTMetrics(
       channel_offsets: channelOffsets,
       png_channels: pngChannelNames.length ? pngChannelNames : undefined,
       sparse_fill: sparseFill,
-      flat_field: Object.keys(flatField).length > 0 ? flatField : undefined,
+      corrected_channels: corrected.length ? corrected : undefined,
       // Omitted below two, so the ordinary single-label export sends a body
       // byte-identical to before and an un-recreated ML container cannot 422.
       fluorescent_channels:
@@ -1015,13 +1023,18 @@ export async function computeMTMetrics(
     // adjusted for frame resolution) rather than a fixed number — see
     // `mlRequestBudget.ts` for the measured rate + headroom this is built
     // from. `channels` counts every channel actually being sampled (volume +
-    // PNG-backed), matching what the ML side has to read.
-    const requestChannelCount = indices.length + pngChannelNames.length;
+    // PNG-backed), matching what the ML side has to read. The channel totals
+    // cover the whole video however few frames are exported, so the stored
+    // frames read for them are budgeted by the video's length.
+    const requestChannelCount = volumeIndices.length + pngChannelNames.length;
     const megapixels = megapixelsFromFrames(frames);
     const timeoutMs = estimateMlRequestTimeoutMs({
       frames: framesPayload.length,
       channels: requestChannelCount,
       megapixels,
+      storedFrames:
+        (container.frameCount ?? frames.length) *
+        (corrected.length + pngChannelNames.length),
     });
 
     logger.info(
@@ -1034,6 +1047,7 @@ export async function computeMTMetrics(
         frames: framesPayload.length,
         channels: indices.length,
         pngChannels: pngChannelNames.length,
+        correctedChannels: corrected.length,
         megapixels,
         timeoutMs,
       }
@@ -1061,14 +1075,17 @@ export async function computeMTMetrics(
       throw err;
     }
 
-    for (const [channel, why] of Object.entries(
-      mlResponse.flat_field_skipped ?? {}
+    // `frameIds` is the coverage left after the user removed the channel from
+    // some frames; without it every frame should have been there.
+    for (const [channel, n] of Object.entries(
+      mlResponse.missing_frames ?? {}
     )) {
-      logger.warn(
-        'MT metrics: flat-field profile not applied; this channel is exported uncorrected',
-        'mtMetricsExporter',
-        { projectId, videoId, channel, reason: why }
-      );
+      if (!containerChannels.find(c => c.name === channel)?.frameIds) {
+        skipped.push(
+          `Video ${container.name ?? videoId}: ${n} stored frame(s) of channel ${channel} ` +
+            'are missing — they have no intensity rows.'
+        );
+      }
     }
 
     if (options.pixelScaleOverride !== true) {
@@ -1079,6 +1096,9 @@ export async function computeMTMetrics(
       options.pixelToMicrometerScale,
       options.pixelScaleOverride === true
     );
+    // An added channel can carry the name of a corrected one that was removed.
+    const correctedLabel = (channel: string): string | null =>
+      corrected.includes(channel) ? (correctedWith.get(channel) ?? null) : null;
     const videoRows: MTMetricsRow[] = [];
     // Parallel to videoRows until the growth fields are stamped (before the
     // sort below): the polyline each row belongs to.
@@ -1121,7 +1141,7 @@ export async function computeMTMetrics(
         signalMinusBackground: row.signal_minus_background,
         ...blankGrowth(),
         // After the growth fields, so metrics.json keys follow the CSV order.
-        flatFieldProfile: row.flat_field_profile ?? null,
+        flatFieldProfile: correctedLabel(row.channel),
         pixelSizeUm: scale,
       });
       const key = `${row.image_id}\u0000${row.instance_id}`;
@@ -1150,11 +1170,19 @@ export async function computeMTMetrics(
     videoRows.forEach((r, i) => {
       Object.assign(r, growth.get(rowKeys[i]) ?? blankGrowth());
     });
-    // Order this video's rows by frame (stable sort preserves the ML row order
-    // within a frame — polyline then channel) so the sheet reads frame 0, 1, 2…
-    // instead of the ML response's grouping. Videos stay grouped (each block is
-    // appended whole) since rows carry no video id to sort across.
-    videoRows.sort((a, b) => a.frameIndex - b.frameIndex);
+    // Order this video's rows by frame, then channel (stable, so polylines keep
+    // the ML's order), so the sheet reads frame 0, 1, 2… instead of the ML
+    // response's grouping, which has the corrected channels last. Videos stay
+    // grouped (each block is appended whole) since rows carry no video id to
+    // sort across.
+    const channelOrder = new Map(
+      [...sampledNames].map((name, i) => [name, i] as const)
+    );
+    const byChannel = (a: string, b: string): number =>
+      (channelOrder.get(a) ?? 0) - (channelOrder.get(b) ?? 0);
+    videoRows.sort(
+      (a, b) => a.frameIndex - b.frameIndex || byChannel(a.channel, b.channel)
+    );
     for (const r of videoRows) {
       allRows.push(r);
     }
@@ -1179,7 +1207,10 @@ export async function computeMTMetrics(
         cr.anticorrelation;
     }
 
-    for (const cs of mlResponse.channel_summaries ?? []) {
+    const summaries = [...(mlResponse.channel_summaries ?? [])].sort((a, b) =>
+      byChannel(a.channel, b.channel)
+    );
+    for (const cs of summaries) {
       allChannelSummaries.push({
         video: container.name ?? videoId,
         channel: cs.channel,

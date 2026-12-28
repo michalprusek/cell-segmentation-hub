@@ -315,7 +315,8 @@ to 0.97 with the TIRF fall-off and changed by about 1.3 % between sessions.
 
 1. Drop an `.nd2` or `.tif` into the project, answer the registration question,
    then choose **"Yes, correct the images"**. (**"No, upload as recorded"**
-   stores the frames as they are. An `.mp4` or `.avi` is not asked about.)
+   stores the frames as they are. An `.mp4`, an `.avi` or a single-page `.tif`
+   is not asked about.)
 2. Choose **one solution image per fluorescent channel**, as `.nd2` or `.tif`
    (at most 8 files, each under 1 GB; a larger one is stopped while it
    uploads). Several fields of one solution in one file are better than one:
@@ -441,10 +442,15 @@ saturated, was recorded with another camera setting, or gives no usable
 profile). An ND2 reference recorded **more than 12 hours** before or after the
 movie is used, with an amber note: the lamp, the alignment or the objective may
 have changed in between. A card with such a warning stays open until you close
-it. **A refused reference never fails the upload**: the movie is
-stored and that channel stays as recorded. Only a failure in the middle of
-rewriting the frames does, because a stack corrected in part would look fine
-and measure wrong; the upload is then removed and can be repeated.
+it. A file with nothing to correct (no fluorescent channel, or a photograph)
+gets an amber line of its own.
+
+**A reference that gives no profile never fails the upload**: the movie is
+stored and that channel stays as recorded. Two things do: a reference that is
+not an `.nd2` or `.tif` or is over 1 GB, refused before anything is stored
+(the dialog does not take one); and a failure in the middle of rewriting the
+frames, because a stack corrected in part would look fine and measure wrong.
+That upload is removed and can be repeated.
 
 ### What is corrected, and what is not
 
@@ -460,20 +466,22 @@ still in camera counts: what the pixel would read at the field's average
 illumination. L is the offset D, refined to where the movie's background
 crosses zero illumination, within D's uncertainty: around D itself, which sits
 slightly too high, the corrected background kept 0.3-0.4 counts of its 2.6-2.7
-count fall-off on two real sessions, around L 0.1-0.2. The signal of a
-microtubule does not depend on it, because the band and its ring are corrected
-around the same level.
+count fall-off on two real sessions, around L 0.1-0.2. In the signal of a
+microtubule it nearly cancels, because the band and its ring are corrected
+around the same level: one count of error in L moved the signal of the 271
+microtubules of a real frame by at most 0.011 counts.
 
 | Uses the corrected pictures                          | Stays as recorded                         |
 | ---------------------------------------------------- | ----------------------------------------- |
-| the editor, thumbnails and playback                  | the uploaded original (`original.*`)      |
+| the editor, thumbnails and playback                  | the recorded data (`original.*`)          |
 | segmentation, when it runs on a fluorescent channel  | IRM and any channel without a reference   |
 | kymographs and intensity profiles                    | channels added after upload, still images |
 | every intensity column of the exports                | a frame the microscope never recorded     |
 
-The metrics export re-opens the original at full depth and puts it through the
-same correction first, so an exported intensity is the intensity of the
-displayed frame. **Do not divide exported numbers by an illumination profile
+The metrics export measures a corrected channel from these stored frames, at
+full depth, and every other channel from the original, so an exported intensity
+is the intensity of the displayed frame. The empty border that registration or
+drift correction leaves in a frame is not measured. **Do not divide exported numbers by an illumination profile
 again.** Every row names the profile in a provenance column
 (`flatFieldProfile`, `flat_field_profile`):
 `<reference file>:<reference channel>:<profile id>`, blank when the channel was

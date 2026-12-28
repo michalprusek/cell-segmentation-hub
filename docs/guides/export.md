@@ -629,19 +629,21 @@ every 488 nm row in the ML's cache and decoded no 488 nm frame.
 This matters for reproducibility:
 
 - **Metrics** (`metrics.xlsx`) are measured from the **original ND2/TIFF**, re-opened
-  and read at full bit depth. The single exception is a channel **added after
-  upload**, whose pixels exist only as per-frame PNGs.
+  and read at full bit depth. Two kinds of channel are measured from the
+  per-frame PNGs instead: one **added after upload**, whose pixels exist only
+  there, and one **corrected for uneven illumination** at upload, of which the
+  original holds the uncorrected picture.
 - **Kymographs and profiles** are measured from the **per-frame channel PNGs**.
   Those PNGs are written losslessly for 8- and 16-bit sources, so for ordinary
   microscopy data both paths see the same values; only unusual float or 32-bit
   integer sources get a per-frame rescale on the PNG path.
 - **Flat-field correction**, when it was asked for at upload, is in the
-  per-frame PNGs already, so kymographs and profiles need nothing more. The
-  original is as recorded, so the metrics correct its planes the same way
-  before measuring; the two paths agree to the grey level. A profile fitted
-  for another frame size than the original's is not applied: those rows are
-  measured uncorrected (blank profile column) and the server log says why,
-  rather than failing the export.
+  per-frame PNGs already; nothing is corrected again at export. The empty
+  border that registration or drift correction leaves in a frame is not
+  measured, neither in the bands and backgrounds nor in the channel totals. If
+  the server cannot read which channels of a video were corrected, or finds
+  stored frames of one missing, the export carries a warning and leaves those
+  intensities out instead of measuring the uncorrected original.
 
 Kymograph sampling is arc-length-uniform with **bilinear** interpolation (since
 2026-09-01; before that it read the nearest pixel), and reads 0 outside the

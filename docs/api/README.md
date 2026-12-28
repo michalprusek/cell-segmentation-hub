@@ -261,14 +261,15 @@ Mounted twice, so the same handlers are reachable as
 > the session cookie an `<img>` sends.
 
 > **The illumination correction rides on the video upload.** A microtubule
-> upload may add `flatField=true` and up to 8 files in the field `flatFieldReference`
+> upload may add `correctIllumination=true` and up to 8 files in the field `flatFieldReference`
 > (`.nd2` / `.tif` / `.tiff`, 1 GB each; `backend/src/constants/flatField.ts`):
 > images of a fluorescent solution, matched to the video's fluorescent
 > channels by laser line (from the names, or the excitation an `.nd2` stores)
 > or, when neither side knows one, by emission wavelength. A wrong type is refused `400` before anything
 > is extracted; a file past 1 GB is stopped `400` while it streams, and its
 > partial copy removed. The flag without files corrects nothing; files without
-> the flag are neither checked nor used. The stored **frames** of every matched
+> the flag are neither checked nor used. `flatField=true`, the flag's name until
+> 2026-12-28, when only the exported numbers were corrected, is refused `400`. The stored **frames** of every matched
 > channel are rewritten corrected, so everything read from the server afterwards
 > (frames, segmentation, exports) is of the corrected pictures; only
 > `original.*` stays as recorded. The answer then carries
@@ -281,7 +282,7 @@ Mounted twice, so the same handlers are reachable as
 > `weakReference`, `notSmooth`, `saturated`, `offsetMismatch`, `badFit`,
 > `other`). `warning` is
 > `{code: "timeApart", hours}` when an ND2 reference was recorded more than
-> 12 h from the video. A reference that cannot be used never fails the
+> 12 h from the video. A reference that gives no profile never fails the
 > upload; a rewrite of the frames that broke off does, and the upload is removed. See [flat-field correction](../guides/videos-and-channels.md#flat-field-correction-uneven-illumination).
 
 > **Channel replacement is whole-array.** `PATCH /channels` replaces the list, so

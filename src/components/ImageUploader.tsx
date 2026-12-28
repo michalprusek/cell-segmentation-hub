@@ -40,13 +40,12 @@ const ImageUploader = ({ onUploadComplete }: ImageUploaderProps) => {
   // project's type to decide whether to offer it. Fetched reactively by
   // projectId (works both on a project page and after picking a project in
   // the dashboard dropdown); cached briefly to avoid a refetch per drop.
-  const { data: project } = useQuery({
+  const { data: project, refetch: refetchProject } = useQuery({
     queryKey: ['project', projectId],
     queryFn: () => apiClient.getProject(projectId as string),
     enabled: !!projectId,
     staleTime: 60_000,
   });
-  const isMicrotubuleProject = project?.type === 'microtubules';
 
   // For MT projects we ask the user right after they drop files: first whether
   // to register the channels, then, for formats that hold camera counts,
@@ -58,8 +57,7 @@ const ImageUploader = ({ onUploadComplete }: ImageUploaderProps) => {
   const [registerChannels, setRegisterChannels] = useState(false);
   // Fluorescent-solution images; they ride with every video of this drop.
   const [references, setReferences] = useState<File[]>([]);
-  const asksIllumination =
-    pendingFiles !== null && illuminationCanBeCorrected(pendingFiles);
+  const [asksIllumination, setAsksIllumination] = useState(false);
 
   // A closed dialog forgets its answers, so the next drop is asked again.
   const closePrompt = useCallback(() => {
@@ -80,20 +78,29 @@ const ImageUploader = ({ onUploadComplete }: ImageUploaderProps) => {
   }, [currentProjectId]);
 
   const onDrop = useCallback(
-    (acceptedFiles: File[]) => {
+    async (acceptedFiles: File[]) => {
       if (!projectId) {
         toast.error(t('images.selectProjectFirst'));
         return;
       }
+      // The project's type decides whether anything is asked, so a drop made
+      // before it is known waits for it: uploaded unasked, the frames could
+      // not be corrected any more.
+      const target = project ?? (await refetchProject()).data;
+      if (!target) {
+        toast.error(t('errors.operations.loadProject'));
+        return;
+      }
       // MT projects: ask before the upload starts (the backend re-gates to MT
       // anyway). Other project types have neither step, so upload straight away.
-      if (isMicrotubuleProject) {
+      if (target.type === 'microtubules') {
+        setAsksIllumination(await illuminationCanBeCorrected(acceptedFiles));
         setPendingFiles(acceptedFiles);
         return;
       }
       startUpload(projectId, acceptedFiles, undefined, onUploadComplete, false);
     },
-    [projectId, t, startUpload, onUploadComplete, isMicrotubuleProject]
+    [projectId, t, startUpload, onUploadComplete, project, refetchProject]
   );
 
   // Every question is answered: start the upload and close the dialog. The

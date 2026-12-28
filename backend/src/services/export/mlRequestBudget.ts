@@ -40,6 +40,15 @@ export const REFERENCE_MEGAPIXELS = 2;
 export const HEADROOM_MULTIPLIER = 3;
 
 /**
+ * Per stored frame (one channel's 16-bit PNG) the request decodes for the
+ * whole-video channel totals, at the reference size. Those cover the whole
+ * video, so one exported frame of a long movie still costs all of its frames.
+ * Decoding a 2 MP frame takes 0.014 s (MacBook, 2026-12-28); the rest allows
+ * for the pod's CPU share and the network file system.
+ */
+export const SECONDS_PER_STORED_FRAME_AT_REFERENCE_MP = 0.2;
+
+/**
  * Floor: never go below this even for a 1-frame, 1-channel request — at that
  * scale request setup + queueing jitter dominates, not the compute itself.
  */
@@ -55,6 +64,9 @@ export interface MlWorkload {
    *  reference size (assume "typical", not "assume tiny") when omitted or
    *  non-finite/non-positive. */
   megapixels?: number | null;
+  /** Stored frames read for the whole-video channel totals: the frames of the
+   *  VIDEO x the channels measured from stored frames. */
+  storedFrames?: number;
 }
 
 /**
@@ -68,6 +80,7 @@ export function estimateMlRequestTimeoutMs({
   frames,
   channels,
   megapixels,
+  storedFrames = 0,
 }: MlWorkload): number {
   const safeFrames = Number.isFinite(frames) && frames > 0 ? frames : 0;
   const safeChannels =
@@ -79,8 +92,11 @@ export function estimateMlRequestTimeoutMs({
       ? megapixels
       : REFERENCE_MEGAPIXELS;
 
-  const units = safeFrames * safeChannels * (mp / REFERENCE_MEGAPIXELS);
-  const seconds = units * SECONDS_PER_UNIT_AT_REFERENCE_MP * HEADROOM_MULTIPLIER;
+  const seconds =
+    (safeFrames * safeChannels * SECONDS_PER_UNIT_AT_REFERENCE_MP +
+      Math.max(0, storedFrames) * SECONDS_PER_STORED_FRAME_AT_REFERENCE_MP) *
+    (mp / REFERENCE_MEGAPIXELS) *
+    HEADROOM_MULTIPLIER;
   return Math.max(MIN_ML_TIMEOUT_MS, Math.ceil(seconds * 1000));
 }
 

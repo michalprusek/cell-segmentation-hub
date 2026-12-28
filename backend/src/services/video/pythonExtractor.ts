@@ -504,10 +504,10 @@ export async function correctDriftInContainer(
   return result;
 }
 
-/** `EXIT_REWRITE_FAILED` in `build_flat_field.py`: it failed after it began to
- *  correct the stored frames, so some may be corrected and others not, with no
- *  sidecar to say which. The container must not be kept. */
-export const EXIT_FLAT_FIELD_REWRITE_FAILED = 4;
+/** `EXIT_NOTHING_WRITTEN` in `build_flat_field.py`: it failed, and no stored
+ *  frame has changed. After any other failure some frames may be corrected and
+ *  others not, with no sidecar to say which: the container must not be kept. */
+export const EXIT_FLAT_FIELD_NOTHING_WRITTEN = 3;
 
 /** What `build_flat_field.py` decided for one correctable channel. */
 export interface FlatFieldChannelOutcome {

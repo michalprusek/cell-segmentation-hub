@@ -54,8 +54,9 @@ This is where the real risk was, and none of it showed up as a failure:
   `test_inference_timeout` left an executor worker blocked, and
   `concurrent.futures` joins every worker at interpreter exit.
   **2026-12-18:** red again on the #717 branch, rc 4 at collection: the ML
-  image copies `flat_field.py` from `pythonHelpers/` and the target's `/app`
-  mount hid it, as it hid `large_images.py` in #505. CI now catches the class:
+  image copied a second file from `pythonHelpers/` (`flat_field.py`, gone from
+  it since #754) and the target's `/app` mount hid it, as it hid
+  `large_images.py` in #505. CI now catches the class:
   `backend/segmentation_cpu_tests/test_ml_suite_mounts.py` fails when a file
   the ML Dockerfile copies from outside `backend/segmentation` has no mount in
   `make test-ml`.

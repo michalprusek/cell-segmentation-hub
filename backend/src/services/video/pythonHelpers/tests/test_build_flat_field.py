@@ -366,6 +366,64 @@ def test_a_rewrite_that_fails_says_the_container_must_not_be_kept(
     assert "must not be kept" in capsys.readouterr().err
 
 
+def test_a_failure_before_the_first_write_says_the_frames_are_as_recorded(
+        tmp_path, monkeypatch, capsys):
+    c = lit_container(tmp_path)
+    ref = write_tiff_reference(tmp_path / "r.tif", true_f())
+    before = _digests(c, "TIRF_488")
+    monkeypatch.setattr(bff.flat_field.ReferenceStack, "build",
+                        lambda *a, **k: (_ for _ in ()).throw(MemoryError("fit")))
+    assert bff.main([_spec(c, ref, raw_movie(tmp_path))]) == bff.EXIT_NOTHING_WRITTEN == 3
+    assert "MemoryError" in capsys.readouterr().err
+    assert _digests(c, "TIRF_488") == before and not (c / bff.SIDECAR).exists()
+
+
+def test_a_position_that_lacks_a_frame_is_not_corrected_in_part(tmp_path):
+    whole, short = lit_container(tmp_path / "1"), lit_container(tmp_path / "2")
+    (short / "frames" / "0003" / "TIRF_488.png").unlink()
+    ref = write_tiff_reference(tmp_path / "r.tif", true_f())
+    before = _digests(whole, "TIRF_488"), _digests(short, "TIRF_488")
+    spec = json.loads(_spec(whole, ref, raw_movie(tmp_path)))
+    spec["containers"].append(str(short))
+    assert bff.main([json.dumps(spec)]) == bff.EXIT_NOTHING_WRITTEN
+    assert (_digests(whole, "TIRF_488"), _digests(short, "TIRF_488")) == before
+
+
+def test_a_channel_exposed_every_other_frame_is_corrected(tmp_path):
+    """127 frames, exposures on the odd ones: the 64 frames spread evenly over
+    the movie are exactly the gaps. The gaps are a constant fill, and drift
+    correction left a zero border on them like on any other frame; their level
+    is not the camera's offset."""
+    from channel_registration import shift_frame, write_registration_sidecar
+
+    rng, f, c = np.random.default_rng(3), true_f(), tmp_path / "c"
+    n, shift = 127, (2, -3)
+    assert {i % 2 for i in bff._spread(list(range(n)), bff.MAX_OFFSET_PLANES)} == {0}
+    for t in range(n):
+        (c / "frames" / f"{t:04d}").mkdir(parents=True)
+        raw = movie_frame(rng, f) if t % 2 else np.full((H, W), 60, np.uint16)
+        save_frame_png(shift_frame(raw, *shift), c / "frames" / f"{t:04d}" / "TIRF_488.png")
+    write_registration_sidecar(c, ["TIRF_488"], {t: [list(shift)] for t in range(n)})
+    gap = _png(c, 4)
+    ref = write_tiff_reference(tmp_path / "r.tif", f)
+    report = build([c], [{"name": "TIRF_488"}], [{"path": str(ref), "name": "InSol 488.tif"}])
+    assert report["channels"][0]["applied"] is True
+    side = sidecar(c)["channels"]["TIRF_488"]
+    assert side["reference"]["offsetPlanes"] == 63
+    assert side["pedestal"] == pytest.approx(D, abs=1.5)
+    np.testing.assert_array_equal(_png(c, 4), gap)
+
+
+def test_the_level_does_not_depend_on_where_the_frames_were_shifted(tmp_path):
+    ref = write_tiff_reference(tmp_path / "r.tif", true_f())
+    level = {}
+    for name, shift in (("still", (0, 0)), ("shifted", (0, 12))):
+        c = lit_container(tmp_path / name, shift)
+        build([c], [{"name": "TIRF_488"}], [{"path": str(ref), "name": "InSol 488.tif"}])
+        level[name] = sidecar(c)["channels"]["TIRF_488"]["pedestal"]
+    assert level["shifted"] == pytest.approx(level["still"], abs=0.25)
+
+
 def test_a_corrected_container_is_not_corrected_twice(tmp_path, capsys):
     c = lit_container(tmp_path)
     spec = _spec(c, write_tiff_reference(tmp_path / "r.tif", true_f()), raw_movie(tmp_path))

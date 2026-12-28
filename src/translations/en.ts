@@ -492,7 +492,7 @@ export default {
     },
     flatField: {
       promptTitle: 'Correct uneven illumination?',
-      help: 'TIRF light is stronger in the middle of the field than at its edges, so the same microtubule looks brighter in the centre. If you say yes, the pictures themselves are corrected at upload: the editor, the segmentation, the kymographs and the exported intensities all use the corrected frames. This cannot be switched off later; the original file is kept as recorded. The correction needs an image of a fluorescent solution taken with the same settings. The movie cannot be its own reference: a raw TIRF frame is mostly camera offset, so it looks flat even when the illumination is not.',
+      help: 'TIRF light is stronger in the middle of the field than at its edges, so the same microtubule looks brighter in the centre. If you say yes, the pictures themselves are corrected at upload: the editor, the segmentation, the kymographs and the exported intensities all use the corrected frames. This cannot be switched off later; the original data are kept as recorded. The correction needs an image of a fluorescent solution taken with the same settings. The movie cannot be its own reference: a raw TIRF frame is mostly camera offset, so it looks flat even when the illumination is not.',
       decline: 'No, upload as recorded',
       confirm: 'Yes, correct the images',
       upload: 'Correct & upload',
@@ -511,6 +511,8 @@ export default {
         '{{file}}: the images of {{channels}} were corrected for uneven illumination.',
       notApplied:
         '{{file}}: the images of {{channel}} were not corrected for uneven illumination and stay as recorded, {{reason}}.',
+      nothingToCorrect:
+        '{{file}}: nothing was corrected for uneven illumination, there is no fluorescent video channel in it.',
       reason: {
         noReference: 'no reference file matches it',
         ambiguous:
@@ -2027,7 +2029,7 @@ export default {
         kymographs:
           'Once a video has tracked microtubules, the project page offers a Kymographs view and the video editor a Kymographs button that opens the kymograph editor.',
         flatField:
-          'Uneven illumination (flat field), asked at upload: after you drop an .nd2 or .tif into a microtubule project, the app asks whether to correct it. Answering yes needs an image of a fluorescent solution for each fluorescent channel, taken with the same settings. The frames themselves are then corrected, once and for good, so a filament in a corner looks and measures as bright as the same filament in the centre (uncorrected, corners read up to about 40 % dimmer), and the editor, the segmentation, the kymographs and the exports all use the corrected pictures. The original file is kept as recorded. The solution image is needed because a raw TIRF frame looks evenly lit: about 90 % of every pixel is the camera offset, and the unevenness is in the few counts above it. Without a reference nothing is corrected; IRM, added channels, still images and movies uploaded as .mp4 or .avi (encoded frames, not camera counts) never are. A reference of another laser line, one too dim for a reliable profile, one with a bubble or an edge in it, or a saturated one is not used, and the upload card says why.',
+          'Uneven illumination (flat field), asked at upload: after you drop an .nd2 or .tif into a microtubule project, the app asks whether to correct it. Answering yes needs an image of a fluorescent solution for each fluorescent channel, taken with the same settings. The frames themselves are then corrected, once and for good, so a filament in a corner looks and measures much closer to the same filament in the centre (uncorrected, corners read up to about 40 % dimmer), and the editor, the segmentation, the kymographs and the exports all use the corrected pictures. The original data are kept as recorded. The solution image is needed because a raw TIRF frame looks evenly lit: about 90 % of every pixel is the camera offset, and the unevenness is in the few counts above it. Without a reference nothing is corrected; IRM, added channels, still images and movies uploaded as .mp4 or .avi (encoded frames, not camera counts) never are. A reference of another laser line, one too dim for a reliable profile, one with a bubble or an edge in it, or a saturated one is not used, and the upload card says why.',
       },
     },
 

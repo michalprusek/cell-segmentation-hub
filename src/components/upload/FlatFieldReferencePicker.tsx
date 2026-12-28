@@ -12,6 +12,10 @@ interface FlatFieldReferencePickerProps {
   onChange: (references: File[]) => void;
 }
 
+/** Two folders can hold a file of the same name and size (ND2 files of one
+ *  protocol are equally long), one per laser line or day. */
+const fileKey = (f: File): string => `${f.name}-${f.size}-${f.lastModified}`;
+
 /** Picks the fluorescent-solution images an illumination correction needs.
  *  The list belongs to the caller; a refused file is named here and left out. */
 const FlatFieldReferencePicker = ({
@@ -27,7 +31,7 @@ const FlatFieldReferencePicker = ({
       let next = references;
       let problem: string | null = null;
       for (const f of picked) {
-        if (next.some(r => r.name === f.name && r.size === f.size)) {
+        if (next.some(r => fileKey(r) === fileKey(f))) {
           continue;
         }
         const refusal = referenceProblem(f, next.length);
@@ -75,7 +79,7 @@ const FlatFieldReferencePicker = ({
         <ul className="space-y-1">
           {references.map(f => (
             <li
-              key={`${f.name}-${f.size}`}
+              key={fileKey(f)}
               data-testid="flat-field-file"
               className="flex items-center justify-between gap-2 text-xs"
             >

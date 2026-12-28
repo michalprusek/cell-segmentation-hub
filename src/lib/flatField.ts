@@ -13,22 +13,32 @@
  * The limits mirror `backend/src/constants/flatField.ts`; the server enforces
  * them, these only let the dialog say so before a multi-gigabyte upload starts.
  */
-import type { UploadNotice } from '@/lib/uploadUtils';
+import { shouldRouteAsVideo, type UploadNotice } from '@/lib/uploadUtils';
 
 export const MAX_FLAT_FIELD_REFERENCES = 8;
 export const FLAT_FIELD_REFERENCE_MAX_BYTES = 1024 ** 3;
 export const FLAT_FIELD_REFERENCE_EXTENSIONS = ['.nd2', '.tif', '.tiff'];
 
-/** The dropped formats that can hold raw camera counts. An .mp4 or .avi is
- *  encoded and is never corrected, so there is nothing to ask about it. */
 const CORRECTABLE_EXTENSIONS = ['.nd2', '.tif', '.tiff'];
 
 const hasExtension = (file: File, extensions: readonly string[]): boolean =>
   extensions.some(ext => file.name.toLowerCase().endsWith(ext));
 
-/** Whether a drop holds a file whose illumination could be corrected. */
-export function illuminationCanBeCorrected(files: readonly File[]): boolean {
-  return files.some(f => hasExtension(f, CORRECTABLE_EXTENSIONS));
+/** Whether a video can hold raw camera counts. An .mp4 or .avi is encoded and
+ *  is never corrected, so its upload takes no references. */
+export function holdsCameraCounts(video: File): boolean {
+  return hasExtension(video, CORRECTABLE_EXTENSIONS);
+}
+
+/** Whether a drop holds a video whose illumination could be corrected. A
+ *  single-page .tif is not one: it is uploaded as a still image. */
+export async function illuminationCanBeCorrected(
+  files: readonly File[]
+): Promise<boolean> {
+  const videos = await Promise.all(
+    files.filter(holdsCameraCounts).map(shouldRouteAsVideo)
+  );
+  return videos.includes(true);
 }
 
 /** Why the server left a channel uncorrected (`REASONS` in
@@ -74,15 +84,22 @@ export interface FlatFieldUploadOutcome {
  * The card's lines for one uploaded file: one `info` line naming the channels
  * that were corrected, one `warn` line per channel left as recorded, with its
  * reason, and one `warn` line per corrected channel whose reference was
- * recorded far from the video. Nothing when the upload came without
- * references.
+ * recorded far from the video. A file with nothing to correct (no fluorescent
+ * channel, or a photograph, which gets no outcome at all) has its line too:
+ * the user asked for the correction. Only for a file sent with references.
  */
 export function flatFieldNotices(
   fileName: string,
   outcome: FlatFieldUploadOutcome | undefined
 ): UploadNotice[] {
-  if (!outcome) {
-    return [];
+  if (!outcome?.channels.length) {
+    return [
+      {
+        key: 'images.flatField.nothingToCorrect',
+        params: { file: fileName },
+        level: 'warn',
+      },
+    ];
   }
   const notices: UploadNotice[] = [];
   const applied = outcome.channels.filter(c => c.applied).map(c => c.channel);

@@ -18,9 +18,18 @@ function fileOfSize(name: string, size: number): File {
 }
 
 describe('flatFieldNotices', () => {
-  it('says nothing for an upload that came without references', () => {
-    expect(flatFieldNotices('movie.nd2', undefined)).toEqual([]);
-    expect(flatFieldNotices('movie.nd2', { channels: [] })).toEqual([]);
+  it.each([
+    // A photograph is stored as a still image and answers no outcome.
+    ['stored as an image', undefined],
+    ['without a fluorescent channel', { channels: [] }],
+  ])('says that nothing was corrected in a file %s', (_what, outcome) => {
+    expect(flatFieldNotices('movie.nd2', outcome)).toEqual([
+      {
+        key: 'images.flatField.nothingToCorrect',
+        params: { file: 'movie.nd2' },
+        level: 'warn',
+      },
+    ]);
   });
 
   it('names every corrected channel in one info line', () => {
@@ -95,15 +104,31 @@ describe('flatFieldNotices', () => {
 });
 
 describe('illuminationCanBeCorrected', () => {
+  // Over the still-image cap a .tif is a stack; a small one is a stack only
+  // with a second page, which one byte does not have.
+  const STACK = 21 * 1024 * 1024;
   it.each([
-    [['a.nd2'], true],
-    [['a.png', 'B.TIF'], true],
-    [['a.mp4', 'b.avi', 'c.png'], false],
+    [[['a.nd2', 1]], true],
+    [
+      [
+        ['a.png', 1],
+        ['B.TIF', STACK],
+      ],
+      true,
+    ],
+    [[['still.tif', 1]], false],
+    [
+      [
+        ['a.mp4', STACK],
+        ['b.avi', STACK],
+        ['c.png', 1],
+      ],
+      false,
+    ],
     [[], false],
-  ])('%j: %s', (names, expected) => {
-    expect(illuminationCanBeCorrected(names.map(n => fileOfSize(n, 1)))).toBe(
-      expected
-    );
+  ] as [[string, number][], boolean][])('%j: %s', async (drop, expected) => {
+    const files = drop.map(([name, size]) => fileOfSize(name, size));
+    expect(await illuminationCanBeCorrected(files)).toBe(expected);
   });
 });
 

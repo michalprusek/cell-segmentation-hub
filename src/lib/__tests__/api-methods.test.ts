@@ -701,7 +701,7 @@ describe('images', () => {
       expect(sent).toEqual([
         ['video', 'v.nd2'],
         ['registerChannels', 'true'],
-        ['flatField', 'true'],
+        ['correctIllumination', 'true'],
         ['flatFieldReference', 'insol_488.nd2'],
         ['flatFieldReference', 'insol_561.tif'],
       ]);
@@ -721,7 +721,7 @@ describe('images', () => {
         .uploadVideo('p1', file, undefined, true, undefined, refs)
         .catch(() => {});
       const body = mockAxiosInstance.post.mock.calls.at(-1)?.[1] as FormData;
-      expect(body.has('flatField')).toBe(false);
+      expect(body.has('correctIllumination')).toBe(false);
       expect(body.has('flatFieldReference')).toBe(false);
     }
   });

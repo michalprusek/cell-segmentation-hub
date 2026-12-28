@@ -42,7 +42,7 @@ import { logger } from '../utils/logger';
 import { cacheService, CacheService } from './cacheService';
 import { isSafeChannelName } from './video/types';
 import { channelFrameShifts } from './video/frameShifts';
-import { readFlatFieldCorrections } from './video/containerSidecars';
+import { readFlatFieldLabels } from './video/containerSidecars';
 import {
   contextFramePolylines,
   loadFrameMetadata,
@@ -630,12 +630,17 @@ export function framePngPath(
   );
 }
 
+/** `kymographFlatFieldProfile` when the container's `flat_field.json` cannot
+ *  be read. */
+export const FLAT_FIELD_UNREADABLE = 'unreadable flat_field.json';
+
 /**
  * What the channel's stored frames were corrected for uneven illumination
  * with at upload (`flat_field.json`), as the answer's provenance label. The
  * kymograph samples those frames, so the ML is told nothing and must not
  * divide again. Null when they were not corrected, and for an added
- * (PNG-backed) channel, which the upload never saw.
+ * (PNG-backed) channel, which the upload never saw. A sidecar that cannot be
+ * read is said in the label: null would claim the picture is as recorded.
  */
 export async function kymographFlatFieldProfile(
   container: { id: string; projectId: string; channels: unknown },
@@ -649,7 +654,8 @@ export async function kymographFlatFieldProfile(
     return null;
   }
   const dir = containerDirPath(container.projectId, container.id);
-  return (await readFlatFieldCorrections(dir))[sourceChannel]?.label ?? null;
+  const labels = await readFlatFieldLabels(dir);
+  return labels ? (labels.get(sourceChannel) ?? null) : FLAT_FIELD_UNREADABLE;
 }
 
 /** Raw ``Segmentation.polygons`` JSON for the named frames, keyed by frame

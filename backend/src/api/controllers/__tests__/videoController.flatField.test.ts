@@ -5,7 +5,7 @@
  * the video comes on `req.files.video`, not `req.file`. What is pinned here:
  *
  *  - the references reach the service only when the user asked for the
- *    correction (`flatField=true`), under the name the user knows them by;
+ *    correction (`correctIllumination=true`), under the name the user knows them by;
  *  - a wrong file is refused BEFORE extraction (a second, not the upload);
  *  - the references' temp files are deleted on every path: success, refusal,
  *    a failed extraction. Nothing keeps them; the fitted profile is the record;
@@ -132,7 +132,7 @@ describe('VideoController.upload — flat-field references', () => {
       buildApp([ref('InSol.nd2', 2000, 1), ref('InSol 561.tif', 2000, 2)])
     )
       .post('/projects/proj-1/videos')
-      .send({ flatField: 'true' });
+      .send({ correctIllumination: 'true' });
 
     expect(res.status).toBe(200);
     const args = uploadVideoFromFileMock.mock.calls[0][0];
@@ -165,7 +165,7 @@ describe('VideoController.upload — flat-field references', () => {
   it('passes no references when the option is on but none came', async () => {
     await request(buildApp([]))
       .post('/projects/proj-1/videos')
-      .send({ flatField: 'true' });
+      .send({ correctIllumination: 'true' });
     expect(uploadVideoFromFileMock.mock.calls[0][0]).not.toHaveProperty(
       'flatFieldReferences'
     );
@@ -179,7 +179,7 @@ describe('VideoController.upload — flat-field references', () => {
     async (name, size, message) => {
       const res = await request(buildApp([ref(name, size)]))
         .post('/projects/proj-1/videos')
-        .send({ flatField: 'true' });
+        .send({ correctIllumination: 'true' });
       expect(res.status).toBe(400);
       expect(JSON.stringify(res.body)).toMatch(message);
       expect(uploadVideoFromFileMock).not.toHaveBeenCalled();
@@ -189,11 +189,23 @@ describe('VideoController.upload — flat-field references', () => {
     }
   );
 
+  it('refuses the option by its old name, which promised to leave the pictures alone', async () => {
+    const res = await request(buildApp([ref('InSol.nd2')]))
+      .post('/projects/proj-1/videos')
+      .send({ flatField: 'true' });
+    expect(res.status).toBe(400);
+    expect(JSON.stringify(res.body)).toMatch(/Reload the page/);
+    expect(uploadVideoFromFileMock).not.toHaveBeenCalled();
+    expect(removed().sort()).toEqual(
+      [VIDEO.path, '/tmp/test-uploads/tmp-ref-1'].sort()
+    );
+  });
+
   it('deletes the references when the upload itself fails', async () => {
     uploadVideoFromFileMock.mockRejectedValue(new Error('extraction failed'));
     const res = await request(buildApp([ref('InSol.nd2')]))
       .post('/projects/proj-1/videos')
-      .send({ flatField: 'true' });
+      .send({ correctIllumination: 'true' });
     expect(res.status).toBe(500);
     expect(removed()).toContain('/tmp/test-uploads/tmp-ref-1');
   });
@@ -202,7 +214,7 @@ describe('VideoController.upload — flat-field references', () => {
     prismaProjectFindFirst.mockResolvedValue(null);
     await request(buildApp([ref('InSol.nd2')]))
       .post('/projects/proj-1/videos')
-      .send({ flatField: 'true' });
+      .send({ correctIllumination: 'true' });
     expect(uploadVideoFromFileMock).not.toHaveBeenCalled();
     expect(removed()).toContain('/tmp/test-uploads/tmp-ref-1');
   });

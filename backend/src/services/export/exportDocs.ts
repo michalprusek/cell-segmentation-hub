@@ -379,8 +379,10 @@ notice a missing column.
   no scale is known).
 - **areaPx / areaUm2** — area of the thickness-wide sampling band around the
   centerline (blank on a geometry-only fallback row).
-- **pixelCount** — number of pixels in the sampling band (blank on a
-  geometry-only fallback row).
+- **pixelCount** — number of pixels in the sampling band that were measured
+  (blank on a geometry-only fallback row). Smaller than \`areaPx\` only where
+  registration or drift correction moved the channel's picture and left an
+  empty border under the band.
 - **sumIntensity / meanIntensity / medianIntensity / stdIntensity** — 16-bit
   signal statistics inside the band for this channel (blank on a
   geometry-only fallback row).
@@ -535,18 +537,20 @@ was about 0.56 µm/min. So:
 
 **Every channel the video has** — one row each. The \`channel\` column names
 the channel a row was measured in, and its values are read from that
-channel's plane of the **original 16-bit** ND2/TIFF (channels added after
-upload are read from their stored per-frame PNG instead), corrected for uneven
-illumination first when \`flatFieldProfile\` is set. Nothing is measured
-on the 8-bit display images you see in the editor, and the segmentation-source
-channel gets no special treatment: an IRM channel and a TIRF channel of the
+channel's plane of the **original 16-bit** ND2/TIFF. Two kinds of channel are
+read from their stored full-depth frames instead: one added after upload,
+which the original does not have, and one corrected for uneven illumination
+(\`flatFieldProfile\` is set), of which the original holds the uncorrected
+picture. Nothing is measured on an 8-bit display image, and the
+segmentation-source channel gets no special treatment: an IRM channel and a TIRF channel of the
 same microtubule each get their own row, with their own intensity and their
 own local background.
 
 Because the sampling band and the background ring are pure geometry, they are
-built once per frame and reused for every channel — so \`lengthPx\`,
-\`areaPx\` and \`pixelCount\` are identical across a microtubule's channel rows.
-Only the intensity/background columns differ.
+built once per frame and reused for every channel — so \`lengthPx\` and
+\`areaPx\` are identical across a microtubule's channel rows, and so is
+\`pixelCount\` except at the empty border of a shifted picture. Otherwise only
+the intensity/background columns differ.
 
 ### Channels the microscope did not refresh every frame
 
@@ -597,7 +601,7 @@ comparable. The noise of a dim corner is scaled up with its signal.
 The corrected picture is what the editor shows, what was segmented, and what
 every intensity in this export is measured from: the statistics, the
 backgrounds, the competition columns, the channel totals and the kymographs.
-The uploaded original file is kept as it was.
+The recorded data are kept unchanged in the original file.
 
 The movie cannot serve as its own reference: a raw TIRF frame is about 90 %
 camera offset, so it looks flat even when the illumination is not. That is why
@@ -705,7 +709,11 @@ One row per (video, channel): the sum/mean of **every** pixel of that
 channel across the whole video, independent of the microtubules — a global
 "how bright is this channel overall" measure, distinct from the per-MT band
 sums above. Present whenever intensity was computed; absent on a
-geometry-only fallback (there is no raster read to total).
+geometry-only fallback (there is no raster read to total). A channel corrected
+for uneven illumination is totalled over its corrected frames, without the
+empty border registration or drift correction left in them, so its
+\`pixelCount\` can be smaller than that of its neighbours: compare
+\`meanIntensity\`.
 
 For a channel the microscope did not refresh every frame, its un-exposed planes
 are left out — the \`frames\` column says how many planes went in. Including

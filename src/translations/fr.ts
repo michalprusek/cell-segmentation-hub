@@ -494,7 +494,7 @@ export default {
     },
     flatField: {
       promptTitle: 'Corriger l’éclairage inégal ?',
-      help: 'La lumière TIRF est plus intense au centre du champ que sur les bords : le même microtubule paraît donc plus brillant au centre. Si vous répondez oui, ce sont les images elles-mêmes qui sont corrigées au téléversement : l’éditeur, la segmentation, les kymographes et les intensités exportées utilisent alors les images corrigées. Ce choix ne peut pas être annulé ensuite ; le fichier original est conservé tel qu’il a été enregistré. La correction nécessite une image d’une solution fluorescente prise avec les mêmes réglages. La vidéo ne peut pas servir de référence à elle-même : une image TIRF brute est surtout constituée de l’offset de la caméra, elle paraît donc uniforme même quand l’éclairage ne l’est pas.',
+      help: 'La lumière TIRF est plus intense au centre du champ que sur les bords : le même microtubule paraît donc plus brillant au centre. Si vous répondez oui, ce sont les images elles-mêmes qui sont corrigées au téléversement : l’éditeur, la segmentation, les kymographes et les intensités exportées utilisent alors les images corrigées. Ce choix ne peut pas être annulé ensuite ; les données originales sont conservées telles qu’elles ont été enregistrées. La correction nécessite une image d’une solution fluorescente prise avec les mêmes réglages. La vidéo ne peut pas servir de référence à elle-même : une image TIRF brute est surtout constituée de l’offset de la caméra, elle paraît donc uniforme même quand l’éclairage ne l’est pas.',
       decline: 'Non, téléverser tel quel',
       confirm: 'Oui, corriger les images',
       upload: 'Corriger et téléverser',
@@ -514,6 +514,8 @@ export default {
         '{{file}} : les images de {{channels}} ont été corrigées de l’éclairage inégal.',
       notApplied:
         '{{file}} : les images de {{channel}} n’ont pas été corrigées de l’éclairage inégal et restent telles qu’enregistrées, {{reason}}.',
+      nothingToCorrect:
+        '{{file}} : rien n’a été corrigé pour l’éclairage inégal, le fichier ne contient aucun canal fluorescent de vidéo.',
       reason: {
         noReference: 'aucun fichier de référence ne lui correspond',
         ambiguous:
@@ -2040,7 +2042,7 @@ export default {
         kymographs:
           'Dès qu’une vidéo a des microtubules suivis, la page du projet propose une vue Kymographes et l’éditeur vidéo un bouton Kymographes qui ouvre l’éditeur de kymographes.',
         flatField:
-          'Éclairage inégal (flat field), question posée au téléversement : après le dépôt d’un .nd2 ou .tif dans un projet de microtubules, l’application demande s’il faut le corriger. Pour répondre oui, il faut une image d’une solution fluorescente pour chaque canal fluorescent, prise avec les mêmes réglages. Les images elles-mêmes sont alors corrigées, une seule fois et définitivement, de sorte qu’un filament dans un coin paraît et mesure aussi brillant que le même filament au centre (sans correction, les coins paraissent jusqu’à environ 40 % plus sombres), et l’éditeur, la segmentation, les kymographes et les exports utilisent les images corrigées. Le fichier original est conservé tel qu’il a été enregistré. L’image de solution est nécessaire car une image TIRF brute semble uniformément éclairée : environ 90 % de chaque pixel est l’offset de la caméra, et l’inégalité tient dans les quelques comptes au-dessus. Sans référence, rien n’est corrigé ; l’IRM, les canaux ajoutés, les images fixes et les vidéos importées en .mp4 ou .avi (images encodées, pas les comptes de la caméra) ne le sont jamais. Une référence d’une autre raie laser, trop faible pour un profil fiable, avec une bulle ou un bord de chambre, ou saturée n’est pas utilisée, et la carte de téléversement dit pourquoi.',
+          'Éclairage inégal (flat field), question posée au téléversement : après le dépôt d’un .nd2 ou .tif dans un projet de microtubules, l’application demande s’il faut le corriger. Pour répondre oui, il faut une image d’une solution fluorescente pour chaque canal fluorescent, prise avec les mêmes réglages. Les images elles-mêmes sont alors corrigées, une seule fois et définitivement, de sorte que l’aspect et la mesure d’un filament dans un coin se rapprochent nettement de ceux du même filament au centre (sans correction, les coins paraissent jusqu’à environ 40 % plus sombres), et l’éditeur, la segmentation, les kymographes et les exports utilisent les images corrigées. Les données originales sont conservées telles qu’elles ont été enregistrées. L’image de solution est nécessaire car une image TIRF brute semble uniformément éclairée : environ 90 % de chaque pixel est l’offset de la caméra, et l’inégalité tient dans les quelques comptes au-dessus. Sans référence, rien n’est corrigé ; l’IRM, les canaux ajoutés, les images fixes et les vidéos importées en .mp4 ou .avi (images encodées, pas les comptes de la caméra) ne le sont jamais. Une référence d’une autre raie laser, trop faible pour un profil fiable, avec une bulle ou un bord de chambre, ou saturée n’est pas utilisée, et la carte de téléversement dit pourquoi.',
       },
     },
 

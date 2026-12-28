@@ -1584,7 +1584,7 @@ class ApiClient {
     // `flatFieldReference`). The flag is what asks for the correction; the
     // server corrects nothing on references alone.
     if (flatFieldReferences?.length) {
-      formData.append('flatField', 'true');
+      formData.append('correctIllumination', 'true');
       for (const ref of flatFieldReferences) {
         formData.append('flatFieldReference', ref);
       }

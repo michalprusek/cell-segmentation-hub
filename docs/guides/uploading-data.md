@@ -147,8 +147,8 @@ export time.
 ```
 
 When the upload asked to correct uneven illumination, the frame PNGs of the
-corrected channels hold the **corrected** pictures, while `original.<ext>` stays
-as recorded. `flat_field.json` names those channels, with the illumination
+corrected channels hold the **corrected** pictures, while the data in
+`original.<ext>` stay as recorded. `flat_field.json` names those channels, with the illumination
 profile each was corrected with, and the reason for every channel left as
 recorded. The reference file itself is not kept. See
 [Flat-field correction](videos-and-channels.md#flat-field-correction-uneven-illumination).

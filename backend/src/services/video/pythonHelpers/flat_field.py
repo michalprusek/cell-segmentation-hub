@@ -48,8 +48,7 @@ upload). Every plane of a corrected channel becomes::
 scale (:attr:`FlatFieldProfile.level`). The stored frames hold that picture, so
 the editor, the segmentation, the kymographs and the measurements all see the
 same one, and nothing downstream divides by F again. The uploaded original is
-kept as the camera wrote it; the metrics endpoint, which reads it, puts its
-planes through the same class first. Dividing ``I`` itself by F would scale the
+kept as the camera wrote it. Dividing ``I`` itself by F would scale the
 offset too and turn the flat dark level into the inverse of F.
 
 **Automated Assays: the background-subtracted readouts.** That run keeps no
@@ -283,9 +282,12 @@ class FlatFieldProfile:
         2026-12-28 on two production sessions, one position at a time (16
         each), centre minus corner of the background: raw +2.6 and +2.7
         counts, corrected around the offset +0.44 and +0.34, around the
-        pedestal +0.10 and +0.19. A locally background-subtracted signal does
-        not depend on it: an error d of the level adds ``d * (1 - 1/F)``, which
-        is the same under a filament and in the ring beside it.
+        pedestal +0.10 and +0.19. A locally background-subtracted signal hardly
+        depends on it: an error d of the level adds ``d * (1 - 1/F)``, and F is
+        nearly the same under a filament and in the ring beside it. On the F of
+        one of those sessions (1500 x 1500 px, 271 random filaments of 30-250
+        px, band 5) one count of d moves the signal by at most 0.011 counts,
+        before the picture is rounded to whole counts.
         """
         return self.offset if self.pedestal is None else self.pedestal
 
@@ -678,14 +680,22 @@ def saturated_fraction(plane: np.ndarray, ceiling: Optional[float] = None) -> fl
 MOVIE_CLIP_SIGMA = 3.0
 
 
+def never_exposed(plane: np.ndarray) -> bool:
+    """A timepoint the microscope never imaged: a constant fill, whatever its
+    level. Exact zeros do not count: drift correction shifts such a plane too,
+    and its border is then zero around the constant rest."""
+    seen = plane[plane != 0]
+    return seen.size == 0 or seen.min() == seen.max()
+
+
 def movie_block(plane: np.ndarray) -> Optional[np.ndarray]:
     """One raw movie plane, block-averaged like a reference field.
 
     A block that holds an exact zero (a registered frame's zero-filled border)
-    is NaN; a constant plane (an un-acquired timepoint's fill) gives None.
+    is NaN; an un-acquired timepoint (:func:`never_exposed`) gives None.
     """
     a = np.asarray(plane, dtype=np.float64)
-    if a.ndim != 2 or a.size == 0 or a.min() == a.max():
+    if a.ndim != 2 or never_exposed(a):
         return None
     b = block_mean(a)
     b[block_mean((a == 0).astype(np.float64)) > 0] = np.nan
@@ -1148,17 +1158,15 @@ class PictureCorrection:
     """Corrects whole camera planes of one channel: ``L + (I - L) / F``.
 
     The ONE definition of a corrected picture. The upload helper writes the
-    stored frames with it and the ML metrics endpoint puts the raw original's
-    planes through it, so an exported intensity is the intensity of the
-    displayed frame, to the grey level.
+    stored frames with it, once; everything downstream reads those frames.
 
     Returns uint16, rounded, whatever integer type came in: an 8-bit movie's
     corner can exceed 255 once corrected. A value past 65535 is cut there.
 
     What is not a measurement stays as it is: a pixel that is exactly 0 (the
     fill of a registered or drift-corrected frame's border; a real pixel
-    carries the camera offset) and a constant plane (a timepoint the
-    microscope never imaged, see ``plane_coverage.is_blank_plane``).
+    carries the camera offset) and a timepoint the microscope never imaged
+    (:func:`never_exposed`).
     """
 
     #: Inverse fields kept, by shift. A drifting stack walks through its
@@ -1188,10 +1196,9 @@ class PictureCorrection:
             raise FlatFieldError("bad_profile",
                                  f"cannot correct a {a.dtype} plane of shape {a.shape}")
         self.profile.check_frame(*a.shape)
-        fill = a == 0
-        seen = a[~fill]
-        if seen.size == 0 or seen.min() == seen.max():
+        if never_exposed(a):
             return a.astype(np.uint16)
+        fill = a == 0
         out = a.astype(np.float32)
         out -= self._level
         out *= self._inverse_at(int(dy), int(dx))

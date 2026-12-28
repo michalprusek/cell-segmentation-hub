@@ -45,7 +45,7 @@ import { extractVideoSafe } from './video/videoExtractor';
 import { isFfmpegFormat } from './video/ffmpegExtractor';
 import {
   EXIT_DRIFT_REWRITE_FAILED,
-  EXIT_FLAT_FIELD_REWRITE_FAILED,
+  EXIT_FLAT_FIELD_NOTHING_WRITTEN,
   buildFlatFieldInContainers,
   correctDriftInContainer,
 } from './video/pythonExtractor';
@@ -110,9 +110,9 @@ export interface FlatFieldReferenceFile {
 /**
  * Correct the upload's stored frames for uneven illumination, from the user's
  * solution references. Everything that reads those frames (the editor, the
- * segmentation, thumbnails, kymographs) sees the corrected picture; the
- * original stays as uploaded and the metrics export puts it through the same
- * correction (`flat_field.json`).
+ * segmentation, thumbnails, kymographs, the metrics export) sees the corrected
+ * picture; the original stays as uploaded. `flat_field.json` says which
+ * channels were corrected and with what.
  *
  * Only fluorescent channels backed by the original volume are offered to the
  * helper: an IRM channel is not illuminated by the TIRF laser and is never
@@ -122,9 +122,9 @@ export interface FlatFieldReferenceFile {
  *
  * Non-fatal while no frame has changed: a reference that does not match or
  * cannot be read leaves the frames as recorded, and the outcome says which
- * channels and why. FATAL once the rewrite has begun (exit 4, or a helper
- * killed before it could say), like `correctDriftForContainer` and for the
- * same reason: a stack corrected in part looks fine and measures wrong.
+ * channels and why. FATAL unless the helper itself says so (exit 3): a crash,
+ * a kill or an answer that cannot be read may come after the rewrite began,
+ * and a stack corrected in part looks fine and measures wrong.
  */
 async function buildFlatFieldForUpload(
   containerDirs: string[],
@@ -158,14 +158,11 @@ async function buildFlatFieldForUpload(
     return { channels: result.channels };
   } catch (err) {
     const failure = err as HelperExitError;
-    if (
-      failure?.exitCode === EXIT_FLAT_FIELD_REWRITE_FAILED ||
-      failure?.signal !== undefined
-    ) {
+    if (failure?.exitCode !== EXIT_FLAT_FIELD_NOTHING_WRITTEN) {
       logger.error(
-        'Flat-field correction failed at a point where frames may already ' +
-          'have been rewritten: some would be corrected and others not. ' +
-          'Rolling the upload back.',
+        'Flat-field correction failed and frames may already have been ' +
+          'rewritten: some would be corrected and others not. Rolling the ' +
+          'upload back.',
         err instanceof Error ? err : new Error(String(err)),
         'VideoUploadService',
         { containers: containerDirs.length }
