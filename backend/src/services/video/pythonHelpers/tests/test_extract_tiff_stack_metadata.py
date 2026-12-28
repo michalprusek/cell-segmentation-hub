@@ -374,14 +374,17 @@ def test_resolve_channel_names_no_metadata():
     ('<Channel ID="C:0" Name="IRM"/><Channel ID="C:1" Name="TIRF &amp; 488"><X/></Channel>',
      ["IRM", "TIRF & 488"]),
     ('<ome:Channel Name="IRM"/><ome:Channel Name="TIRF 488"/>', ["IRM", "TIRF 488"]),
-    ('<Channel Name="IRM"/><Channel ID="C:1"/>', [None, None]),
+    ("<Channel Name = 'IRM'/><Channel Name='TIRF 488'/>", ["IRM", "TIRF 488"]),
+    ('<Channel Name="IRM"/><Channel ID="C:1"/>', ["IRM", None]),
+    ('<Channel/><Channel Name=""/>', [None, None]),
+    ('<Channel Name="IRM"/><Channel Name="TIRF 488"', [None, None]),
     ('<Channel Name="A"/><Channel Name="A"/>', [None, None]),
     ('<Channel Name="scan 1.tif"/><Channel Name="scan 2.tif"/>', [None, None]),
     ('<Channel Name="IRM"/>', [None, None]),
 ])
 def test_resolve_channel_names_from_ome(channels, expected):
     """Review of PR #754: an OME file's IRM reached the app as "Channel 1"."""
-    ome = (f'<OME><Image><Pixels SizeC="2">{channels}</Pixels></Image>'
+    ome = (f'<OME xmlns:ome="http://ome"><Image><Pixels SizeC="2">{channels}</Pixels></Image>'
            '<Image><Pixels><Channel Name="other"/></Pixels></Image></OME>')
     assert _resolve_channel_names(_tf(ome=ome), 2) == expected
 
@@ -394,6 +397,17 @@ def test_an_ome_irm_movie_keeps_its_name_through_the_reader(tmp_path):
     tifffile.imwrite(str(path), np.zeros((2, 16, 24), np.uint8), ome=True,
                      metadata={"axes": "TYX", "Channel": {"Name": "IRM"}})
     assert _load_and_resolve(path)[1]["channels"][0]["name"] == "IRM"
+
+
+def test_a_channel_without_a_name_does_not_cost_the_irm_its_own(tmp_path):
+    tifffile = pytest.importorskip("tifffile")
+    from extract_tiff_stack import _load_and_resolve
+
+    path = tmp_path / "movie.ome.tif"
+    tifffile.imwrite(str(path), np.zeros((2, 2, 16, 24), np.uint8), ome=True,
+                     metadata={"axes": "TCYX", "Channel": {"Name": ["IRM", ""]}})
+    channels = _load_and_resolve(path)[1]["channels"]
+    assert [c["displayName"] for c in channels] == ["IRM", "Channel 2"]
 
 
 def test_labels_one_file_name_apart_do_not_share_a_picture(tmp_path):

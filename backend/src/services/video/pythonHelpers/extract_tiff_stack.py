@@ -19,11 +19,11 @@ Stdout protocol:
 from __future__ import annotations
 
 import hashlib
-import html
 import json
 import re
 import sys
 from pathlib import Path
+from xml.etree import ElementTree
 
 import numpy as np
 
@@ -273,18 +273,24 @@ def _strip_bioformats_scaffold(
     return [f"c{idx}" for idx in indices]
 
 
-def _ome_channel_names(tf, count: int) -> list[str] | None:
-    """The ``<Channel Name>`` of the file's first OME image, or None unless
-    every one of its ``count`` channels has a name of its own."""
+def _ome_channel_names(tf, count: int) -> list[str | None] | None:
+    """The ``<Channel Name>`` of the file's first OME image, None for a channel
+    without one: that two of three are named says which of them is the IRM.
+    None unless the image has ``count`` channels and the names differ."""
     ome = getattr(tf, "ome_metadata", None)
     if not isinstance(ome, str):
         return None
-    tags = re.findall(r"<(?:\w+:)?Channel\b[^>]*>", ome.split("Pixels>", 1)[0])
-    names = [re.search(r'\bName="([^"]*)"', t) for t in tags]
-    labels = [html.unescape(m.group(1)).strip() for m in names if m]
-    if len(tags) != count or len(labels) != count or not all(labels):
+    try:
+        pixels = ElementTree.fromstring(ome).find(".//{*}Pixels")
+    except ElementTree.ParseError:
         return None
-    return labels if _all_distinct(labels) else None
+    channels = [] if pixels is None else pixels.findall("{*}Channel")
+    labels = [(c.get("Name") or "").strip() or None for c in channels]
+    return labels if len(labels) == count and _all_distinct(_named(labels)) else None
+
+
+def _named(labels: list[str | None]) -> list[str | None]:
+    return [n for n in labels if n]
 
 
 def _resolve_channel_names(
@@ -301,9 +307,10 @@ def _resolve_channel_names(
          bare index (``"c1"``/``"c2"``/…) so a shared source filename in
          the tail never leaks into the stored name.
       4. Genuinely distinct per-slice ``Labels`` used verbatim.
-      5. OME-XML ``<Channel Name>``. Without it an OME file's IRM channel
-         reached the app as ``"Channel 1"``: typed fluorescent, and open to
-         the illumination correction (review of PR #754).
+      5. OME-XML ``<Channel Name>``, also when only some channels have one.
+         Without it an OME file's IRM channel reached the app as ``"Channel
+         1"``: typed fluorescent, and open to the illumination correction
+         (review of PR #754).
     When none yields ``count`` distinct names (e.g. an ImageJ-registered
     stack whose only label is the source filename, repeated per channel)
     we return all-``None`` so the caller falls back to ``"Channel N"`` —
@@ -325,11 +332,11 @@ def _resolve_channel_names(
         if isinstance(meta, dict):
             info = meta.get("Info") or meta.get("info") or ""
 
-        def accept(names: list[str] | None) -> list[str] | None:
+        def accept(names: list[str | None] | None) -> list[str | None] | None:
             """A candidate set, unless any of it is a file name."""
             if not names:
                 return None
-            if any(_looks_like_filename(n, source_stem) for n in names):
+            if any(_looks_like_filename(n, source_stem) for n in _named(names)):
                 return None
             return names
 
@@ -938,14 +945,15 @@ def _load_and_resolve(src: Path) -> tuple[np.ndarray, dict]:
         )
 
     # If `_C_for_meta` was guessed before C was known, align it now.
-    if len(raw_channel_labels) != C:
-        raw_channel_labels = (raw_channel_labels + [None] * C)[:C]
+    if len(raw_channel_labels) < C:
+        raw_channel_labels = [None] * C
+    raw_channel_labels = raw_channel_labels[:C]
 
     # Final safety net: guarantee the channels are DISTINGUISHABLE. If the
     # resolver couldn't produce distinct names (collision after realignment,
     # or a degenerate source), drop to all-``None`` so every channel gets a
     # unique ``"Channel N"`` below — never two identical names.
-    if not _all_distinct(raw_channel_labels):
+    if not _all_distinct(_named(raw_channel_labels)):
         raw_channel_labels = [None] * C
 
     # Two parallel names per channel:
