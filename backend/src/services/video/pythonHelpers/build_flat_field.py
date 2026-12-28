@@ -305,7 +305,7 @@ class Setup:
     #: (2026-12-28: 232, 370, 138 columns found, 233, 370, 137 recorded).
     region: Optional[tuple[int, int, int, int]] = None
     #: Pixels of :attr:`region` along each side of one pixel of the frame.
-    binning: int = 1
+    binning: tuple[int, int] = (1, 1)
     um_per_px: Optional[float] = None
     #: Binning (x, y), flips and rotation, each None when not recorded.
     readout: tuple = (None,) * 5
@@ -332,9 +332,9 @@ class Setup:
     def _window(self, ref: "Setup") -> Optional[tuple[slice, slice]]:
         (x0, y0, x1, y1), (a0, b0, a1, b1) = self.region, ref.region  # type: ignore[misc]
         if a0 <= x0 and b0 <= y0 and x1 <= a1 and y1 <= b1:
-            n = self.binning
-            top, left = (y0 - b0) // n, (x0 - a0) // n
-            return np.s_[top:top + (y1 - y0) // n, left:left + (x1 - x0) // n]
+            nx, ny = self.binning
+            top, left = (y0 - b0) // ny, (x0 - a0) // nx
+            return np.s_[top:top + (y1 - y0) // ny, left:left + (x1 - x0) // nx]
         return None
 
     def window(self, ref: "Setup") -> Optional[tuple[slice, slice]]:
@@ -660,11 +660,14 @@ def nd2_setups(f, count: int) -> list[Setup]:
         if (x0, y0, x1, y1) == (0, 0, 0, 0):  # the whole sensor
             pixels = formats[0]["Desc"]["SensorPixels"]
             x1, y1 = int(pixels["i0000000000"]), int(pixels["i0000000001"])
-        # Every pixel of a binned frame is n x n of the region's.
-        n = (x1 - x0) // size[0]
-        if n < 1 or (x1 - x0, y1 - y0) != (n * size[0], n * size[1]):
+        # Every pixel of a binned frame is nx x ny of the region's.
+        nx, ny = binning((x0, y0, x1, y1))
+        if min(nx, ny) < 1 or (x1 - x0, y1 - y0) != (nx * size[0], ny * size[1]):
             return None
         return x0, y0, x1, y1
+
+    def binning(on: tuple[int, int, int, int]) -> tuple[int, int]:
+        return (on[2] - on[0]) // size[0], (on[3] - on[1]) // size[1]
 
     def readout(camera: dict) -> tuple:
         def of(block: str, key: str):
@@ -684,7 +687,7 @@ def nd2_setups(f, count: int) -> list[Setup]:
         angle = _TIRF_ANGLE.search(part)
         on = _optional(lambda: region(camera))
         out.append(Setup(camera=name if isinstance(name, str) and name else None,
-                         region=on, binning=(on[2] - on[0]) // size[0] if on else 1,
+                         region=on, binning=binning(on) if on else (1, 1),
                          um_per_px=pixel_size, readout=readout(camera),
                          tirf_angle=float(angle.group(1)) if angle else None))
     return out
@@ -702,8 +705,8 @@ def _cuts(movie: list[Setup], ref: Setup) -> dict[tuple, tuple[slice, slice]]:
     a region around the movie's) shows the illumination of the movie's pixels
     too. One cut per region: which channel the reference is for is known only
     once they are matched, and channels of one movie can differ."""
-    windows = {m.region: m.window(ref) for m in movie if m.region != ref.region}
-    return {region: w for region, w in windows.items() if w is not None}  # type: ignore[misc]
+    windows = [(m.region, m.window(ref)) for m in movie if m.region != ref.region]
+    return {region: w for region, w in windows if w is not None}  # type: ignore[misc]
 
 
 def _read_nd2(path: Path, file_label: str, movie: list[Setup]) -> list[RefChannel]:
@@ -1074,6 +1077,26 @@ def match_reference(channel: dict, candidates: list[RefChannel],
            "(e.g. 488 InSol)" if unnamed else ""))
 
 
+def _drift_applied(container: Path) -> dict[str, list[int]]:
+    """Frame -> ``[dy, dx]`` drift correction moved it by; empty when it did
+    not run (``drift.json``, written before the frames' shifts are composed)."""
+    try:
+        return json.loads((container / "drift.json").read_text())["applied"]
+    except FileNotFoundError:
+        return {}
+
+
+def _box_left(size: tuple[int, int], *steps: tuple[int, int]) -> tuple[int, int, int, int]:
+    """``(y0, y1, x0, x1)`` of the camera's picture in a frame of ``size``
+    (height, width) moved by ``steps``, one after the other. The sum does not
+    say it: two shifts that cancel out have both cut the picture."""
+    box = [0, size[0], 0, size[1]]
+    for step in steps:
+        for i, by in ((0, step[0]), (2, step[1])):
+            box[i], box[i + 1] = max(0, box[i] + by), min(size[i // 2], box[i + 1] + by)
+    return tuple(box)  # type: ignore[return-value]
+
+
 def _stored_frames(container: Path, channel: str) -> list[tuple[Path, int, int]]:
     """Every stored frame of ``channel`` with the shift ``(dy, dx)`` it carries.
 
@@ -1222,15 +1245,17 @@ def correct_frames(containers: list[Path],
     jobs = []
     for name, profile in profiles.items():
         correction = flat_field.PictureCorrection(profile)
-        jobs += [(correction, moved, *f) for c in containers
-                 for moved in [(c / "registration.json").exists()]
+        jobs += [(correction, drift.get(str(int(f[0].parent.name)), (0, 0)), *f)
+                 for c in containers for drift in [_drift_applied(c)]
                  for f in _stored_frames(c, name)]
 
     def one(job) -> None:
-        correction, moved, path, dy, dx = job
+        correction, drift, path, dy, dx = job
         with Image.open(path) as im:
             plane = np.asarray(im)
-        save_frame_png(correction(plane, dy=dy, dx=dx, shifted=moved), path)
+        # The recorded shift is registration + drift.
+        box = _box_left(plane.shape[:2], (dy - drift[0], dx - drift[1]), drift)
+        save_frame_png(correction(plane, dy=dy, dx=dx, box=box), path)
 
     # Threads: Pillow releases the GIL while it encodes, the bulk of the work.
     with ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 2)) as pool:

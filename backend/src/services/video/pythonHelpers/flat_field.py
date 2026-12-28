@@ -692,10 +692,12 @@ def acquired_box(plane: np.ndarray) -> tuple[int, int, int, int]:
     return int(ys[0]), int(ys[-1]) + 1, int(xs[0]), int(xs[-1]) + 1
 
 
-def never_exposed(plane: np.ndarray) -> bool:
+def never_exposed(plane: np.ndarray,
+                  box: Optional[tuple[int, int, int, int]] = None) -> bool:
     """A timepoint the microscope never imaged: a constant fill, whatever its
-    level, inside the zero border drift correction may have given it."""
-    y0, y1, x0, x1 = acquired_box(plane)
+    level, inside the zero border drift correction may have given it. ``box``:
+    what lies inside that border (default :func:`acquired_box`)."""
+    y0, y1, x0, x1 = acquired_box(plane) if box is None else box
     seen = plane[y0:y1, x0:x1]
     return seen.size == 0 or seen.min() == seen.max()
 
@@ -1228,6 +1230,13 @@ def build_profile(fields: Iterable[np.ndarray], *, offset: float,
 # ---------------------------------------------------------------------------
 
 
+#: A camera with an offset of at least this many counts never reads a whole row
+#: as 0: zeros at the edge of its frames are fill, also when no shift of ours
+#: left them. 11 of 1392 production movies came registered already, with 1-7
+#: such rows or columns beside pixels of 90 counts and more (2026-12-29).
+FILL_OFFSET = 10.0
+
+
 class PictureCorrection:
     """Corrects whole camera planes of one channel: ``L + (I - L) / F``.
 
@@ -1238,7 +1247,7 @@ class PictureCorrection:
     corner can exceed 255 once corrected. A value past 65535 is cut there.
 
     What is not a measurement stays as it is: the zero border of a registered
-    or drift-corrected frame (:func:`acquired_box`) and a timepoint the
+    or drift-corrected frame and a timepoint the
     microscope never imaged (:func:`never_exposed`). A measured pixel is never
     written as 0, so a 0 at the edge of a corrected frame is always the border.
     """
@@ -1263,19 +1272,22 @@ class PictureCorrection:
         return inv
 
     def __call__(self, plane: np.ndarray, *, dy: int = 0, dx: int = 0,
-                 shifted: bool = True) -> np.ndarray:
+                 box: Optional[tuple[int, int, int, int]] = None) -> np.ndarray:
         """The corrected plane. ``(dy, dx)``: the stored frame's shift
-        (:meth:`FlatFieldProfile.evaluate`). ``shifted``: whether registration
-        or drift correction has moved the container's frames at all; without
-        it, zero rows and columns at the edge are what the camera read."""
+        (:meth:`FlatFieldProfile.evaluate`). ``box``: the ``(y0, y1, x0, x1)``
+        that shift left of the camera's picture, for a camera that can read 0;
+        above :data:`FILL_OFFSET`, and by default, it is read off the picture
+        (:func:`acquired_box`)."""
         a = np.asarray(plane)
         if a.ndim != 2 or not np.issubdtype(a.dtype, np.integer):
             raise FlatFieldError("bad_profile",
                                  f"cannot correct a {a.dtype} plane of shape {a.shape}")
         self.profile.check_frame(*a.shape)
-        if never_exposed(a):
+        if box is None or self.profile.offset >= FILL_OFFSET:
+            box = acquired_box(a)
+        y0, y1, x0, x1 = box
+        if never_exposed(a, box):
             return a.astype(np.uint16)
-        y0, y1, x0, x1 = acquired_box(a) if shifted else (0, a.shape[0], 0, a.shape[1])
         out = a.astype(np.float32)
         out -= self._level
         out *= self._inverse_at(int(dy), int(dx))

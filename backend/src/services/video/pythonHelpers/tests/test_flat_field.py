@@ -673,6 +673,16 @@ def test_a_plane_that_was_never_acquired_stays_as_it_is():
         np.testing.assert_array_equal(correct(plane, dy=5), plane)
 
 
+def test_a_black_edge_inside_the_box_was_exposed():
+    """Cut off, the black columns leave a constant picture."""
+    plane = np.full((H, W), 200, np.uint16)
+    plane[:, -12:] = 0
+    correct = ff.PictureCorrection(_profile(poly_flat(), offset=2.0, pedestal=None))
+    np.testing.assert_array_equal(correct(plane), plane)
+    assert correct(plane, box=(0, H, 0, W)).min() >= 1
+    np.testing.assert_array_equal(correct(plane, box=(0, H, 0, W - 12)), plane)
+
+
 def test_a_measured_pixel_is_never_written_as_the_border():
     """0 in a stored frame means "no camera pixel here" to every reader. An
     8-bit movie without much offset reaches it by correction (1 -> below 0)."""

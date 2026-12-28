@@ -1495,6 +1495,22 @@ def test_a_binned_reference_is_of_the_same_part_of_the_sensor(
     assert out.get("reason") == (None if applied else "otherSetup")
 
 
+def test_a_reference_binned_along_one_side_only_is_cut_there():
+    movie = bff.Setup(region=(40, 30, 40 + 2 * W, 30 + H), binning=(2, 1))
+    whole = bff.Setup(region=(0, 0, 4 * W, 2 * H), binning=(2, 1))
+    assert movie.window(whole) == np.s_[30:30 + H, 20:20 + W]
+    beside = bff.Setup(region=(4 * W, 0, 6 * W, H), binning=(2, 1))
+    assert "does not cover" in movie.conflict(beside)
+
+
+def test_a_second_camera_with_the_same_coordinates_does_not_cost_the_cut():
+    """Regions are coordinates on one camera; two cameras can crop alike."""
+    ref = bff.Setup(camera="A", region=AROUND)
+    movie = [bff.Setup(camera=name, region=MOVIE) for name in ("A", "B")]
+    assert bff._cuts(movie, ref) == bff._cuts(movie[::-1], ref) == {
+        MOVIE: movie[0].window(ref)}
+
+
 def test_a_binned_reference_of_a_larger_region_is_cut_in_its_own_pixels(tmp_path, fake_nd2):
     whole = true_f(2 * H, 2 * W, cy=0.4, cx=0.6)
     y, x = 30, 42
@@ -1507,19 +1523,54 @@ def test_a_binned_reference_of_a_larger_region_is_cut_in_its_own_pixels(tmp_path
     assert np.abs(got - f).max() < 0.01
 
 
-def test_a_black_edge_of_a_movie_nothing_shifted_is_measured(tmp_path):
-    """A stored 0 stands for "no camera pixel" only where a shift can have left
-    it. An 8-bit movie can read 0 at its edge, and that is a measurement."""
+#: Registration and drift of a frame, and how much of the camera's picture they
+#: leave: rows from the top and the bottom, columns from the left and the right.
+STEPS = {
+    "no sidecar": (None, None, (0, 0, 0, 0)),
+    "registered, not moved": ((0, 0), None, (0, 0, 0, 0)),
+    "registered": ((6, -8), None, (6, 0, 0, 8)),
+    "drift alone": ((0, 0), (-3, 4), (0, 3, 4, 0)),
+    "they add up": ((5, -7), (2, -4), (7, 0, 0, 11)),
+    "they cancel out": ((5, -7), (-5, 7), (0, 5, 7, 0)),
+    "drift takes back a part": ((5, -7), (-2, 3), (3, 2, 3, 4)),
+}
+
+
+@pytest.mark.parametrize("offset,recorded", [(3.0, True), (109.0, False)])
+@pytest.mark.parametrize("registration,drift,lost", STEPS.values(), ids=STEPS)
+def test_a_black_edge_no_shift_left_is_measured_if_the_camera_can_read_0(
+        tmp_path, monkeypatch, registration, drift, lost, offset, recorded):
+    """Without a camera offset it is a picture of the dark. With one it is fill:
+    the movie was registered before it was uploaded."""
+    from channel_registration import shift_frame, write_registration_sidecar
+
+    monkeypatch.setitem(globals(), "D", offset)
     c = make_container(tmp_path, "c", {"TIRF_488": true_f()})
+    steps = [registration or (0, 0), drift or (0, 0)]
     for p in c.rglob("TIRF_488.png"):
         a = _png(c, int(p.parent.name)).copy()
-        a[:, -10:] = 0
+        a[:, -10:] = a[:12] = 0
+        for step in steps:
+            a = shift_frame(a, *step)
         save_frame_png(a, p)
+    if registration:
+        write_registration_sidecar(c, ["TIRF_488"], {
+            int(d.name): [[sum(s) for s in zip(*steps)]] for d in (c / "frames").iterdir()})
+    if drift:
+        (c / "drift.json").write_text(json.dumps(
+            {"applied": {str(int(d.name)): list(drift) for d in (c / "frames").iterdir()}}))
+    before = _png(c, 0)
     ref = write_tiff_reference(tmp_path / "r.tif", true_f())
     [out] = build([c], [{"name": "TIRF_488"}],
                   [{"path": str(ref), "name": "InSol 488.tif"}])["channels"]
     assert out["applied"] is True
-    assert (_png(c, 0) > 0).all()
+    top, bottom, left, right = lost
+    if not recorded:
+        np.testing.assert_array_equal(_png(c, 0) > 0, before > 0)
+        return
+    kept = np.zeros((H, W), bool)
+    kept[top:H - bottom, left:W - right] = True
+    np.testing.assert_array_equal(_png(c, 0) > 0, kept)
 
 
 def test_the_whole_sensor_is_recorded_as_no_region():
@@ -1530,7 +1581,10 @@ def test_the_whole_sensor_is_recorded_as_no_region():
     # A binned frame has fewer pixels than its region.
     f.sizes = {**f.sizes, "Y": 1024, "X": 1024}
     [setup] = bff.nd2_setups(f, 1)
-    assert (setup.region, setup.binning) == ((0, 0, 2048, 2048), 2)
+    assert (setup.region, setup.binning) == ((0, 0, 2048, 2048), (2, 2))
+    f.sizes = {**f.sizes, "Y": 2048, "X": 1024}
+    [setup] = bff.nd2_setups(f, 1)
+    assert (setup.region, setup.binning) == ((0, 0, 2048, 2048), (2, 1))
     f.sizes = {**f.sizes, "Y": 1000, "X": 1024}
     assert bff.nd2_setups(f, 1)[0].region is None
 

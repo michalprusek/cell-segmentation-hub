@@ -20,6 +20,7 @@ needs a GPU to be collected.
 """
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -101,6 +102,8 @@ def _upload(root, monkeypatch, channels=("A",), shifts=SHIFTS, dtype=np.uint16):
             save_frame_png(shift_frame(shift_frame(vol[t, c], *reg), *drift),
                            root / "frames" / f"{t:04d}" / f"{name}.png")
     write_registration_sidecar(root, ["IRM", *channels], offsets)
+    (root / "drift.json").write_text(json.dumps(
+        {"applied": {str(t): list(drift) for t, (_, drift) in enumerate(shifts)}}))
     path = root / "original.tif"
     tifffile.imwrite(str(path), vol, metadata={"axes": "TCYX"})
     monkeypatch.setattr(mt, "_UPLOAD_ROOT", root.resolve())
