@@ -143,7 +143,7 @@ export time.
     frames/<NNNN>/<channel>.png        one PNG per frame per channel
     frames/<NNNN>/<channel>.p<R>.webp  playback proxy (generated lazily)
     registration.json                  only if channel registration was used
-    flat_field.json                    only if the illumination correction was asked for
+    flat_field.json                    only if a channel was corrected for uneven illumination
 ```
 
 When the upload asked to correct uneven illumination, the frame PNGs of the

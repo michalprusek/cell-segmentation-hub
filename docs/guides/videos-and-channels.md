@@ -307,16 +307,18 @@ this fall-off.
 The movie cannot correct itself. A raw TIRF frame is about 90 % camera offset
 (a median around 114 counts over an offset around 109), so it **looks flat**
 even when the illumination is not: the fall-off lives in the few counts above
-the offset. A uniform fluorescent solution, imaged with the same objective,
-laser and settings, shows the illumination directly. Its shape correlated 0.95
-to 0.97 with the TIRF fall-off and changed by about 1.3 % between sessions.
+the offset. A uniform fluorescent solution, imaged the same way (see *How to
+record the reference* below), shows the illumination directly. Its shape
+correlated 0.95 to 0.97 with the TIRF fall-off and changed by about 1.3 %
+between sessions.
 
 ### How to use it
 
 1. Drop an `.nd2` or `.tif` into the project, answer the registration question,
    then choose **"Yes, correct the images"**. (**"No, upload as recorded"**
-   stores the frames as they are. An `.mp4`, an `.avi` or a single-page `.tif`
-   is not asked about.)
+   stores the frames as they are. A drop of only `.mp4`, `.avi` or still images
+   is not asked about; a single-page `.tif` counts as a still image up to
+   20 MB and as a one-frame video above.)
 2. Choose **one solution image per fluorescent channel**, as `.nd2` or `.tif`
    (at most 8 files, each under 1 GB; a larger one is stopped while it
    uploads). Several fields of one solution in one file are better than one:
@@ -328,6 +330,26 @@ to 0.97 with the TIRF fall-off and changed by about 1.3 % between sessions.
 
 The answer cannot be changed later: to have the video the other way, upload it
 again.
+
+### How to record the reference
+
+The correction divides the movie by the reference pixel by pixel, so the light
+must fall on both the same way. Record the solution with the **same objective,
+laser, TIRF angle and magnification**, focused on the glass, bright (see *Too
+dim* below) but not saturated, in several fields. The part of the camera chip
+must be the movie's **or a larger one**: a reference of the whole chip is cut to
+the movie's part, so one of them serves every crop.
+
+Where both files are `.nd2`, the recorded settings are compared. Another camera,
+binning, flip, rotation or magnification (more than 5 % in µm per pixel), or a
+part of the chip that does not cover the movie's, refuses the reference
+(`otherSetup`): two movies of one day and one size had been recorded on parts of
+the chip 233 px apart. Another TIRF angle is used with an amber note: Assays
+records its solution in epi illumination (angle 0) and its sample in TIRF, and
+how much of a profile that changes is not settled. A `.tif` records none of
+this, so nothing is compared and only the frame sizes must be equal.
+
+### How a reference is matched to a channel
 
 Each fluorescent channel of the movie is matched to **one** reference channel.
 A channel's laser line is the excitation an `.nd2` file stores for it, for
@@ -388,7 +410,8 @@ surface F with mean 1 over the frame. The camera offset D is estimated from the
 movie's own frames of that channel (the darkest 0.1 % of their 4×4 block means;
 over single pixels the noise would put it about 12 counts low), never from the
 reference, whose darkest pixels are offset plus signal. The profile is stored in
-`flat_field.json` next to the original; the reference file itself is not kept.
+`flat_field.json` next to the original (no such file when no channel was
+corrected); the reference file itself is not kept.
 A multi-position ND2 gets one profile for all its positions (one camera, one
 illumination).
 
@@ -407,7 +430,7 @@ The fit is refused rather than trusted when the reference cannot carry it:
   dimmest point (a background lifts the darkest blocks above D) and 3.09 times
   the noise of the movie's 4×4 block means (noise pulls their 0.1 % floor below
   D, by up to that much). On the production camera the noise term is about 4
-  counts and never decides; on a camera with 16 counts of pixel noise it is
+  counts and seldom decides; on a camera with 16 counts of pixel noise it is
   about 12, and a reference that would otherwise pass with F 2.5 % off is
   refused. Dimmer
   fields are left out first; the reference is refused only when none is left.
@@ -436,13 +459,15 @@ reason (no reference matches it, more than one does and a single solution
 image of its line should be uploaded, the only one is of
 another laser line, the movie records the channel on the IRM light path, a
 channel name and the laser line its file stores disagree, the reference could
-not be read, has another frame size,
-holds no raw camera counts, is too dim for its offset, is not smooth, is
-saturated, was recorded with another camera setting, or gives no usable
-profile). An ND2 reference recorded **more than 12 hours** before or after the
-movie is used, with an amber note: the lamp, the alignment or the objective may
-have changed in between. A card with such a warning stays open until you close
-it. A file with nothing to correct (no fluorescent channel, or a photograph)
+not be read, has another frame size, was recorded with another camera or
+magnification or on another part of the chip, holds no raw camera counts, is too
+dim for its offset, is not smooth, is saturated, was recorded with another
+camera setting, or gives no usable profile). A channel can also be corrected **with an amber note**: its ND2
+reference was recorded more than 12 hours before or after the movie (the lamp,
+the alignment or the objective may have changed in between), or at another TIRF
+angle, or the movie has so little dark background that the level without light
+is uncertain (see *What is corrected* below). A card with such a warning stays
+open until you close it. A file with nothing to correct (no fluorescent channel, or a photograph)
 gets an amber line of its own.
 
 **A reference that gives no profile never fails the upload**: the movie is
@@ -466,10 +491,16 @@ still in camera counts: what the pixel would read at the field's average
 illumination. L is the offset D, refined to where the movie's background
 crosses zero illumination, within D's uncertainty: around D itself, which sits
 slightly too high, the corrected background kept 0.3-0.4 counts of its 2.6-2.7
-count fall-off on two real sessions, around L 0.1-0.2. In the signal of a
-microtubule it nearly cancels, because the band and its ring are corrected
-around the same level: one count of error in L moved the signal of the 271
-microtubules of a real frame by at most 0.011 counts.
+count fall-off on two real sessions, around L 0.1-0.2. The refinement is used
+only when the background follows F (R² of at least 0.3); in a dense or patchy
+layer it does not, and L stays D. When D itself is known to no better than 15
+counts, the card says so (`levelUncertain`): on one plate of 180 dense wells, D
+was then up to 60 counts too high, which moves the dimmest corner of a picture
+by up to 17.5 counts, and at most 11 (3.5) otherwise. In the signal of a
+microtubule the error nearly cancels, because the band and its ring are corrected
+around the same level: on a real profile, one count of error in L moved the
+signal of 271 randomly placed lines by at most 0.011 counts. (A stored frame
+holds whole counts.)
 
 | Uses the corrected pictures                          | Stays as recorded                         |
 | ---------------------------------------------------- | ----------------------------------------- |
@@ -481,8 +512,10 @@ microtubules of a real frame by at most 0.011 counts.
 The metrics export measures a corrected channel from these stored frames, at
 full depth, and every other channel from the original, so an exported intensity
 is the intensity of the displayed frame. The empty border that registration or
-drift correction leaves in a frame is not measured. **Do not divide exported numbers by an illumination profile
-again.** Every row names the profile in a provenance column
+drift correction leaves in a frame is not measured: a stored 0 is that border,
+and a measured pixel of a corrected frame is at least 1. A stored frame that is
+missing or cannot be read is left out and counted in a warning. **Do not divide
+exported numbers by an illumination profile again.** Every row names the profile in a provenance column
 (`flatFieldProfile`, `flat_field_profile`):
 `<reference file>:<reference channel>:<profile id>`, blank when the channel was
 not corrected.
