@@ -498,7 +498,7 @@ export default {
     },
     flatField: {
       promptTitle: 'Ungleichmäßige Ausleuchtung korrigieren?',
-      help: 'Das TIRF-Licht ist in der Mitte des Bildfelds stärker als am Rand, sodass derselbe Mikrotubulus in der Mitte heller aussieht. Wenn Sie Ja wählen, werden beim Hochladen die Bilder selbst korrigiert: Editor, Segmentierung, Kymographen und exportierte Intensitäten verwenden dann die korrigierten Bilder. Das lässt sich später nicht ausschalten; die Originaldaten bleiben wie aufgenommen erhalten. Die Korrektur braucht eine Aufnahme einer fluoreszierenden Lösung mit demselben Objektiv, Laser, TIRF-Winkel und derselben Vergrößerung, auf demselben Teil des Kamerachips wie das Video; eine .nd2-Datei darf auch einen größeren Teil abdecken. Das Video selbst taugt nicht als Referenz: Ein rohes TIRF-Bild besteht größtenteils aus dem Kamera-Offset und wirkt deshalb gleichmäßig, auch wenn die Ausleuchtung es nicht ist.',
+      help: 'Das TIRF-Licht ist in der Mitte des Bildfelds stärker als am Rand, sodass derselbe Mikrotubulus in der Mitte heller aussieht. Wenn Sie Ja wählen, werden beim Hochladen die Bilder selbst korrigiert: Editor, Segmentierung, Kymographen und exportierte Intensitäten verwenden dann die korrigierten Bilder. Das lässt sich später nicht ausschalten; die Originaldaten bleiben wie aufgenommen erhalten. Die Korrektur braucht eine Aufnahme einer fluoreszierenden Lösung mit demselben Objektiv, Laser, TIRF-Winkel und derselben Vergrößerung, auf demselben Teil des Kamerachips wie das Video oder auf einem größeren, wenn beide Dateien .nd2 sind. Das Video selbst taugt nicht als Referenz: Ein rohes TIRF-Bild besteht größtenteils aus dem Kamera-Offset und wirkt deshalb gleichmäßig, auch wenn die Ausleuchtung es nicht ist.',
       decline: 'Nein, wie aufgenommen hochladen',
       confirm: 'Ja, Bilder korrigieren',
       upload: 'Korrigieren & hochladen',
@@ -523,7 +523,7 @@ export default {
         '{{file}}: Nichts wurde auf ungleichmäßige Ausleuchtung korrigiert, die Datei enthält keinen Fluoreszenzkanal eines Videos.',
       reason: {
         noReference:
-          'keine Referenzdatei passt dazu (nennen Sie die Laserlinie im Datei- oder Kanalnamen, z. B. 488)',
+          'keine Referenzdatei passt dazu (nennen Sie die Laserlinie im Kanalnamen oder bei einer Datei mit nur einem Kanal im Dateinamen, z. B. 488)',
         ambiguous:
           'mehrere Referenzen passen dazu: laden Sie für seine Laserlinie ein einziges Bild der Lösung hoch',
         unreadable: 'die Referenzdatei konnte nicht gelesen werden',

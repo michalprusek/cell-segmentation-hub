@@ -494,7 +494,7 @@ export default {
     },
     flatField: {
       promptTitle: 'Corriger l’éclairage inégal ?',
-      help: 'La lumière TIRF est plus intense au centre du champ que sur les bords : le même microtubule paraît donc plus brillant au centre. Si vous répondez oui, ce sont les images elles-mêmes qui sont corrigées au téléversement : l’éditeur, la segmentation, les kymographes et les intensités exportées utilisent alors les images corrigées. Ce choix ne peut pas être annulé ensuite ; les données originales sont conservées telles qu’elles ont été enregistrées. La correction nécessite une image d’une solution fluorescente prise avec le même objectif, le même laser, le même angle TIRF et le même grossissement, sur la même partie du capteur de la caméra que la vidéo ; un fichier .nd2 peut aussi en couvrir une plus grande. La vidéo ne peut pas servir de référence à elle-même : une image TIRF brute est surtout constituée de l’offset de la caméra, elle paraît donc uniforme même quand l’éclairage ne l’est pas.',
+      help: 'La lumière TIRF est plus intense au centre du champ que sur les bords : le même microtubule paraît donc plus brillant au centre. Si vous répondez oui, ce sont les images elles-mêmes qui sont corrigées au téléversement : l’éditeur, la segmentation, les kymographes et les intensités exportées utilisent alors les images corrigées. Ce choix ne peut pas être annulé ensuite ; les données originales sont conservées telles qu’elles ont été enregistrées. La correction nécessite une image d’une solution fluorescente prise avec le même objectif, le même laser, le même angle TIRF et le même grossissement, sur la même partie du capteur de la caméra que la vidéo, ou sur une plus grande si les deux fichiers sont des .nd2. La vidéo ne peut pas servir de référence à elle-même : une image TIRF brute est surtout constituée de l’offset de la caméra, elle paraît donc uniforme même quand l’éclairage ne l’est pas.',
       decline: 'Non, téléverser tel quel',
       confirm: 'Oui, corriger les images',
       upload: 'Corriger et téléverser',
@@ -518,7 +518,7 @@ export default {
         '{{file}} : rien n’a été corrigé pour l’éclairage inégal, le fichier ne contient aucun canal fluorescent de vidéo.',
       reason: {
         noReference:
-          'aucun fichier de référence ne lui correspond (indiquez la raie laser dans le nom du fichier ou du canal, p. ex. 488)',
+          'aucun fichier de référence ne lui correspond (indiquez la raie laser dans le nom du canal ou, pour un fichier à un seul canal, dans celui du fichier, p. ex. 488)',
         ambiguous:
           'plusieurs références lui correspondent : chargez une seule image de solution de sa raie laser',
         unreadable: 'le fichier de référence n’a pas pu être lu',

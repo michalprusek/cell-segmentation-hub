@@ -492,7 +492,7 @@ export default {
     },
     flatField: {
       promptTitle: 'Correct uneven illumination?',
-      help: 'TIRF light is stronger in the middle of the field than at its edges, so the same microtubule looks brighter in the centre. If you say yes, the pictures themselves are corrected at upload: the editor, the segmentation, the kymographs and the exported intensities all use the corrected frames. This cannot be switched off later; the original data are kept as recorded. The correction needs an image of a fluorescent solution taken with the same objective, laser, TIRF angle and magnification, on the same part of the camera chip as the video; an .nd2 may also cover a larger part. The movie cannot be its own reference: a raw TIRF frame is mostly camera offset, so it looks flat even when the illumination is not.',
+      help: 'TIRF light is stronger in the middle of the field than at its edges, so the same microtubule looks brighter in the centre. If you say yes, the pictures themselves are corrected at upload: the editor, the segmentation, the kymographs and the exported intensities all use the corrected frames. This cannot be switched off later; the original data are kept as recorded. The correction needs an image of a fluorescent solution taken with the same objective, laser, TIRF angle and magnification, on the same part of the camera chip as the video, or on a larger one if both files are .nd2. The movie cannot be its own reference: a raw TIRF frame is mostly camera offset, so it looks flat even when the illumination is not.',
       decline: 'No, upload as recorded',
       confirm: 'Yes, correct the images',
       upload: 'Correct & upload',
@@ -515,7 +515,7 @@ export default {
         '{{file}}: nothing was corrected for uneven illumination, there is no fluorescent video channel in it.',
       reason: {
         noReference:
-          'no reference file matches it (name the laser line in its file or channel name, e.g. 488)',
+          'no reference file matches it (give its channel, or a single-channel file, a name with the laser line, e.g. 488)',
         ambiguous:
           'more than one reference matches it: upload a single solution image of its laser line',
         unreadable: 'the reference file could not be read',

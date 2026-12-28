@@ -493,7 +493,7 @@ export default {
     },
     flatField: {
       promptTitle: '¿Corregir la iluminación desigual?',
-      help: 'La luz TIRF es más intensa en el centro del campo que en los bordes, así que el mismo microtúbulo se ve más brillante en el centro. Si respondes que sí, al subir se corrigen las propias imágenes: el editor, la segmentación, los kimógrafos y las intensidades exportadas usan los fotogramas corregidos. No se puede desactivar después; los datos originales se conservan tal como se grabaron. La corrección necesita una imagen de una solución fluorescente tomada con el mismo objetivo, láser, ángulo TIRF y aumento, en la misma zona del chip de la cámara que el vídeo; un .nd2 también puede cubrir una zona mayor. El propio vídeo no sirve de referencia: un fotograma TIRF sin procesar es sobre todo offset de la cámara, por lo que parece uniforme aunque la iluminación no lo sea.',
+      help: 'La luz TIRF es más intensa en el centro del campo que en los bordes, así que el mismo microtúbulo se ve más brillante en el centro. Si respondes que sí, al subir se corrigen las propias imágenes: el editor, la segmentación, los kimógrafos y las intensidades exportadas usan los fotogramas corregidos. No se puede desactivar después; los datos originales se conservan tal como se grabaron. La corrección necesita una imagen de una solución fluorescente tomada con el mismo objetivo, láser, ángulo TIRF y aumento, en la misma zona del chip de la cámara que el vídeo, o en una mayor si ambos archivos son .nd2. El propio vídeo no sirve de referencia: un fotograma TIRF sin procesar es sobre todo offset de la cámara, por lo que parece uniforme aunque la iluminación no lo sea.',
       decline: 'No, subir tal como se grabó',
       confirm: 'Sí, corregir las imágenes',
       upload: 'Corregir y subir',
@@ -517,7 +517,7 @@ export default {
         '{{file}}: no se corrigió nada por la iluminación desigual, el archivo no tiene ningún canal fluorescente de vídeo.',
       reason: {
         noReference:
-          'ningún archivo de referencia le corresponde (indique la línea láser en el nombre del archivo o del canal, p. ej. 488)',
+          'ningún archivo de referencia le corresponde (indique la línea láser en el nombre del canal o, si el archivo tiene un solo canal, en el del archivo, p. ej. 488)',
         ambiguous:
           'le corresponde más de una referencia: suba una sola imagen de solución de su línea láser',
         unreadable: 'no se pudo leer el archivo de referencia',

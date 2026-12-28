@@ -492,7 +492,7 @@ export default {
     },
     flatField: {
       promptTitle: 'Opravit nerovnoměrné osvětlení?',
-      help: 'TIRF osvětlení je uprostřed zorného pole silnější než na okrajích, takže stejný mikrotubulus vypadá ve středu jasnější. Když zvolíte ano, opraví se při nahrání přímo snímky: editor, segmentace, kymografy i exportované intenzity pak pracují s opravenými snímky. Později to vypnout nejde; původní data zůstávají uložená tak, jak byla nasnímaná. K opravě je potřeba snímek fluorescenčního roztoku pořízený se stejným objektivem, laserem, úhlem TIRF a zvětšením, na stejné části čipu kamery jako video; soubor .nd2 může pokrývat i větší část. Samotné video jako referenci použít nejde: surový TIRF snímek je převážně offset kamery, takže vypadá rovnoměrně, i když osvětlení rovnoměrné není.',
+      help: 'TIRF osvětlení je uprostřed zorného pole silnější než na okrajích, takže stejný mikrotubulus vypadá ve středu jasnější. Když zvolíte ano, opraví se při nahrání přímo snímky: editor, segmentace, kymografy i exportované intenzity pak pracují s opravenými snímky. Později to vypnout nejde; původní data zůstávají uložená tak, jak byla nasnímaná. K opravě je potřeba snímek fluorescenčního roztoku pořízený se stejným objektivem, laserem, úhlem TIRF a zvětšením, na stejné části čipu kamery jako video, nebo na větší, pokud jsou oba soubory .nd2. Samotné video jako referenci použít nejde: surový TIRF snímek je převážně offset kamery, takže vypadá rovnoměrně, i když osvětlení rovnoměrné není.',
       decline: 'Ne, nahrát bez opravy',
       confirm: 'Ano, opravit snímky',
       upload: 'Opravit a nahrát',
@@ -516,7 +516,7 @@ export default {
         '{{file}}: na nerovnoměrné osvětlení se nic neopravilo, soubor neobsahuje fluorescenční kanál videa.',
       reason: {
         noReference:
-          'neodpovídá mu žádný referenční soubor (uveďte laserovou linku v názvu souboru nebo kanálu, např. 488)',
+          'neodpovídá mu žádný referenční soubor (uveďte laserovou linku v názvu kanálu, u jednokanálového souboru stačí v názvu souboru, např. 488)',
         ambiguous:
           'odpovídá mu víc referencí: nahrajte pro jeho laserovou linku jediný snímek roztoku',
         unreadable: 'referenční soubor nešlo přečíst',
