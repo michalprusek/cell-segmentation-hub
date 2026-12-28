@@ -980,6 +980,29 @@ describe('computeMTMetrics — ML request payload and response mapping', () => {
     expect(body.channel_names).toEqual(['ch1']);
   });
 
+  it('takes a machine name before the display name of another channel', async () => {
+    prismaMock.image.findMany.mockResolvedValueOnce([
+      {
+        ...containerRow,
+        channels: [
+          { name: 'TIRF_488', displayName: 'TIRF_488_2' },
+          { name: 'TIRF_488_2', displayName: 'TIRF_488_2' },
+        ],
+      },
+    ]);
+    axiosPostMock.mockResolvedValueOnce(mlResponse);
+
+    await computeMTMetrics(
+      [makeFrame({ segmentation: { polygons: frameSeg } })],
+      'proj-1',
+      { ...BASE_OPTIONS, channels: ['TIRF_488_2'] }
+    );
+
+    const [, body] = axiosPostMock.mock.calls[0];
+    expect(body.channel_indices).toEqual([1]);
+    expect(body.channel_names).toEqual(['TIRF_488_2']);
+  });
+
   it('detects TIFF file kind from extension', async () => {
     prismaMock.image.findMany.mockResolvedValueOnce([
       {
@@ -1535,6 +1558,23 @@ describe('computeMTMetrics — channels corrected for uneven illumination', () =
       ]);
     }
   );
+
+  it('reports every unreadable file of an added channel, whatever its coverage', async () => {
+    // Added to one frame of six: the five it was never added to are not counted
+    // by the ML, so they excuse nothing.
+    const { skipped } = await run([], {
+      over: {
+        frameCount: 6,
+        channels: container.channels.map(c =>
+          c.pngBacked ? { ...c, frameIds: ['frame-0'] } : c
+        ),
+      },
+      answer: { missing_frames: { added_561: 1 } },
+    });
+    expect(skipped).toEqual([
+      expect.stringMatching(/movie\.nd2: 1 stored frame\(s\) of channel added_561/),
+    ]);
+  });
 
   it('gives a long movie time to read its stored frames, however few are exported', async () => {
     correct('TIRF_488');

@@ -486,9 +486,10 @@ interface MLMTMetricsResponse {
   frames_processed: number;
   frame_height: number;
   frame_width: number;
-  /** Corrected channel -> how many frames of the video have no stored frame of
-   *  it. They give no rows. Optional: only an ML that was sent
-   *  `corrected_channels` answers it. */
+  /** Channel -> how many of its stored frames gave nothing, and so no rows. Of
+   *  a corrected channel every frame of the video without one counts, of an
+   *  added one only a file that cannot be read. Optional: an older ML does not
+   *  answer it. */
   missing_frames?: Record<string, number>;
 }
 
@@ -556,6 +557,19 @@ function detectFileKind(mimeType: string | null, originalPath: string): 'nd2' | 
   return null;
 }
 
+/** The channel a selection names: by machine name, else by display name. The
+ *  exact machine name goes first, because one channel's display name can be
+ *  another's machine name ("TIRF_488_2" beside a numbered "TIRF_488"). */
+function findChannel(
+  channels: VideoChannelMeta[],
+  sel: string
+): VideoChannelMeta | undefined {
+  return (
+    channels.find(c => c.name === sel) ??
+    channels.find(c => c.displayName === sel)
+  );
+}
+
 function resolveChannelIndices(
   containerChannels: VideoChannelMeta[],
   selected: string[]
@@ -564,14 +578,12 @@ function resolveChannelIndices(
   const names: string[] = [];
   const skipped: string[] = [];
   for (const sel of selected) {
-    const idx = containerChannels.findIndex(
-      c => c.name === sel || c.displayName === sel
-    );
-    if (idx >= 0) {
-      indices.push(idx);
+    const channel = findChannel(containerChannels, sel);
+    if (channel) {
+      indices.push(containerChannels.indexOf(channel));
       // Use the canonical machine name so the CSV column stays consistent
       // across renames / re-uploads with edited displayNames.
-      names.push(containerChannels[idx].name);
+      names.push(channel.name);
     } else {
       skipped.push(sel);
     }
@@ -827,23 +839,14 @@ export async function computeMTMetrics(
     // displayName — resolve both. PNG-backed channels are always appended to
     // the channels array, so volume channels keep array-index == C-axis-index
     // and resolveChannelIndices stays correct after this split.
-    const isPngChannel = (sel: string): boolean => {
-      const c = containerChannels.find(
-        cc => cc.name === sel || cc.displayName === sel
-      );
-      return !!c?.pngBacked;
-    };
+    const isPngChannel = (sel: string): boolean =>
+      !!findChannel(containerChannels, sel)?.pngBacked;
     const volumeSelected = selectedChannelNames.filter(sel => !isPngChannel(sel));
     const pngChannelNames = Array.from(
       new Set(
         selectedChannelNames
           .filter(isPngChannel)
-          .map(
-            sel =>
-              containerChannels.find(
-                cc => cc.name === sel || cc.displayName === sel
-              )!.name
-          )
+          .map(sel => findChannel(containerChannels, sel)!.name)
       )
     );
 
@@ -1076,12 +1079,15 @@ export async function computeMTMetrics(
     }
 
     // `frameIds` is the coverage left after the user removed the channel from
-    // some frames: that many are expected to be gone. Without it, none.
+    // some frames: that many of a corrected channel are expected to be gone.
+    // Without it, none.
     const frameCount = container.frameCount ?? 0;
     for (const [channel, n] of Object.entries(
       mlResponse.missing_frames ?? {}
     )) {
-      const kept = containerChannels.find(c => c.name === channel)?.frameIds;
+      const kept = corrected.includes(channel)
+        ? containerChannels.find(c => c.name === channel)?.frameIds
+        : undefined;
       const lost = n - (kept ? Math.max(0, frameCount - kept.length) : 0);
       if (lost > 0) {
         skipped.push(

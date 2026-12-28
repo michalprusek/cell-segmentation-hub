@@ -227,6 +227,20 @@ def test_a_channel_with_no_stored_frame_left_has_no_total(tmp_path, monkeypatch)
     assert [s.channel for s in resp.channel_summaries] == ["IRM"]
 
 
+@pytest.mark.parametrize("gone, there", [((1,), 1), ((0, 1), 0)])
+def test_a_damaged_frame_of_an_added_channel_is_counted(tmp_path, monkeypatch, gone, there):
+    """It has no original to fall back on. A frame the channel was never added
+    to has no file and is not a loss."""
+    path, _ = _upload(tmp_path, monkeypatch)
+    for t in gone:
+        (tmp_path / "frames" / f"{t:04d}" / "A.png").write_bytes(b"not a picture")
+    (tmp_path / "frames" / "0002" / "A.png").unlink()
+    resp = mt._mt_metrics_sync(_request(path, corrected=(), png_channels=["A"]))
+    assert resp.missing_frames == {"A": len(gone)}
+    assert {t for t, _ in _rows(resp)} == {0, 1} - set(gone)
+    assert [s.frames for s in resp.channel_summaries if s.channel == "A"] == [there] * bool(there)
+
+
 def test_a_dark_pixel_the_correction_sends_below_zero_is_still_measured(
         tmp_path, monkeypatch, profile):
     """Without a camera offset an 8-bit movie reads 1 and 0 in the dark. Written

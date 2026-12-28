@@ -350,10 +350,11 @@ class MTMetricsResponse(BaseModel):
     frames_processed: int
     frame_height: int
     frame_width: int
-    # Corrected channel -> how many of the file's frames have no readable stored
-    # frame.
-    # Those give no rows. Empty when all are there; Node knows whether the user
-    # removed the channel from them or the files are gone.
+    # Channel -> how many of its stored frames gave nothing, and so no rows.
+    # Corrected channel: every frame of the file without a readable one; Node
+    # knows whether the user removed the channel from it or the file is gone.
+    # Added channel (``png_channels``), which may cover only some frames: only
+    # the files that are there and cannot be read.
     missing_frames: Dict[str, int] = {}
 
 
@@ -970,6 +971,8 @@ def _mt_metrics_sync(req: MTMetricsRequest) -> MTMetricsResponse:
             pixel_count=pix,
             frames=covered,
         ))
+    # Stored frames that should be there and are not, or cannot be read.
+    missing: Dict[str, int] = {}
     # Whole-image totals for PNG-backed (added) channels: stream over every
     # frame that actually has a PNG (partial coverage → fewer frames). One PIL
     # open per covered frame keeps memory bounded (no full-video buffer).
@@ -983,10 +986,16 @@ def _mt_metrics_sync(req: MTMetricsRequest) -> MTMetricsResponse:
                 continue
             arr = _load_png_frame(frames_dir, t, name, H, W)
             if arr is None:
+                # An added channel may cover only some frames; a file that is
+                # there and gave nothing is a loss.
+                if (frames_dir / f"{t:04d}" / f"{name}.png").exists():
+                    missing[name] = missing.get(name, 0) + 1
                 continue
             total += float(arr.sum())
             pix += int(arr.size)
             frames_present += 1
+        if not pix and name in missing:
+            continue  # nothing could be read, and 0 would read as a measurement
         channel_summaries.append(MTChannelSummary(
             channel=name,
             total_intensity=total,
@@ -997,7 +1006,6 @@ def _mt_metrics_sync(req: MTMetricsRequest) -> MTMetricsResponse:
 
     # And for channels measured from their stored frames: over the acquired part
     # of each, since the fill of a shifted frame would pull the mean down.
-    missing: Dict[str, int] = {}
     for name in req.corrected_channels:
         total = 0.0
         pix = 0
@@ -1022,7 +1030,7 @@ def _mt_metrics_sync(req: MTMetricsRequest) -> MTMetricsResponse:
                 frames=frames_present,
             ))
     for name, n in missing.items():
-        logger.warning("mt-metrics: %d of %d stored frames of corrected channel %s are missing",
+        logger.warning("mt-metrics: %d of %d stored frames of channel %s are missing or unreadable",
                        n, T, scrub(name))
 
     rows: List[MTMetricsRow] = []
