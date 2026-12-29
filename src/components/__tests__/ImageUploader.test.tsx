@@ -8,13 +8,14 @@ import {
 } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import React from 'react';
+import { toast } from 'sonner';
 import ImageUploader from '@/components/ImageUploader';
 
 // --- Mocks -------------------------------------------------------------
 
 // DropZone: capture the parent's onDrop so the drop-flow tests can invoke it,
 // and render an <input> so rendering tests have a queryable element.
-let capturedOnDrop: ((files: File[]) => void) | null = null;
+let capturedOnDrop: ((files: File[]) => void | Promise<void>) | null = null;
 vi.mock('@/components/upload/DropZone', () => ({
   default: ({
     onDrop,
@@ -99,7 +100,7 @@ vi.mock('@/contexts/useLanguage', () => ({
   }),
 }));
 
-// Project type drives the MT-only register-channels prompt.
+// Project type drives the MT-only prompts.
 let mockProjectType = 'microtubules';
 const mockGetProject = vi.fn(() =>
   Promise.resolve({ id: 'p1', type: mockProjectType })
@@ -130,19 +131,16 @@ function renderUploader() {
   return { ...utils, qc };
 }
 
-// Render, then flush the project-type query so `isMicrotubuleProject` is
-// resolved before we trigger the drop (onDrop closes over it).
+// Render, then flush the project-type query, so the drop finds the type known.
 async function renderAndSettle() {
-  const { qc } = renderUploader();
+  const utils = renderUploader();
+  const { qc } = utils;
   // Wait on the QUERY CACHE, not on a promise or a tick count.
   //
-  // `isMicrotubuleProject` reads `useQuery({queryKey: ['project', id]}).data`.
-  // Earlier versions of this helper awaited one microtask, then the exact
-  // promise `getProject` returned -- both still flaked, because neither says
-  // anything about when React Query commits the result. Until it does,
-  // `project` is undefined, the drop takes the non-MT path and uploads
-  // directly, and the prompt assertion fails in ~8 ms. Fast, not a timeout:
-  // that is what separates this from the CI-latency flake it resembled.
+  // The component reads `useQuery({queryKey: ['project', id]}).data`. Earlier
+  // versions of this helper awaited one microtask, then the exact promise
+  // `getProject` returned -- both still flaked, because neither says anything
+  // about when React Query commits the result.
   //
   // Cache occupancy is the actual precondition, so wait for exactly that, then
   // flush the re-render it triggers.
@@ -151,6 +149,7 @@ async function renderAndSettle() {
   await act(async () => {
     await Promise.resolve();
   });
+  return utils;
 }
 
 /** Drop files and flush the resulting state update before returning.
@@ -164,12 +163,11 @@ async function renderAndSettle() {
  *  expectation, just one that ran out of time, and a different test in the
  *  block lost the race each run.
  *
- *  Awaiting an async `act` flushes the update here, so callers can assert
- *  synchronously with `getByText` and no timeout is involved at all. */
-async function dropAndSettle() {
+ *  Awaiting the drop inside an async `act` flushes the update here, so callers
+ *  can assert synchronously with `getByText` and no timeout is involved. */
+async function dropAndSettle(dropped: File[] = files) {
   await act(async () => {
-    capturedOnDrop!(files);
-    await Promise.resolve();
+    await capturedOnDrop!(dropped);
   });
 }
 
@@ -236,7 +234,8 @@ describe('ImageUploader — register-channels prompt', () => {
       files,
       undefined,
       onUploadComplete,
-      true
+      true,
+      undefined
     );
   });
 
@@ -250,7 +249,8 @@ describe('ImageUploader — register-channels prompt', () => {
       files,
       undefined,
       onUploadComplete,
-      false
+      false,
+      undefined
     );
   });
 
@@ -259,6 +259,94 @@ describe('ImageUploader — register-channels prompt', () => {
     await dropAndSettle();
     expect(screen.getByText(PROMPT)).toBeInTheDocument();
     fireEvent.click(screen.getByText('common.cancel'));
+    expect(mockStartUpload).not.toHaveBeenCalled();
+  });
+
+  it('a drop made before the project is loaded is asked all the same', async () => {
+    let answer: (project: { id: string; type: string }) => void = () => {};
+    mockGetProject.mockImplementationOnce(
+      () => new Promise(resolve => (answer = resolve))
+    );
+    renderUploader();
+    await waitFor(() => expect(mockGetProject).toHaveBeenCalledWith('p1'));
+    let dropped: unknown;
+    await act(async () => {
+      dropped = capturedOnDrop!(files);
+      await Promise.resolve();
+    });
+    expect(mockStartUpload).not.toHaveBeenCalled();
+    await act(async () => {
+      answer({ id: 'p1', type: 'microtubules' });
+      await dropped;
+    });
+    expect(screen.getByText(PROMPT)).toBeInTheDocument();
+    expect(mockStartUpload).not.toHaveBeenCalled();
+  });
+
+  it('takes no second drop while the first one is being looked at', async () => {
+    let answer: (project: { id: string; type: string }) => void = () => {};
+    mockGetProject.mockImplementationOnce(
+      () => new Promise(resolve => (answer = resolve))
+    );
+    renderUploader();
+    await waitFor(() => expect(mockGetProject).toHaveBeenCalledWith('p1'));
+    expect(screen.getByTestId('file-input')).toBeEnabled();
+    let dropped: unknown;
+    await act(async () => {
+      dropped = capturedOnDrop!(files);
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('file-input')).toBeDisabled();
+    await act(async () => {
+      answer({ id: 'p1', type: 'spheroid' });
+      await dropped;
+    });
+    expect(mockStartUpload).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('file-input')).toBeEnabled();
+  });
+
+  it('keeps the first of two drops made before the zone is disabled', async () => {
+    let answer: (project: { id: string; type: string }) => void = () => {};
+    mockGetProject.mockImplementationOnce(
+      () => new Promise(resolve => (answer = resolve))
+    );
+    renderUploader();
+    await waitFor(() => expect(mockGetProject).toHaveBeenCalledWith('p1'));
+    const later = [new File(['y'], 'later.nd2')];
+    await act(async () => {
+      const both = [capturedOnDrop!(files), capturedOnDrop!(later)];
+      answer({ id: 'p1', type: 'spheroid' });
+      await Promise.all(both);
+    });
+    expect(mockStartUpload).toHaveBeenCalledTimes(1);
+    expect(mockStartUpload.mock.calls[0][1]).toBe(files);
+  });
+
+  it('uploads into the project the files were dropped into', async () => {
+    const { qc, rerender } = await renderAndSettle();
+    await dropAndSettle();
+    mockParams = { id: 'p2' };
+    rerender(
+      <QueryClientProvider client={qc}>
+        <ImageUploader onUploadComplete={onUploadComplete} />
+      </QueryClientProvider>
+    );
+    await waitFor(() => expect(mockGetProject).toHaveBeenCalledWith('p2'));
+    await act(async () => {
+      fireEvent.click(screen.getByText('images.registerChannels.decline'));
+    });
+    expect(mockStartUpload.mock.calls[0][0]).toBe('p1');
+  });
+
+  it('uploads nothing when the project cannot be loaded, and says so', async () => {
+    mockGetProject.mockRejectedValueOnce(new Error('offline'));
+    mockGetProject.mockRejectedValueOnce(new Error('offline'));
+    const { qc } = renderUploader();
+    await waitFor(() =>
+      expect(qc.getQueryState(['project', 'p1'])?.status).toBe('error')
+    );
+    await dropAndSettle();
+    expect(toast.error).toHaveBeenCalledWith('errors.operations.loadProject');
     expect(mockStartUpload).not.toHaveBeenCalled();
   });
 
@@ -277,23 +365,32 @@ describe('ImageUploader — register-channels prompt', () => {
   });
 });
 
-describe('ImageUploader — flat-field option in the prompt', () => {
+describe('ImageUploader — uneven illumination question', () => {
+  const QUESTION = 'images.flatField.promptTitle';
+  const NO = 'images.flatField.decline';
+  const YES = 'images.flatField.confirm';
+  const UPLOAD = 'images.flatField.upload';
+  const movie = [new File([new Blob(['m'])], 'movie.nd2', { type: '' })];
   const nd2 = (name = 'insol_488.nd2') =>
     new File([new Blob(['r'])], name, { type: '' });
+  const click = (text: string) => fireEvent.click(screen.getByText(text));
 
   beforeEach(() => {
     mockParams = { id: 'p1' };
     mockProjectType = 'microtubules';
   });
 
-  async function openPrompt() {
+  /** Drop a movie and answer the first question. */
+  async function askIllumination(register = true, dropped = movie) {
     await renderAndSettle();
-    await dropAndSettle();
+    await dropAndSettle(dropped);
     expect(screen.getByText(PROMPT)).toBeInTheDocument();
-  }
-
-  function switchOn() {
-    fireEvent.click(screen.getByTestId('flat-field-switch'));
+    expect(screen.queryByText(QUESTION)).not.toBeInTheDocument();
+    click(
+      register
+        ? 'images.registerChannels.confirmNext'
+        : 'images.registerChannels.declineNext'
+    );
   }
 
   function pick(...picked: File[]) {
@@ -302,105 +399,131 @@ describe('ImageUploader — flat-field option in the prompt', () => {
     });
   }
 
-  it('is off by default: no picker, and the upload goes without references', async () => {
-    await openPrompt();
-    expect(screen.getByTestId('flat-field-switch')).toHaveAttribute(
-      'aria-checked',
-      'false'
-    );
-    expect(screen.queryByTestId('flat-field-input')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByText('images.registerChannels.confirm'));
-    // Five arguments exactly: no sixth `undefined` that would ride along.
-    expect(mockStartUpload.mock.calls[0]).toHaveLength(5);
-  });
-
-  it('switched on without a reference, the upload waits for one', async () => {
-    await openPrompt();
-    switchOn();
-    expect(
-      screen.getByText('images.flatField.needReference')
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText('images.flatField.stillImages')
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText('images.registerChannels.confirm').closest('button')
-    ).toBeDisabled();
-    expect(
-      screen.getByText('images.registerChannels.decline').closest('button')
-    ).toBeDisabled();
-    fireEvent.click(screen.getByText('images.registerChannels.confirm'));
+  it('asks after the registration question, and uploads nothing until answered', async () => {
+    await askIllumination();
+    expect(screen.getByText(QUESTION)).toBeInTheDocument();
+    expect(screen.queryByText(PROMPT)).not.toBeInTheDocument();
+    expect(screen.getByText(NO)).toBeInTheDocument();
+    expect(screen.getByText(YES)).toBeInTheDocument();
     expect(mockStartUpload).not.toHaveBeenCalled();
   });
 
-  it('with a reference, it rides with the upload as the sixth argument', async () => {
-    await openPrompt();
-    switchOn();
-    const ref = nd2();
-    pick(ref);
-    expect(screen.getAllByTestId('flat-field-file')).toHaveLength(1);
-    expect(
-      screen.queryByText('images.flatField.needReference')
-    ).not.toBeInTheDocument();
-    fireEvent.click(screen.getByText('images.registerChannels.decline'));
-    expect(mockStartUpload).toHaveBeenCalledWith(
-      'p1',
-      files,
-      undefined,
-      onUploadComplete,
-      false,
-      [ref]
+  it.each([true, false])(
+    'no → uploads as recorded, with the first answer kept (register: %s)',
+    async register => {
+      await askIllumination(register);
+      click(NO);
+      expect(mockStartUpload).toHaveBeenCalledTimes(1);
+      expect(mockStartUpload).toHaveBeenCalledWith(
+        'p1',
+        movie,
+        undefined,
+        onUploadComplete,
+        register,
+        undefined
+      );
+      expect(screen.queryByText(QUESTION)).not.toBeInTheDocument();
+    }
+  );
+
+  it.each([true, false])(
+    'yes → waits for a reference, then uploads with it (register: %s)',
+    async register => {
+      await askIllumination(register);
+      click(YES);
+      expect(mockStartUpload).not.toHaveBeenCalled();
+      expect(
+        screen.getByText('images.flatField.needReference')
+      ).toBeInTheDocument();
+      expect(screen.getByText(UPLOAD).closest('button')).toBeDisabled();
+      click(UPLOAD);
+      expect(mockStartUpload).not.toHaveBeenCalled();
+
+      const ref = nd2();
+      pick(ref);
+      expect(
+        screen.queryByText('images.flatField.needReference')
+      ).not.toBeInTheDocument();
+      click(UPLOAD);
+      expect(mockStartUpload).toHaveBeenCalledWith(
+        'p1',
+        movie,
+        undefined,
+        onUploadComplete,
+        register,
+        [ref]
+      );
+    }
+  );
+
+  it.each([
+    ['stack.tif', 21, true],
+    ['STACK.TIFF', 21, true],
+    // A small single-page .tif is uploaded as a still image.
+    ['still.tif', 1, false],
+    ['clip.mp4', 21, false],
+    ['photo.png', 1, false],
+  ])('a drop of %s of %i MB: asked = %s', async (name, megabytes, asked) => {
+    await renderAndSettle();
+    const file = new File(['x'], name);
+    Object.defineProperty(file, 'size', { value: megabytes * 1024 * 1024 });
+    await dropAndSettle([file]);
+    // The first question's buttons say whether another one follows.
+    click(
+      asked
+        ? 'images.registerChannels.declineNext'
+        : 'images.registerChannels.decline'
     );
+    expect(screen.queryByText(QUESTION) !== null).toBe(asked);
+    expect(mockStartUpload).toHaveBeenCalledTimes(asked ? 0 : 1);
   });
 
   it('refuses a reference of the wrong type and keeps the good ones', async () => {
-    await openPrompt();
-    switchOn();
+    await askIllumination();
+    click(YES);
     const good = nd2();
     pick(good, new File(['p'], 'insol.png', { type: 'image/png' }));
     expect(screen.getByTestId('flat-field-error')).toHaveTextContent(
       'images.flatField.wrongType'
     );
     expect(screen.getAllByTestId('flat-field-file')).toHaveLength(1);
-    // The same file picked twice is listed once.
+    // The same file picked twice is listed once; another of that name and size
+    // (the solution of another day) is another file.
     pick(good);
     expect(screen.getAllByTestId('flat-field-file')).toHaveLength(1);
+    pick(new File([new Blob(['r'])], good.name, { lastModified: 1 }));
+    expect(screen.getAllByTestId('flat-field-file')).toHaveLength(2);
   });
 
   it('a removed reference leaves the upload waiting again', async () => {
-    await openPrompt();
-    switchOn();
+    await askIllumination();
+    click(YES);
     pick(nd2());
     fireEvent.click(screen.getByLabelText('images.flatField.remove'));
     expect(screen.queryByTestId('flat-field-file')).not.toBeInTheDocument();
-    expect(
-      screen.getByText('images.registerChannels.confirm').closest('button')
-    ).toBeDisabled();
+    expect(screen.getByText(UPLOAD).closest('button')).toBeDisabled();
   });
 
-  it('switching off drops the references: the upload goes without them', async () => {
-    await openPrompt();
-    switchOn();
+  it('going back drops the references: a "no" then uploads without them', async () => {
+    await askIllumination();
+    click(YES);
     pick(nd2());
-    switchOn(); // off again
+    click('common.back');
     expect(screen.queryByTestId('flat-field-input')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByText('images.registerChannels.confirm'));
-    expect(mockStartUpload.mock.calls[0]).toHaveLength(5);
-    expect(mockStartUpload.mock.calls[0][4]).toBe(true);
+    click(NO);
+    expect(mockStartUpload.mock.calls[0][5]).toBeUndefined();
   });
 
-  it('the next drop starts with the option off and no references', async () => {
-    await openPrompt();
-    switchOn();
+  it('cancel uploads nothing, and the next drop is asked from the start', async () => {
+    await askIllumination();
+    click(YES);
     pick(nd2());
-    fireEvent.click(screen.getByText('common.cancel'));
+    click('common.cancel');
     expect(mockStartUpload).not.toHaveBeenCalled();
-    await dropAndSettle();
-    expect(screen.getByTestId('flat-field-switch')).toHaveAttribute(
-      'aria-checked',
-      'false'
-    );
-    fireEvent.click(screen.getByText('images.registerChannels.confirm'));
-    expect(mockStartUpload.mock.calls[0]).toHaveLength(5);
+    await dropAndSettle(movie);
+    expect(screen.getByText(PROMPT)).toBeInTheDocument();
+    click('images.registerChannels.declineNext');
+    click(YES);
+    expect(screen.queryByTestId('flat-field-file')).not.toBeInTheDocument();
   });
 });

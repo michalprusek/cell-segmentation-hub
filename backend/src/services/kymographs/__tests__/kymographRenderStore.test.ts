@@ -47,7 +47,6 @@ import {
   pruneStore,
   readStoredPart,
   storePartFor,
-  storePartVersion,
   storedToResult,
   toStoredPart,
   writeStoredPart,
@@ -76,8 +75,7 @@ function target(overrides: Partial<KymoStoreTarget> = {}): KymoStoreTarget {
     version: '0123456789abcdef',
     answerVersion: 'ml-v1',
     frameStamp: 'f1',
-    flatField: 'none',
-    flatFieldProfileId: null,
+    flatFieldProfile: null,
     ...overrides,
   };
 }
@@ -460,166 +458,51 @@ describe('storedToResult', () => {
 
 describe('the flat-field profile (#717)', () => {
   const PROFILE = 'insol.nd2:488:a1b2c3d4e5f6';
-  const withProfile = (flatField = 'stamp-a') =>
-    target({ flatField, flatFieldProfileId: 'a1b2c3d4e5f6' });
+  const corrected = (flatFieldProfile: string | null = PROFILE) =>
+    target({ flatFieldProfile });
 
-  it("names the profile in the auto part's version only", () => {
-    // Without a profile both parts keep the target's version, as before.
-    expect(storePartVersion(target(), 'auto')).toBe(target().version);
-    expect(storePartVersion(target(), 'image')).toBe(target().version);
-    // The image does not depend on it.
-    expect(storePartVersion(withProfile(), 'image')).toBe(target().version);
-    const a = storePartVersion(withProfile('stamp-a'), 'auto');
-    const b = storePartVersion(withProfile('stamp-b'), 'auto');
-    expect(a).not.toBe(target().version);
-    expect(b).not.toBe(a);
-    // Still a file name.
-    expect(kymographStoreFileName(a, 'auto')).toBe(`${a}.auto.kymo.json`);
-  });
-
-  it('keeps the profile the trajectories were divided by, and answers it', () => {
+  it('keeps what the frames were corrected with, and answers it', () => {
     const stored = toStoredPart(
       'auto',
-      withProfile(),
+      corrected(),
       result({ tracks: [TRACK], flatFieldProfile: PROFILE }),
       null
     );
     if (!stored) throw new Error('not stored');
     expect(stored).toMatchObject({
       flatFieldProfile: PROFILE,
-      version: storePartVersion(withProfile(), 'auto'),
+      version: target().version,
     });
     expect(storedToResult(stored, 't1').flatFieldProfile).toBe(PROFILE);
     // Uncorrected: null, not absent.
     const plain = toStoredPart('auto', target(), result({ tracks: [TRACK] }), null);
     if (!plain) throw new Error('not stored');
     expect(storedToResult(plain, 't1').flatFieldProfile).toBeNull();
-    // The image part names none: its picture is not corrected.
-    const image = toStoredPart('image', withProfile(), result(), null);
-    if (!image) throw new Error('not stored');
-    expect(storedToResult(image, 't1').flatFieldProfile).toBeNull();
   });
 
-  it.each<[string, string, string | null]>([
-    ['uncorrected trajectories under a version that names a profile', 'stamp-a', null],
-    ['corrected trajectories under a version that names none', 'none', PROFILE],
-  ])('does not store %s: the sidecar was read twice', (_name, flatField, profile) => {
-    expect(
-      toStoredPart(
-        'auto',
-        target({ flatField }),
-        result({ tracks: [TRACK], flatFieldProfile: profile }),
-        null
-      )
-    ).toBeNull();
-  });
+  it('trajectories that name another profile than the container are computed again', async () => {
+    // The sidecar could not be read when they were stored: the numbers are
+    // right, the provenance is not, and nothing else would ever replace it.
+    const auto = toStoredPart('auto', target(), result({ tracks: [TRACK] }), null);
+    const image = toStoredPart('image', target(), result(), null);
+    if (!auto || !image) throw new Error('not stored');
+    await writeStoredPart(target(), auto);
+    await writeStoredPart(target(), image);
 
-  it.each<[string, Partial<KymoStoreTarget>, string]>([
-    // Review of #717, round 2, finding 4: presence alone let an answer of
-    // profile B be kept under the stamp of profile A.
-    ['another profile than the version names', {}, 'insol.nd2:488:0123456789ab'],
-    ['a profile under a stamp whose sidecar names no id', { flatFieldProfileId: null }, PROFILE],
-  ])('does not store trajectories corrected with %s', (_name, change, label) => {
-    expect(
-      toStoredPart(
-        'auto',
-        { ...withProfile(), ...change },
-        result({ tracks: [TRACK], flatFieldProfile: label }),
-        null
-      )
-    ).toBeNull();
-  });
+    expect(await readStoredPart(target(), 'auto')).toStrictEqual(auto);
+    expect(await readStoredPart(corrected(), 'auto')).toBeNull();
+    expect(await readStoredPart(corrected(), 'image')).toStrictEqual(image);
 
-  it('says which two profile ids differ when it does not store', () => {
-    // Review of #717, round 3: a mismatch that persists recomputes on every
-    // request, so the log names both ids, once per answer it does not keep.
-    expect(
-      toStoredPart(
-        'auto',
-        withProfile(),
-        result({
-          tracks: [TRACK],
-          flatFieldProfile: 'insol.nd2:488:0123456789ab',
-        }),
-        null
-      )
-    ).toBeNull();
-    expect(logger.warn).toHaveBeenCalledTimes(1);
-    expect(logger.warn).toHaveBeenCalledWith(
-      expect.stringContaining('another flat-field profile'),
-      'KymographStore',
-      {
-        containerId: CONTAINER.id,
-        channel: 'GFP',
-        trackId: 't1',
-        expectedProfileId: 'a1b2c3d4e5f6',
-        answeredProfileId: '0123456789ab',
-      }
-    );
-    vi.mocked(logger.warn).mockClear();
-    // Uncorrected under a stamp of 'none' is what it should be: no line.
-    expect(
-      toStoredPart('auto', target(), result({ tracks: [TRACK] }), null)
-    ).not.toBeNull();
-    expect(logger.warn).not.toHaveBeenCalled();
-    expect(
-      toStoredPart(
-        'auto',
-        target(),
-        result({ tracks: [TRACK], flatFieldProfile: PROFILE }),
-        null
-      )
-    ).toBeNull();
-    expect(logger.warn).toHaveBeenCalledWith(
-      expect.any(String),
-      'KymographStore',
-      expect.objectContaining({
-        expectedProfileId: null,
-        answeredProfileId: 'a1b2c3d4e5f6',
-      })
-    );
-  });
-
-  it.each([
-    ['a label of the id alone (a profile without a reference)', 'a1b2c3d4e5f6'],
-    // The ML labels the sanitized reference (cut to 200 characters); the id
-    // is the part compared.
-    ['a reference cut short', `${'f'.repeat(200)}:488:a1b2c3d4e5f6`],
-    ['a reference file name with a colon', 'run:2.nd2:488 InSol:a1b2c3d4e5f6'],
-  ])('stores trajectories whose label ends with the id: %s', (_name, label) => {
-    expect(
-      toStoredPart(
-        'auto',
-        withProfile(),
-        result({ tracks: [TRACK], flatFieldProfile: label }),
-        null
-      )
-    ).not.toBeNull();
-  });
-
-  it('trajectories stored under one profile are not read under another; the image is', async () => {
-    const auto = toStoredPart(
+    const again = toStoredPart(
       'auto',
-      withProfile('stamp-a'),
+      corrected(),
       result({ tracks: [TRACK], flatFieldProfile: PROFILE }),
       null
     );
-    const image = toStoredPart('image', withProfile('stamp-a'), result(), null);
-    if (!auto || !image) throw new Error('not stored');
-    await writeStoredPart(withProfile('stamp-a'), auto);
-    await writeStoredPart(withProfile('stamp-a'), image);
-
-    expect(await readStoredPart(withProfile('stamp-a'), 'auto')).toStrictEqual(auto);
-    expect(await readStoredPart(withProfile('stamp-b'), 'auto')).toBeNull();
-    expect(await hasStoredPart(withProfile('stamp-b'), 'auto')).toBe(false);
-    expect(await readStoredPart(target(), 'auto')).toBeNull();
-    expect(await readStoredPart(withProfile('stamp-b'), 'image')).toStrictEqual(image);
-    expect((await fs.readdir(channelDir())).sort()).toEqual(
-      [
-        kymographStoreFileName(storePartVersion(withProfile('stamp-a'), 'auto'), 'auto'),
-        kymographStoreFileName(target().version, 'image'),
-      ].sort()
-    );
+    if (!again) throw new Error('not stored');
+    await writeStoredPart(corrected(), again);
+    expect(await readStoredPart(corrected(), 'auto')).toStrictEqual(again);
+    expect(await fs.readdir(channelDir())).toHaveLength(2);
   });
 
   it('an auto file without the profile field (written before it) is no answer', async () => {

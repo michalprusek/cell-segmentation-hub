@@ -36,19 +36,31 @@ Prime BSI sCMOS, 1500 x 1500, NA 1.49; scripts and numbers in the notes vault,
 
 WHAT IS CORRECTED
 -----------------
-Only BACKGROUND-SUBTRACTED readouts. A camera pixel is ``D + F(x) * s(x)``
-(offset D, illumination F, sample signal s, where s includes the local
-fluorescent background). Subtracting the local background ring cancels D, which
-leaves ``F(x) * (signal - background)``; dividing that by F per pixel gives the
-signal the sample would show under uniform illumination::
+A camera pixel is ``D + F(x) * s(x)`` (offset D, illumination F, sample signal
+s, where s includes the local fluorescent background).
+
+**Uploaded videos: the PICTURES** (since 2026-12-28, the user's choice at
+upload). Every plane of a corrected channel becomes::
+
+    corrected(x) = L + (I(x) - L) / F(x)
+
+(:class:`PictureCorrection`), where L is the level the illumination does not
+scale (:attr:`FlatFieldProfile.level`). The stored frames hold that picture, so
+the editor, the segmentation, the kymographs and the measurements all see the
+same one, and nothing downstream divides by F again. The uploaded original is
+kept as the camera wrote it. Dividing ``I`` itself by F would scale the
+offset too and turn the flat dark level into the inverse of F.
+
+**Automated Assays: the background-subtracted readouts.** That run keeps no
+pictures. Subtracting the local background ring cancels D, which leaves
+``F(x) * (signal - background)``; dividing that by F per pixel gives the signal
+the sample would show under uniform illumination::
 
     corrected = mean over the band of (I(x) - I_background) / F(x)
 
 The per-pixel division matters: for a microtubule running from the centre to a
-corner it is NOT ``(mean - background) / mean(F)``. Raw (not background-
-subtracted) numbers stay raw, because dividing ``D + F*s`` by F would scale the
-offset too. The displayed images, the frame PNGs and the segmentation input are
-never touched.
+corner it is NOT ``(mean - background) / mean(F)``. The run's other columns
+stay raw.
 
 GEOMETRY
 --------
@@ -255,6 +267,29 @@ class FlatFieldProfile:
     #: relative error of F it allows at the dimmest point (:func:`offset_error`).
     offset_uncertainty: Optional[float] = None
     offset_error: Optional[float] = None
+    #: The level a picture is corrected around; see :attr:`level`.
+    pedestal: Optional[float] = None
+
+    @property
+    def level(self) -> float:
+        """The part of a pixel the illumination does not scale, in counts.
+
+        :attr:`pedestal` when the movie gave one, else the offset. The offset
+        estimate is a low percentile, so it sits ON the movie's dimmest
+        background: a picture corrected around it keeps part of its fall-off.
+        The pedestal is the intercept of the movie's background against F,
+        which is the level that leaves the background flat. Measured
+        2026-12-28 on two production sessions, one position at a time (16
+        each), centre minus corner of the background: raw +2.6 and +2.7
+        counts, corrected around the offset +0.44 and +0.34, around the
+        pedestal +0.10 and +0.19. A locally background-subtracted signal hardly
+        depends on it: an error d of the level adds ``d * (1 - 1/F)``, and F is
+        nearly the same under a filament and in the ring beside it. On the F of
+        one of those sessions (1500 x 1500 px, 271 random filaments of 30-250
+        px, band 5) one count of d moves the signal by at most 0.011 counts,
+        before the picture is rounded to whole counts.
+        """
+        return self.offset if self.pedestal is None else self.pedestal
 
     # -- identity -----------------------------------------------------------
 
@@ -303,14 +338,17 @@ class FlatFieldProfile:
         return out
 
     def field(self, height: Optional[int] = None, width: Optional[int] = None,
-              *, step: int = 1) -> np.ndarray:
-        """F on the pixel grid (every ``step``-th pixel), shape ``(rows, cols)``."""
+              *, step: int = 1, dy: float = 0.0, dx: float = 0.0) -> np.ndarray:
+        """F on the pixel grid (every ``step``-th pixel), shape ``(rows, cols)``.
+
+        ``(dy, dx)``: the stored frame's shift, as in :meth:`evaluate`.
+        """
         h = self.height if height is None else int(height)
         w = self.width if width is None else int(width)
         ys = np.arange(0, h, step, dtype=np.float64)
         xs = np.arange(0, w, step, dtype=np.float64)
-        px = _powers(_norm(xs, self.width), self.degree)
-        py = _powers(_norm(ys, self.height), self.degree)
+        px = _powers(_norm(xs - dx, self.width), self.degree)
+        py = _powers(_norm(ys - dy, self.height), self.degree)
         out = np.zeros((ys.size, xs.size), dtype=np.float64)
         for c, (i, j) in zip(self.coefficients, terms(self.degree)):
             out += c * np.outer(py[j], px[i])
@@ -350,6 +388,7 @@ class FlatFieldProfile:
             "fit_residual": _opt(self.fit_residual),
             "offset_uncertainty": _opt(self.offset_uncertainty),
             "offset_error": _opt(self.offset_error),
+            "pedestal": _opt(self.pedestal),
         }
 
 
@@ -414,9 +453,9 @@ def profile_from_json(d: Any) -> FlatFieldProfile:
                              else _finite(d["signal_above_offset"], "signal_above_offset")),
         clipped_fraction=(None if d.get("clipped_fraction") is None
                           else _finite(d["clipped_fraction"], "clipped_fraction")),
-        # Absent from profiles written before 2026-12-18; provenance only.
+        # Absent from profiles written before they existed.
         **{k: (None if d.get(k) is None else _finite(d[k], k))
-           for k in ("fit_residual", "offset_uncertainty", "offset_error")},
+           for k in ("fit_residual", "offset_uncertainty", "offset_error", "pedestal")},
     )
     _check_floor(profile)
     return profile
@@ -460,10 +499,9 @@ def plane_floor(plane: np.ndarray, percentile: float = OFFSET_PERCENTILE) -> Opt
     production camera, see :data:`OFFSET_PERCENTILE`), and a 4 x 4 mean cuts
     that four-fold. What is left of it (:func:`block_noise`) still pulls the
     estimate down, and the background pushes it up; :meth:`ReferenceStack.build`
-    bounds both (:data:`DEFAULT_OFFSET_UNCERTAINTY`). A block holding an exact zero is left out: a
-    registered or de-drifted frame is zero-filled at its shifted border, and a
-    2 px shift of a 1500 px frame already puts more than 0.1 % of its pixels
-    there. A constant plane (the fill an acquisition writes for a timepoint it
+    bounds both (:data:`DEFAULT_OFFSET_UNCERTAINTY`). The zero-filled border
+    of a registered or de-drifted frame is left out: a 2 px shift of a 1500 px
+    frame already puts more than 0.1 % of its pixels there. A constant plane (the fill an acquisition writes for a timepoint it
     never imaged) says nothing about the camera and gives None, and so does a
     plane smaller than one block.
     """
@@ -641,18 +679,45 @@ def saturated_fraction(plane: np.ndarray, ceiling: Optional[float] = None) -> fl
 MOVIE_CLIP_SIGMA = 3.0
 
 
+def acquired_box(plane: np.ndarray) -> tuple[int, int, int, int]:
+    """``(y0, y1, x0, x1)`` of a stored frame without the border its shifts left.
+
+    Registration and drift correction move a frame by whole pixels and fill
+    what they uncover with zeros, so the fill is whole rows and columns at the
+    edge. A zero inside the box is a pixel the camera read as 0 (an 8-bit
+    movie without an offset). An empty box for a plane of zeros only."""
+    ys, xs = (np.flatnonzero((plane != 0).any(axis=ax)) for ax in (1, 0))
+    if ys.size == 0:
+        return 0, 0, 0, 0
+    return int(ys[0]), int(ys[-1]) + 1, int(xs[0]), int(xs[-1]) + 1
+
+
+def never_exposed(plane: np.ndarray,
+                  box: Optional[tuple[int, int, int, int]] = None) -> bool:
+    """A timepoint the microscope never imaged: a constant fill, whatever its
+    level, inside the zero border drift correction may have given it. ``box``:
+    what lies inside that border (default :func:`acquired_box`)."""
+    y0, y1, x0, x1 = acquired_box(plane) if box is None else box
+    seen = plane[y0:y1, x0:x1]
+    return seen.size == 0 or seen.min() == seen.max()
+
+
 def movie_block(plane: np.ndarray) -> Optional[np.ndarray]:
     """One raw movie plane, block-averaged like a reference field.
 
-    A block that holds an exact zero (a registered frame's zero-filled border)
-    is NaN; a constant plane (an un-acquired timepoint's fill) gives None.
+    A block that touches a shifted frame's zero-filled border
+    (:func:`acquired_box`) is NaN; an un-acquired timepoint
+    (:func:`never_exposed`) gives None.
     """
     a = np.asarray(plane, dtype=np.float64)
-    if a.ndim != 2 or a.size == 0 or a.min() == a.max():
+    if a.ndim != 2 or never_exposed(a):
         return None
-    b = block_mean(a)
-    b[block_mean((a == 0).astype(np.float64)) > 0] = np.nan
-    return b.astype(np.float32)
+    y0, y1, x0, x1 = acquired_box(a)
+    k = DOWNSAMPLE
+    b = np.full((a.shape[0] // k, a.shape[1] // k), np.nan, dtype=np.float32)
+    inside = np.s_[-(-y0 // k):y1 // k, -(-x0 // k):x1 // k]
+    b[inside] = block_mean(a)[inside]
+    return b
 
 
 def movie_median(blocks: Iterable[Optional[np.ndarray]]) -> Optional[np.ndarray]:
@@ -1032,9 +1097,86 @@ class ReferenceStack:
             fit_residual=fit.residual,
             offset_uncertainty=delta,
             offset_error=error,
+            pedestal=_pedestal(movie, draft, float(offset), delta),
         )
         _check_floor(profile)
+        diag["pedestal"] = profile.pedestal
         return profile
+
+
+#: The movie's background says where the level is only when F explains at least
+#: this much of it (R^2 of the straight line over :data:`RESIDUAL_BLOCK` blocks).
+#: Measured on one Assays plate of 180 wells, a dense layer in many of them
+#: (2026-12-28, 130 accepted; the camera's offset is 106): above 0.4 the line's
+#: intercept was within 2.3 counts, below 0.2 it was up to 233 counts off and
+#: the offset estimate up to 60. The choice within 0.2-0.5 changes nothing there.
+#: One position of three production sessions reads 0.33, 0.50 and 0.59 (median).
+MIN_BACKGROUND_FIT = 0.3
+
+#: Without that line the level is the offset estimate, which sits on whatever
+#: background the darkest blocks hold. Above this many counts of doubt the level
+#: is said to be uncertain: the offset's own uncertainty, or how much the
+#: background varies between blocks without following F (95th - 5th percentile,
+#: times the square root of what F leaves unexplained): such a layer may cover
+#: the darkest blocks too. On that plate the level was at most 8 counts off
+#: where neither said so (51 wells; 2.3 counts at the worst point of a corrected
+#: picture) and up to 60 (16.5) elsewhere.
+LEVEL_DOUBT = 15.0
+
+
+def _tiles(a: np.ndarray) -> np.ndarray:
+    """``a`` in :data:`RESIDUAL_BLOCK` square blocks, one per row."""
+    k = RESIDUAL_BLOCK
+    h, w = a.shape[0] // k, a.shape[1] // k
+    return (np.asarray(a, dtype=np.float64)[:h * k, :w * k]
+            .reshape(h, k, w, k).transpose(0, 2, 1, 3).reshape(h * w, k * k))
+
+
+def background_fit(movie: np.ndarray, f: np.ndarray) -> float:
+    """R^2 of ``movie = a + c * f`` over medians of :func:`_tiles` (a
+    microtubule crossing one is outvoted); 0 when ``c`` is not positive or
+    there is nothing to tell."""
+    m = _tiles(movie)
+    whole = np.isfinite(m).all(axis=1)
+    if int(whole.sum()) < 6:
+        return 0.0
+    y, x = np.median(m[whole], axis=1), _tiles(f)[whole].mean(axis=1)
+    if not (y.std() > 0 and x.std() > 0):
+        return 0.0
+    return max(0.0, float(np.corrcoef(x, y)[0, 1])) ** 2
+
+
+def level_uncertain(profile: FlatFieldProfile, movie: Optional[np.ndarray]) -> bool:
+    """The movie has too little dark background to tell ``profile.level``
+    (:data:`LEVEL_DOUBT`)."""
+    if movie is None:
+        return False
+    m = _tiles(movie)
+    m = np.median(m[np.isfinite(m).all(axis=1)], axis=1)
+    varies = float(np.subtract(*np.percentile(m, [95, 5]))) if m.size else 0.0
+    doubt = varies * math.sqrt(1.0 - background_fit(movie, block_mean(profile.field())))
+    if profile.pedestal is None:
+        doubt = max(doubt, profile.offset_uncertainty or 0.0)
+    return doubt > LEVEL_DOUBT
+
+
+def _pedestal(movie: Optional[np.ndarray], draft: FlatFieldProfile,
+              offset: float, uncertainty: float) -> Optional[float]:
+    """The level a picture is corrected around (:attr:`FlatFieldProfile.level`).
+
+    The intercept of the movie's background against the fitted F
+    (:func:`movie_background`), when F explains that background
+    (:data:`MIN_BACKGROUND_FIT`), kept within the offset's own uncertainty;
+    None otherwise: a dense or patchy layer can put it anywhere.
+    """
+    if movie is None:
+        return None
+    f = block_mean(draft.field())
+    line = movie_background(movie, f)
+    if (line is None or not math.isfinite(line["intercept"])
+            or background_fit(movie, f) < MIN_BACKGROUND_FIT):
+        return None
+    return float(np.clip(line["intercept"], offset - uncertainty, offset + uncertainty))
 
 
 def build_profile(fields: Iterable[np.ndarray], *, offset: float,
@@ -1088,6 +1230,75 @@ def build_profile(fields: Iterable[np.ndarray], *, offset: float,
 # ---------------------------------------------------------------------------
 
 
+#: A camera with an offset of at least this many counts never reads a whole row
+#: as 0: zeros at the edge of its frames are fill, also when no shift of ours
+#: left them. 11 of 1392 production movies came registered already, with 1-7
+#: such rows or columns beside pixels of 90 counts and more (2026-12-29).
+FILL_OFFSET = 10.0
+
+
+class PictureCorrection:
+    """Corrects whole camera planes of one channel: ``L + (I - L) / F``.
+
+    The ONE definition of a corrected picture. The upload helper writes the
+    stored frames with it, once; everything downstream reads those frames.
+
+    Returns uint16, rounded, whatever integer type came in: an 8-bit movie's
+    corner can exceed 255 once corrected. A value past 65535 is cut there.
+
+    What is not a measurement stays as it is: the zero border of a registered
+    or drift-corrected frame and a timepoint the
+    microscope never imaged (:func:`never_exposed`). A measured pixel is never
+    written as 0, so a 0 at the edge of a corrected frame is always the border.
+    """
+
+    #: Inverse fields kept, by shift. A drifting stack walks through its
+    #: shifts slowly, so a few cover the frames being written at once.
+    _KEEP = 6
+
+    def __init__(self, profile: FlatFieldProfile):
+        self.profile = profile
+        self._level = np.float32(profile.level)
+        self._inverse: dict[tuple[int, int], np.ndarray] = {}
+
+    def _inverse_at(self, dy: int, dx: int) -> np.ndarray:
+        inv = self._inverse.get((dy, dx))
+        if inv is None:
+            # The floor only matters outside the sensor, which a shifted
+            # frame fills with zeros: F is extrapolated there.
+            inv = (1.0 / np.maximum(self.profile.field(dy=dy, dx=dx), MIN_F)).astype(np.float32)
+            kept = list(self._inverse.items())[-(self._KEEP - 1):]
+            self._inverse = dict(kept + [((dy, dx), inv)])
+        return inv
+
+    def __call__(self, plane: np.ndarray, *, dy: int = 0, dx: int = 0,
+                 box: Optional[tuple[int, int, int, int]] = None) -> np.ndarray:
+        """The corrected plane. ``(dy, dx)``: the stored frame's shift
+        (:meth:`FlatFieldProfile.evaluate`). ``box``: the ``(y0, y1, x0, x1)``
+        that shift left of the camera's picture, for a camera that can read 0;
+        above :data:`FILL_OFFSET`, and by default, it is read off the picture
+        (:func:`acquired_box`)."""
+        a = np.asarray(plane)
+        if a.ndim != 2 or not np.issubdtype(a.dtype, np.integer):
+            raise FlatFieldError("bad_profile",
+                                 f"cannot correct a {a.dtype} plane of shape {a.shape}")
+        self.profile.check_frame(*a.shape)
+        if box is None or self.profile.offset >= FILL_OFFSET:
+            box = acquired_box(a)
+        y0, y1, x0, x1 = box
+        if never_exposed(a, box):
+            return a.astype(np.uint16)
+        out = a.astype(np.float32)
+        out -= self._level
+        out *= self._inverse_at(int(dy), int(dx))
+        out += self._level
+        np.rint(out, out=out)
+        np.clip(out, 1, 65535, out=out)
+        done = np.zeros(a.shape, dtype=np.uint16)
+        done[y0:y1, x0:x1] = out[y0:y1, x0:x1]
+        return done
+
+
 def corrected_mean(values: np.ndarray, background: float, flat: np.ndarray) -> float:
     """``mean((values - background) / flat)``: one band's corrected readout."""
     v = np.asarray(values, dtype=np.float64)
@@ -1124,7 +1335,7 @@ __all__ = [
     "SCHEMA", "DEGREE", "DOWNSAMPLE", "OFFSET_PERCENTILE",
     "DEFAULT_OFFSET_UNCERTAINTY", "MIN_SIGNAL_RATIO", "MIN_F", "MAX_OFFSET_ERROR",
     "MAX_FIT_RESIDUAL", "SATURATED_FRACTION",
-    "FlatFieldError", "FlatFieldProfile", "ReferenceStack",
+    "FlatFieldError", "FlatFieldProfile", "PictureCorrection", "ReferenceStack",
     "terms", "profile_from_json", "plane_floor", "estimate_offset", "offset_error",
     "saturated_fraction", "movie_block", "movie_median", "movie_image",
     "movie_background",

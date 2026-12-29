@@ -152,6 +152,17 @@ function polylineJson(
   ]);
 }
 
+// The global test setup replaces fs/promises with bare mocks. Answering
+// `undefined`, `readFile` would describe a container whose sidecars exist and
+// cannot be read; by default a container here has none.
+const noSidecars = (async (file: unknown) => {
+  throw Object.assign(new Error(`ENOENT: ${String(file)}`), { code: 'ENOENT' });
+}) as unknown as typeof fsp.readFile;
+
+beforeEach(() => {
+  vi.mocked(fsp.readFile).mockImplementation(noSidecars);
+});
+
 const BASE_OPTIONS: MTMetricsOptions = {
   thicknessPx: 3,
   marginMultiplier: 1.5,
@@ -969,6 +980,29 @@ describe('computeMTMetrics — ML request payload and response mapping', () => {
     expect(body.channel_names).toEqual(['ch1']);
   });
 
+  it('takes a machine name before the display name of another channel', async () => {
+    prismaMock.image.findMany.mockResolvedValueOnce([
+      {
+        ...containerRow,
+        channels: [
+          { name: 'TIRF_488', displayName: 'TIRF_488_2' },
+          { name: 'TIRF_488_2', displayName: 'TIRF_488_2' },
+        ],
+      },
+    ]);
+    axiosPostMock.mockResolvedValueOnce(mlResponse);
+
+    await computeMTMetrics(
+      [makeFrame({ segmentation: { polygons: frameSeg } })],
+      'proj-1',
+      { ...BASE_OPTIONS, channels: ['TIRF_488_2'] }
+    );
+
+    const [, body] = axiosPostMock.mock.calls[0];
+    expect(body.channel_indices).toEqual([1]);
+    expect(body.channel_names).toEqual(['TIRF_488_2']);
+  });
+
   it('detects TIFF file kind from extension', async () => {
     prismaMock.image.findMany.mockResolvedValueOnce([
       {
@@ -1341,38 +1375,33 @@ describe('computeMTMetrics — sparse channels', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Flat-field profiles: read from the container's flat_field.json, sent for
-// volume channels only, and the ML's label carried into `flatFieldProfile`.
-// The global test setup replaces fs/promises with bare mocks, so `readFile`
-// answers from `files` by absolute path (ENOENT otherwise) and the real reader
-// in containerSidecars.ts parses what it returns.
+// Channels the upload corrected for uneven illumination: named by the
+// container's flat_field.json, measured from the stored frames, and stamped
+// with the label from that file. `readFile` answers from `files` by absolute
+// path and the real reader in containerSidecars.ts parses what it returns.
 // ---------------------------------------------------------------------------
 
-describe('computeMTMetrics — flat-field profiles', () => {
+describe('computeMTMetrics — channels corrected for uneven illumination', () => {
   const sidecarPath = path.join(
     config.UPLOAD_DIR,
     'projects',
     'p1',
     'flat_field.json'
   );
+  const LABEL = 'insol.nd2:488:a1b2c3d4e5f6';
   const files = new Map<string, string>();
 
   beforeEach(() => {
     vi.clearAllMocks();
     files.clear();
     vi.mocked(fsp.readFile).mockImplementation((async (file: unknown) => {
-      const content = files.get(String(file));
-      if (content === undefined) {
-        throw Object.assign(new Error(`ENOENT: ${String(file)}`), {
-          code: 'ENOENT',
-        });
-      }
-      return content;
+      return files.get(String(file)) ?? noSidecars(String(file));
     }) as unknown as typeof fsp.readFile);
   });
 
   afterEach(() => {
-    vi.mocked(fsp.readFile).mockReset();
+    // An answer a test queued and did not use must not reach the next one.
+    axiosPostMock.mockReset();
   });
 
   const container = {
@@ -1380,52 +1409,21 @@ describe('computeMTMetrics — flat-field profiles', () => {
     name: 'movie.nd2',
     originalPath: 'projects/p1/original.nd2',
     mimeType: null,
+    frameCount: 1,
     channels: [
       { name: 'IRM', type: 'irm' },
       { name: 'TIRF_488', type: 'fluorescent' },
+      { name: 'TIRF_640', type: 'fluorescent' },
       { name: 'added_561', type: 'fluorescent', pngBacked: true },
-    ],
+    ] as Record<string, unknown>[],
   };
 
-  /** A degree-1 profile as FlatFieldProfile.to_json() writes it. */
-  const profile = (overrides: Record<string, unknown> = {}) => ({
-    schema: 'spheroseg.flat_field/1',
-    id: 'a1b2c3d4e5f6',
-    label: 'insol.nd2:488:a1b2c3d4e5f6',
-    degree: 1,
-    terms: [
-      [0, 0],
-      [0, 1],
-      [1, 0],
-    ],
-    coefficients: [1, 0.05, -0.05],
-    width: 5,
-    height: 5,
-    offset: 109.5,
-    offset_source: 'estimated',
-    reference: {
-      file: 'insol.nd2',
-      channel: '488',
-      source: 'uploaded reference',
-      offsetPlanes: 3,
-    },
-    n_fields: 4,
-    fit_r2: 0.99,
-    corner_over_centre: [0.7, 0.68, 0.66, 0.65],
-    signal_above_offset: 820,
-    clipped_fraction: 0,
-    ...overrides,
-  });
-
-  const writeSidecar = (channels: Record<string, unknown>) =>
+  const correct = (...names: string[]) =>
     files.set(
       sidecarPath,
       JSON.stringify({
-        schema: 'spheroseg.flat_field_sidecar/1',
-        createdAt: '2026-12-18T00:00:00Z',
-        references: ['insol.nd2'],
-        channels,
-        skipped: {},
+        schema: 'spheroseg.flat_field_sidecar/2',
+        channels: Object.fromEntries(names.map(n => [n, { label: LABEL }])),
       })
     );
 
@@ -1439,9 +1437,8 @@ describe('computeMTMetrics — flat-field profiles', () => {
   const frames = [
     makeFrame({ id: 'frame-0', frameIndex: 0, segmentation: { polygons: seg } }),
   ];
-  const allChannels = { ...BASE_OPTIONS, channels: [] };
 
-  const mlRow = (channel: string, flat: string | null | undefined) => ({
+  const mlRow = (channel: string) => ({
     frame_index: 0,
     image_id: 'frame-0',
     instance_id: 'inst-1',
@@ -1458,115 +1455,133 @@ describe('computeMTMetrics — flat-field profiles', () => {
     median_background: 100,
     mean_background: 101,
     signal_minus_background: 15.7,
-    ...(flat === undefined ? {} : { flat_field_profile: flat }),
   });
 
-  it('sends the profile of a volume channel and labels its rows', async () => {
-    writeSidecar({
-      TIRF_488: profile(),
-      // Never sent: an added channel was not acquired with the reference.
-      added_561: profile(),
-    });
-    prismaMock.image.findMany.mockResolvedValueOnce([container]);
+  /** Export `container`, the ML answering one row and total per channel. */
+  async function run(
+    order: string[] = [],
+    { over = {}, answer = {} }: Record<string, Record<string, unknown>> = {}
+  ) {
+    prismaMock.image.findMany.mockResolvedValueOnce([{ ...container, ...over }]);
     axiosPostMock.mockResolvedValueOnce({
       data: {
-        rows: [
-          mlRow('IRM', null),
-          mlRow('TIRF_488', 'insol.nd2:488:a1b2c3d4e5f6'),
-        ],
+        rows: order.map(mlRow),
+        channel_summaries: order.map(channel => ({
+          channel,
+          total_intensity: 1,
+          mean_intensity: 1,
+          pixel_count: 1,
+          frames: 1,
+        })),
         frames_processed: 1,
         frame_height: 5,
         frame_width: 5,
+        ...answer,
       },
     });
-
-    const { rows } = await computeMTMetrics(frames, 'proj-1', allChannels);
-
-    const [, body] = axiosPostMock.mock.calls[0];
-    expect(Object.keys(body.flat_field)).toEqual(['TIRF_488']);
-    const sent = body.flat_field.TIRF_488;
-    // Rebuilt from known keys: the ML recomputes id and label itself.
-    expect(sent).not.toHaveProperty('id');
-    expect(sent).not.toHaveProperty('label');
-    expect(sent).not.toHaveProperty('terms');
-    expect(sent).toMatchObject({
-      schema: 'spheroseg.flat_field/1',
-      degree: 1,
-      coefficients: [1, 0.05, -0.05],
-      width: 5,
-      height: 5,
-      offset: 109.5,
-      reference: { file: 'insol.nd2', channel: '488' },
+    const result = await computeMTMetrics(frames, 'proj-1', {
+      ...BASE_OPTIONS,
+      channels: [],
     });
+    const [, body, request] = axiosPostMock.mock.calls[0] ?? [];
+    return { ...result, body, request };
+  }
+
+  it('measures them from the stored frames, the others from the original', async () => {
+    // An added channel was never corrected, whatever the file says of its name.
+    correct('TIRF_488', 'added_561');
+    const { body, rows, channelSummaries, skipped } = await run([
+      'IRM',
+      'TIRF_640',
+      'added_561',
+      'TIRF_488',
+    ]);
+
+    expect(body).toMatchObject({
+      channel_names: ['IRM', 'TIRF_640'],
+      channel_indices: [0, 2],
+      corrected_channels: ['TIRF_488'],
+      png_channels: ['added_561'],
+      // Competition pairs them all, in the container's order.
+      fluorescent_channels: ['TIRF_488', 'TIRF_640', 'added_561'],
+    });
+    // The sheet keeps the container's channel order, whatever the ML's.
     expect(rows.map(r => [r.channel, r.flatFieldProfile])).toEqual([
       ['IRM', null],
-      ['TIRF_488', 'insol.nd2:488:a1b2c3d4e5f6'],
+      ['TIRF_488', LABEL],
+      ['TIRF_640', null],
+      ['added_561', null],
+    ]);
+    expect(channelSummaries.map(s => s.channel)).toEqual(
+      rows.map(r => r.channel)
+    );
+    expect(skipped).toEqual([]);
+  });
+
+  it('sends the field only for a corrected container', async () => {
+    const { body, rows } = await run(['TIRF_488']);
+    expect(body.channel_names).toEqual(['IRM', 'TIRF_488', 'TIRF_640']);
+    expect(body.corrected_channels).toBeUndefined();
+    expect(rows[0].flatFieldProfile).toBeNull();
+  });
+
+  it('exports no intensities when it cannot tell which channels are corrected', async () => {
+    files.set(sidecarPath, '{"schema": "spheroseg.flat_field_sidecar/2", "chan');
+    const { rows, skipped } = await run(['TIRF_488']);
+    expect(axiosPostMock).not.toHaveBeenCalled();
+    expect(rows).toEqual([]);
+    expect(skipped).toEqual([
+      expect.stringMatching(/movie\.nd2.*flat_field\.json.*cannot be read/),
     ]);
   });
 
-  it('sends no flat_field without a sidecar, and every row reads null', async () => {
-    prismaMock.image.findMany.mockResolvedValueOnce([container]);
-    // An ML build from before flat-field correction: no such field at all.
-    axiosPostMock.mockResolvedValueOnce({
-      data: {
-        rows: [mlRow('TIRF_488', undefined)],
-        frames_processed: 1,
-        frame_height: 5,
-        frame_width: 5,
-      },
-    });
-
-    const { rows } = await computeMTMetrics(frames, 'proj-1', allChannels);
-
-    const [, body] = axiosPostMock.mock.calls[0];
-    expect(body.flat_field).toBeUndefined();
-    expect(rows[0].flatFieldProfile).toBeNull();
-    expect(logger.warn).not.toHaveBeenCalledWith(
-      expect.stringContaining('flat_field.json'),
-      expect.anything(),
-      expect.anything()
-    );
-  });
-
   it.each([
-    ['too few coefficients', { coefficients: [1, 0.05] }],
-    ['a non-finite coefficient', { coefficients: [1, 'x', 0] }],
-    ['another schema', { schema: 'spheroseg.flat_field/2' }],
-    ['no frame size', { width: 0 }],
-  ])('drops a profile with %s and says so', async (_what, bad) => {
-    writeSidecar({ TIRF_488: profile(bad) });
-    prismaMock.image.findMany.mockResolvedValueOnce([container]);
-    axiosPostMock.mockResolvedValueOnce({
-      data: { rows: [], frames_processed: 1, frame_height: 5, frame_width: 5 },
+    [5, []],
+    // Five of six frames were taken out by the user; the sixth is lost.
+    [6, [expect.stringMatching(/movie\.nd2: 1 stored frame\(s\) of channel TIRF_640/)]],
+  ])(
+    'says when stored frames are gone, not when the user removed the channel from them (%i of 6)',
+    async (missing, extra) => {
+      correct('TIRF_488', 'TIRF_640');
+      const { skipped } = await run([], {
+        over: {
+          frameCount: 6,
+          channels: container.channels.map(c =>
+            c.name === 'TIRF_640' ? { ...c, frameIds: ['frame-0'] } : c
+          ),
+        },
+        answer: { missing_frames: { TIRF_488: 3, TIRF_640: missing } },
+      });
+      expect(skipped).toEqual([
+        expect.stringMatching(/movie\.nd2: 3 stored frame\(s\) of channel TIRF_488/),
+        ...extra,
+      ]);
+    }
+  );
+
+  it('reports every unreadable file of an added channel, whatever its coverage', async () => {
+    // Added to one frame of six: the five it was never added to are not counted
+    // by the ML, so they excuse nothing.
+    const { skipped } = await run([], {
+      over: {
+        frameCount: 6,
+        channels: container.channels.map(c =>
+          c.pngBacked ? { ...c, frameIds: ['frame-0'] } : c
+        ),
+      },
+      answer: { missing_frames: { added_561: 1 } },
     });
-
-    await computeMTMetrics(frames, 'proj-1', allChannels);
-
-    const [, body] = axiosPostMock.mock.calls[0];
-    expect(body.flat_field).toBeUndefined();
-    expect(logger.warn).toHaveBeenCalledWith(
-      expect.stringContaining('malformed'),
-      'ContainerSidecars',
-      { channel: 'TIRF_488' }
-    );
+    expect(skipped).toEqual([
+      expect.stringMatching(/movie\.nd2: 1 stored frame\(s\) of channel added_561/),
+    ]);
   });
 
-  it('a sidecar that is not JSON leaves the export uncorrected, loudly', async () => {
-    files.set(sidecarPath, '{"schema": "spheroseg.flat_field_sidecar/1", "chan');
-    prismaMock.image.findMany.mockResolvedValueOnce([container]);
-    axiosPostMock.mockResolvedValueOnce({
-      data: { rows: [], frames_processed: 1, frame_height: 5, frame_width: 5 },
-    });
-
-    await computeMTMetrics(frames, 'proj-1', allChannels);
-
-    const [, body] = axiosPostMock.mock.calls[0];
-    expect(body.flat_field).toBeUndefined();
-    expect(logger.warn).toHaveBeenCalledWith(
-      expect.stringContaining('WITHOUT flat-field correction'),
-      'ContainerSidecars',
-      expect.anything()
-    );
+  it('gives a long movie time to read its stored frames, however few are exported', async () => {
+    correct('TIRF_488');
+    // One frame of four channels stays at the one-minute floor; the totals of
+    // two of them read 5000 stored frames each (the default 2 MP).
+    const { request } = await run([], { over: { frameCount: 5000 } });
+    expect(request.timeout).toBe((4 * 2.5 + 2 * 5000 * 0.2) * 3 * 1000);
   });
 });
 

@@ -101,8 +101,8 @@ def unmounted(dockerfile: str, makefile: str) -> list[str]:
 def test_every_file_the_ml_image_takes_from_elsewhere_is_mounted_for_its_suite():
     dockerfile, makefile = DOCKERFILE.read_text(), MAKEFILE.read_text()
     copied = copied_from_outside_the_tree(dockerfile)
-    # Not vacuous: the two files known today are found.
-    assert {"large_images.py", "flat_field.py"} <= set(copied), copied
+    # Not vacuous: the file known today is found.
+    assert "large_images.py" in copied, copied
     recipe = ml_suite_recipe(makefile)
     assert '-v "$$PWD/backend/segmentation":/app' in recipe
     assert "PYTHONPATH=/opt/helpers:" in recipe

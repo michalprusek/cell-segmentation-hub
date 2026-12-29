@@ -294,11 +294,11 @@ are empty on geometry-only rows. `channelFrameSource` is the frame the row's
 pixels were read from (it differs from `frameIndex` only on a channel the
 microscope did not refresh every frame).
 
-`flatFieldProfile` names the illumination profile `signalMinusBackground` was
-divided by, when the video was uploaded with a fluorescent-solution reference
+`flatFieldProfile` is set when the channel's pictures were corrected for uneven
+illumination at upload, and names the profile
 (see [Flat-field correction](videos-and-channels.md#flat-field-correction-uneven-illumination));
-it is blank on every uncorrected row. Only `signalMinusBackground` is
-corrected: the raw statistics and the backgrounds never are. It comes after
+it is blank on every uncorrected row. Every intensity of a corrected row, the
+backgrounds included, is measured in the corrected picture. It comes after
 the four growth-rate columns, so a script that reads the sheet by column
 number keeps working.
 
@@ -612,10 +612,9 @@ runs and pauses are still found in rows.
 - `snr` is read along each trajectory at its own sub-pixel column, for
   detected and saved trajectories alike, so it is not comparable with exports
   made before the kymograph editor.
-- `flat_field_profile` names the illumination profile
-  `intensity_minus_background` was divided by (a video uploaded with a
-  fluorescent-solution reference), blank when uncorrected. `intensity_signal`
-  and `intensity_background` stay raw. The kymograph editor's trajectory CSV
+- `flat_field_profile` names the illumination profile the channel's frames were
+  corrected with at upload, blank when they were not. All three intensity
+  columns are then of the corrected pictures. The kymograph editor's trajectory CSV
   carries the same column.
 
 Thumbnails on the project page and the export send a video's microtubules to the ML in chunks of 60, so each frame is decoded at least ceil(N/60) times per (video, channel) (N = tracked microtubules; 148 → 3) when the ML has none of those kymograph rows cached. Rows the ML still holds from an earlier request (its row cache, 64 MB by default) are not decoded again. Measured for one thumbnail job (channel 488 nm): 32.9 s, in production on 2026-12-03, on a 300-frame video with 148 tracked microtubules.
@@ -630,20 +629,21 @@ every 488 nm row in the ML's cache and decoded no 488 nm frame.
 This matters for reproducibility:
 
 - **Metrics** (`metrics.xlsx`) are measured from the **original ND2/TIFF**, re-opened
-  and read at full bit depth. The single exception is a channel **added after
-  upload**, whose pixels exist only as per-frame PNGs.
+  and read at full bit depth. Two kinds of channel are measured from the
+  per-frame PNGs instead: one **added after upload**, whose pixels exist only
+  there, and one **corrected for uneven illumination** at upload, of which the
+  original holds the uncorrected picture.
 - **Kymographs and profiles** are measured from the **per-frame channel PNGs**.
   Those PNGs are written losslessly for 8- and 16-bit sources, so for ordinary
   microscopy data both paths see the same values; only unusual float or 32-bit
   integer sources get a per-frame rescale on the PNG path.
-- **Flat-field correction**, when the upload had a solution reference, divides
-  `signalMinusBackground` and `intensity_minus_background` by the illumination
-  profile at each pixel's camera position, on both paths. The stored frames
-  carry the registration and drift shifts, so the profile is read at the
-  unshifted position; the profile is the same either way. A profile fitted
-  for another frame size than the video's is not applied: those rows stay
-  uncorrected (blank profile column) and the server log says why, rather than
-  the export failing.
+- **Flat-field correction**, when it was asked for at upload, is in the
+  per-frame PNGs already; nothing is corrected again at export. The empty
+  border that registration or drift correction leaves in a frame is not
+  measured, neither in the bands and backgrounds nor in the channel totals. If
+  the server cannot read which channels of a video were corrected, or finds
+  stored frames of one missing, the export carries a warning and leaves those
+  intensities out instead of measuring the uncorrected original.
 
 Kymograph sampling is arc-length-uniform with **bilinear** interpolation (since
 2026-09-01; before that it read the nearest pixel), and reads 0 outside the

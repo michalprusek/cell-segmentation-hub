@@ -438,6 +438,45 @@ describe('UploadContext — startUpload (video routing)', () => {
     ]);
   });
 
+  it('sends the references only with files that can be corrected, and names one with nothing to correct', async () => {
+    uploadVideoMock.mockResolvedValue({
+      videoContainerId: 'c-mix',
+      frameCount: 5,
+      channels: [],
+      flatField: { channels: [] },
+    });
+    const ref = makeFile('insol_488.nd2', 'application/octet-stream');
+
+    const { result } = renderHook(() => useUpload(), { wrapper });
+    let sessionId = '';
+    await act(async () => {
+      sessionId = result.current.startUpload(
+        'proj-mix',
+        [
+          makeFile('clip.mp4', 'video/mp4'),
+          makeFile('irm.nd2', 'application/octet-stream'),
+        ],
+        undefined,
+        undefined,
+        false,
+        [ref]
+      );
+    });
+    await waitForTerminal(() => result.current.sessions);
+
+    expect(uploadVideoMock.mock.calls.map(c => [c[1].name, c[5]])).toEqual([
+      ['clip.mp4', undefined],
+      ['irm.nd2', [ref]],
+    ]);
+    expect(result.current.sessions[sessionId].notices).toEqual([
+      {
+        key: 'images.flatField.nothingToCorrect',
+        params: { file: 'irm.nd2' },
+        level: 'warn',
+      },
+    ]);
+  });
+
   it('keeps no notices for a video uploaded without references', async () => {
     uploadVideoMock.mockResolvedValue({
       videoContainerId: 'c-plain',

@@ -123,6 +123,27 @@ describe('removeChannelFromFrames', () => {
     expect(deleted.some(p => p.includes('extra_more'))).toBe(false);
   });
 
+  it('deletes the blank picture of a gap whose exposure went', async () => {
+    // Outside coverage and `sparseFill` nothing says it is no exposure, and the
+    // metrics of a corrected channel would read it as zeros.
+    setupFindMany({
+      selected: [frame('f0', 0)],
+      channels: [SURVIVOR, { ...CH, sparseSource: true, sparseFill: { '1': 0 } }],
+      allFrames: [frame('f0', 0), frame('f1', 1), frame('f2', 2)],
+    });
+
+    await removeChannelFromFrames({
+      projectId: 'p1',
+      channelName: 'extra',
+      imageIds: ['f0'],
+    });
+
+    expect(rm.mock.calls.map(c => String(c[0]))).toEqual([
+      '/uploads/projects/p1/images/vid1/frames/0000/extra.png',
+      '/uploads/projects/p1/images/vid1/frames/0001/extra.png',
+    ]);
+  });
+
   it('measures full coverage against the CONTAINER, not the selection', async () => {
     // One frame selected out of three: the channel must end up partial, not
     // deleted. Passing the selection as "all frames" would wipe the channel.
@@ -226,6 +247,42 @@ describe('removeChannelFromFrames — the frame row still points at the file', (
     expect(frameWrite![0].data.originalPath).toBe(
       'projects/p1/images/vid1/frames/0000/base.png'
     );
+  });
+
+  it('repoints a gap frame that lost its picture with the exposure', async () => {
+    const extra = (t: string) =>
+      `projects/p1/images/vid1/frames/${t}/extra.png`;
+    prismaMock.image.findMany
+      .mockResolvedValueOnce([frame('f0', 0)])
+      .mockResolvedValueOnce([
+        {
+          id: CONTAINER,
+          channels: [
+            OTHER,
+            { ...CH, sparseSource: true, sparseFill: { '1': 0 } },
+          ],
+        },
+      ])
+      .mockResolvedValueOnce([
+        { id: 'f0', frameIndex: 0, originalPath: extra('0000') },
+        { id: 'f1', frameIndex: 1, originalPath: extra('0001') },
+        { id: 'f2', frameIndex: 2, originalPath: extra('0002') },
+      ]);
+
+    await removeChannelFromFrames({
+      projectId: 'p1',
+      channelName: 'extra',
+      imageIds: ['f0'],
+    });
+
+    const repointed = prismaMock.image.update.mock.calls
+      .filter(c => c[0].data.originalPath)
+      .map(c => [c[0].where.id, c[0].data.originalPath]);
+    // f2 keeps its own exposure.
+    expect(repointed).toEqual([
+      ['f0', 'projects/p1/images/vid1/frames/0000/base.png'],
+      ['f1', 'projects/p1/images/vid1/frames/0001/base.png'],
+    ]);
   });
 
   it('refuses to strip a frame of its last remaining channel', async () => {

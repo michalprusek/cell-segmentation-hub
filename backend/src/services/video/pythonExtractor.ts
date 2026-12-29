@@ -76,7 +76,9 @@ type PythonNd2Result = PythonResult | { positions: PythonPosition[] };
 async function runHelper<T = PythonResult>(
   scriptName: string,
   args: readonly string[],
-  onProgress?: ProgressCallback
+  onProgress?: ProgressCallback,
+  /** For an input that can outgrow one argument (128 KB on Linux). */
+  stdin?: string
 ): Promise<T> {
   const interpreter = process.env.PYTHON_BIN || 'python3';
   const scriptPath = path.join(HELPERS_DIR, scriptName);
@@ -121,6 +123,12 @@ async function runHelper<T = PythonResult>(
     });
     child.stderr.on('data', c => (stderr += c.toString()));
     child.on('error', reject);
+    if (stdin !== undefined) {
+      // A helper that ends without reading breaks the pipe; how it ended
+      // ('close') says why, and an unhandled 'error' here ends the process.
+      child.stdin.on('error', () => undefined);
+      child.stdin.end(stdin);
+    }
     child.on('close', (code, signal) => {
       // A helper KILLED by a signal reports code === null, and the reason
       // lives entirely in `signal`. Dropping it printed "exited null:" with an
@@ -504,13 +512,25 @@ export async function correctDriftInContainer(
   return result;
 }
 
+/** `EXIT_NOTHING_WRITTEN` in `build_flat_field.py`: it failed, and no stored
+ *  frame has changed. After any other failure some frames may be corrected and
+ *  others not, with no sidecar to say which: the container must not be kept. */
+export const EXIT_FLAT_FIELD_NOTHING_WRITTEN = 3;
+
 /** What `build_flat_field.py` decided for one correctable channel. */
 export interface FlatFieldChannelOutcome {
   channel: string;
   applied: boolean;
   /** Applied, but worth a look: `timeApart` = the reference was recorded
-   *  `hours` away from the movie (more than 12 h; ND2 times only). */
-  warning?: { code: string; hours?: number };
+   *  `hours` away from the movie (more than 12 h); `otherAngle` = at the TIRF
+   *  angle `reference`, the movie at `video`; `levelUncertain` = the movie has
+   *  hardly any dark background to read the camera's level from. */
+  warnings?: {
+    code: string;
+    hours?: number;
+    video?: number;
+    reference?: number;
+  }[];
   /** Set when applied: the profile's content id and its provenance label
    *  (`<reference file>:<reference channel>:<id>`), the same label the
    *  corrected rows carry. */
@@ -523,8 +543,9 @@ export interface FlatFieldChannelOutcome {
   cornerOverCentre?: number[];
   /** Set when not applied: a stable code (`noReference`, `ambiguous`,
    *  `otherLine`, `irmChannel`, `lineConflict`, `unreadable`,
-   *  `sizeMismatch`, `unsupportedData`, `noPlanes`, `weakReference`,
-   *  `badFit`, `notSmooth`, `saturated`, `offsetMismatch`, `other`;
+   *  `sizeMismatch`, `otherSetup`, `unsupportedData`, `noPlanes`,
+   *  `weakReference`, `badFit`, `notSmooth`, `saturated`, `offsetMismatch`,
+   *  `other`;
    *  `REASONS` in build_flat_field.py) and the helper's own sentence. */
   reason?: string;
   message?: string;
@@ -536,9 +557,13 @@ export interface FlatFieldBuildResult {
 }
 
 /**
- * Fit the illumination (flat-field) profiles of one upload's container(s) from
- * the user's fluorescent-solution reference files and write `flat_field.json`
- * into every container dir. Reads frames, never writes one.
+ * Correct the stored frames of one upload's container(s) for uneven
+ * illumination: fit each channel's profile from the user's
+ * fluorescent-solution reference files, rewrite that channel's frame PNGs, and
+ * write `flat_field.json` into every container dir. Runs once, after channel
+ * registration and drift correction (F is read at the sensor pixel, through
+ * the shifts in `registration.json`) and before anything is drawn from the
+ * frames. The original is only read.
  *
  * `channels` are the ones that MAY be corrected (fluorescent, not IRM, backed
  * by the original volume): that rule is `isIrmChannel`'s, decided by the
@@ -548,13 +573,18 @@ export async function buildFlatFieldInContainers(spec: {
   containers: string[];
   channels: { name: string; displayName?: string; wavelengthNm?: number }[];
   references: { path: string; name: string }[];
-  /** The uploaded movie, read only for its acquisition time. */
+  /** The uploaded movie, read for its data type and acquisition metadata. */
   video?: string;
+  onProgress?: ProgressCallback;
 }): Promise<FlatFieldBuildResult> {
-  const result = await runHelper<FlatFieldBuildResult>('build_flat_field.py', [
-    JSON.stringify(spec),
-  ]);
-  logger.info('Flat-field profiles built', 'VideoExtractor', {
+  const { onProgress, ...request } = spec;
+  const result = await runHelper<FlatFieldBuildResult>(
+    'build_flat_field.py',
+    ['-'],
+    onProgress,
+    JSON.stringify(request)
+  );
+  logger.info('Flat-field correction finished', 'VideoExtractor', {
     containers: spec.containers.length,
     applied: result.channels.filter(c => c.applied).map(c => c.label),
     skipped: result.channels

@@ -1542,9 +1542,10 @@ class ApiClient {
     onProgress?: (progressPercent: number) => void,
     registerChannels?: boolean,
     signal?: AbortSignal,
-    /** Fluorescent-solution reference files for flat-field correction (the
-     *  upload dialog's option, MT projects only). Sent with every video of the
-     *  batch; the server keeps only the profile it fits from them. */
+    /** Fluorescent-solution reference files: correct the stored frames for
+     *  uneven illumination (the upload dialog asks, MT projects only). Sent
+     *  with every video of the batch; the server keeps only the profile it
+     *  fits from them. */
     flatFieldReferences?: File[]
   ): Promise<
     | {
@@ -1583,7 +1584,7 @@ class ApiClient {
     // `flatFieldReference`). The flag is what asks for the correction; the
     // server corrects nothing on references alone.
     if (flatFieldReferences?.length) {
-      formData.append('flatField', 'true');
+      formData.append('correctIllumination', 'true');
       for (const ref of flatFieldReferences) {
         formData.append('flatFieldReference', ref);
       }

@@ -45,6 +45,7 @@ import { extractVideoSafe } from './video/videoExtractor';
 import { isFfmpegFormat } from './video/ffmpegExtractor';
 import {
   EXIT_DRIFT_REWRITE_FAILED,
+  EXIT_FLAT_FIELD_NOTHING_WRITTEN,
   buildFlatFieldInContainers,
   correctDriftInContainer,
 } from './video/pythonExtractor';
@@ -94,8 +95,8 @@ export interface VideoUploadResult {
   positionCount: number;
   /** All container IDs created by this upload, in position order. */
   containerIds: string[];
-  /** Set when the upload came with flat-field references: what happened to
-   *  each channel that could be corrected. Absent otherwise. */
+  /** Set when the upload asked for the illumination correction: what happened
+   *  to each channel that could be corrected. Absent otherwise. */
   flatField?: { channels: FlatFieldChannelOutcome[] };
 }
 
@@ -107,8 +108,11 @@ export interface FlatFieldReferenceFile {
 }
 
 /**
- * Fit the upload's illumination (flat-field) profiles from the user's solution
- * references and write `flat_field.json` into every container of the upload.
+ * Correct the upload's stored frames for uneven illumination, from the user's
+ * solution references. Everything that reads those frames (the editor, the
+ * segmentation, thumbnails, kymographs, the metrics export) sees the corrected
+ * picture; the original stays as uploaded. `flat_field.json` says which
+ * channels were corrected and with what.
  *
  * Only fluorescent channels backed by the original volume are offered to the
  * helper: an IRM channel is not illuminated by the TIRF laser and is never
@@ -116,15 +120,18 @@ export interface FlatFieldReferenceFile {
  * multi-position upload share one camera and one illumination, so they share
  * the profile, and the offset is estimated from all of them.
  *
- * NEVER fatal. The profile changes no pixel and only ever divides an exported
- * readout; an upload that extracted fine is kept whatever happens here, and
- * the outcome says which channels were left uncorrected and why.
+ * Non-fatal while no frame has changed: a reference that does not match or
+ * cannot be read leaves the frames as recorded, and the outcome says which
+ * channels and why. FATAL unless the helper itself says so (exit 3): a crash,
+ * a kill or an answer that cannot be read may come after the rewrite began,
+ * and a stack corrected in part looks fine and measures wrong.
  */
 async function buildFlatFieldForUpload(
   containerDirs: string[],
   channels: ChannelMeta[],
   references: FlatFieldReferenceFile[],
-  video: string
+  video: string,
+  onProgress?: ProgressCallback
 ): Promise<{ channels: FlatFieldChannelOutcome[] }> {
   const correctable = channels.filter(
     c =>
@@ -146,12 +153,25 @@ async function buildFlatFieldForUpload(
       })),
       references,
       video,
+      onProgress,
     });
     return { channels: result.channels };
   } catch (err) {
+    const failure = err as HelperExitError;
+    if (failure?.exitCode !== EXIT_FLAT_FIELD_NOTHING_WRITTEN) {
+      logger.error(
+        'Flat-field correction failed and frames may already have been ' +
+          'rewritten: some would be corrected and others not. Rolling the ' +
+          'upload back.',
+        err instanceof Error ? err : new Error(String(err)),
+        'VideoUploadService',
+        { containers: containerDirs.length }
+      );
+      throw err;
+    }
     logger.warn(
-      'Flat-field profile not built; the upload is kept and its intensities ' +
-        'will be exported uncorrected',
+      'Flat-field correction not done; the upload is kept with its frames ' +
+        'as recorded',
       'VideoUploadService',
       {
         containers: containerDirs.length,
@@ -592,8 +612,8 @@ export async function uploadVideoFromFile(options: {
    *  a user toggle, because the drift it removes is ~0.08 px/frame and
    *  invisible frame-to-frame, so there is nothing a user could judge. */
   registerChannels?: boolean;
-  /** Fluorescent-solution reference files for flat-field correction (the
-   *  upload dialog's option). Microtubule projects only, gated here like
+  /** Fluorescent-solution reference files: correct the stored frames for
+   *  uneven illumination (the upload dialog asks). Microtubule projects only, gated here like
    *  `registerChannels`. The files are the caller's: read, never moved or
    *  deleted here. */
   flatFieldReferences?: FlatFieldReferenceFile[];
@@ -669,6 +689,31 @@ export async function uploadVideoFromFile(options: {
       messageKey,
       messageParams,
     });
+  };
+
+  /** `buildFlatFieldForUpload` on the progress bar, from `from` to 0.99. */
+  const correctIllumination = (
+    containerDirs: string[],
+    channels: ChannelMeta[],
+    references: FlatFieldReferenceFile[],
+    video: string,
+    from: number
+  ): ReturnType<typeof buildFlatFieldForUpload> => {
+    const report = (fraction: number): void =>
+      reportProgress(
+        'persisting',
+        from + fraction * (0.99 - from),
+        'Correcting uneven illumination',
+        'images.upload.op.flatField'
+      );
+    report(0);
+    return buildFlatFieldForUpload(
+      containerDirs,
+      channels,
+      references,
+      video,
+      p => report(p.progress)
+    );
   };
 
   const cleanupOnFailure = async (): Promise<void> => {
@@ -754,18 +799,18 @@ export async function uploadVideoFromFile(options: {
           )
         );
       }
-      // After drift correction: the offset is read from the frames as stored.
-      let flatField: VideoUploadResult['flatField'];
-      if (flatFieldRefs) {
-        reportProgress('persisting', 0.95, 'Building illumination profile', 'images.upload.op.flatField');
-        flatField = await buildFlatFieldForUpload(
-          [baseDir],
-          outcome.result.channels,
-          flatFieldRefs,
-          originalPath
-        );
-      }
-      reportProgress('persisting', 0.95, 'Generating thumbnail', 'images.upload.op.generatingThumbnail');
+      // After drift correction, whose estimate and shifts are of the frames as
+      // recorded, and before the thumbnail is drawn from them.
+      const flatField = flatFieldRefs
+        ? await correctIllumination(
+            [baseDir],
+            outcome.result.channels,
+            flatFieldRefs,
+            originalPath,
+            0.95
+          )
+        : undefined;
+      reportProgress('persisting', flatField ? 0.99 : 0.95, 'Generating thumbnail', 'images.upload.op.generatingThumbnail');
       await finalizeContainer({
         containerId,
         baseDir,
@@ -809,6 +854,16 @@ export async function uploadVideoFromFile(options: {
     }
 
     reportProgress('persisting', 0.85, 'Persisting positions', 'images.upload.op.persistingPositions');
+    // Two passes: every position's frames are in place and de-drifted before
+    // the illumination correction, which takes all positions at once, and the
+    // containers are finalized (thumbnail, frame rows) after it.
+    const placed: {
+      cid: string;
+      cBaseDir: string;
+      label: string;
+      originalFile: string;
+      result: ExtractedPosition['result'];
+    }[] = [];
     for (let i = 0; i < positions.length; i++) {
       const pos = positions[i];
       const label = positionLabel(pos);
@@ -889,12 +944,11 @@ export async function uploadVideoFromFile(options: {
       // nothing was left behind. Anything the loop could not move now fails
       // loudly here instead of being deleted quietly.
       await fs.rmdir(stagingDir);
-      const originalDest = path.join(cBaseDir, originalFile);
 
       if (correctDrift) {
         reportProgress(
           'persisting',
-          0.85 + (i / positions.length) * 0.14,
+          0.85 + (i / positions.length) * 0.1,
           `Correcting stage drift (position ${i + 1}/${positions.length})`,
           'images.upload.op.correctingDriftPosition',
           { index: i + 1, total: positions.length }
@@ -902,7 +956,7 @@ export async function uploadVideoFromFile(options: {
         await correctDriftForContainer(cBaseDir, pos.result.channels, dp =>
           reportProgress(
             'persisting',
-            0.85 + ((i + dp.progress) / positions.length) * 0.14,
+            0.85 + ((i + dp.progress) / positions.length) * 0.1,
             `Correcting stage drift (position ${i + 1}/${positions.length})`,
             'images.upload.op.correctingDriftPosition',
             { index: i + 1, total: positions.length }
@@ -910,16 +964,31 @@ export async function uploadVideoFromFile(options: {
         );
       }
 
-      const originalStat = await fs.stat(originalDest);
+      placed.push({ cid, cBaseDir, label, originalFile, result: pos.result });
+    }
+
+    // Before the source ND2 goes: the helper reads its metadata.
+    const flatField = flatFieldRefs
+      ? await correctIllumination(
+          placed.map(p => p.cBaseDir),
+          positions[0].result.channels,
+          flatFieldRefs,
+          originalPath,
+          0.95
+        )
+      : undefined;
+
+    for (const [i, p] of placed.entries()) {
+      const originalStat = await fs.stat(path.join(p.cBaseDir, p.originalFile));
       await finalizeContainer({
-        containerId: cid,
-        baseDir: cBaseDir,
+        containerId: p.cid,
+        baseDir: p.cBaseDir,
         projectId,
-        displayName: `${originalName} — ${label}`,
-        result: pos.result,
+        displayName: `${originalName} — ${p.label}`,
+        result: p.result,
         originalStorageKey: path.posix.join(
-          videoContainerStorageKey(projectId, cid),
-          originalFile
+          videoContainerStorageKey(projectId, p.cid),
+          p.originalFile
         ),
         fileSize: Number(originalStat.size),
         mimeType: 'image/tiff',
@@ -927,24 +996,10 @@ export async function uploadVideoFromFile(options: {
 
       reportProgress(
         'persisting',
-        0.85 + ((i + 1) / positions.length) * 0.14,
-        `Position ${i + 1}/${positions.length}`,
+        0.99,
+        `Position ${i + 1}/${placed.length}`,
         'images.upload.op.position',
-        { index: i + 1, total: positions.length }
-      );
-    }
-
-    // One profile for every position (one camera, one illumination), after
-    // each position's drift correction. Before the source ND2 goes: the
-    // helper reads its acquisition time.
-    let flatField: VideoUploadResult['flatField'];
-    if (flatFieldRefs) {
-      reportProgress('persisting', 0.99, 'Building illumination profile', 'images.upload.op.flatField');
-      flatField = await buildFlatFieldForUpload(
-        createdContainerIds.map(id => videoContainerDir(projectId, id)),
-        positions[0].result.channels,
-        flatFieldRefs,
-        originalPath
+        { index: i + 1, total: placed.length }
       );
     }
 

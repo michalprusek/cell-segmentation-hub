@@ -260,24 +260,31 @@ Mounted twice, so the same handlers are reachable as
 > never waits for one. Access is the project's (owner or accepted share), by
 > the session cookie an `<img>` sends.
 
-> **Flat-field references ride on the video upload.** A microtubule upload may
-> add `flatField=true` and up to 8 files in the field `flatFieldReference`
+> **The illumination correction rides on the video upload.** A microtubule
+> upload may add `correctIllumination=true` and up to 8 files in the field `flatFieldReference`
 > (`.nd2` / `.tif` / `.tiff`, 1 GB each; `backend/src/constants/flatField.ts`):
 > images of a fluorescent solution, matched to the video's fluorescent
 > channels by laser line (from the names, or the excitation an `.nd2` stores)
 > or, when neither side knows one, by emission wavelength. A wrong type is refused `400` before anything
 > is extracted; a file past 1 GB is stopped `400` while it streams, and its
 > partial copy removed. The flag without files corrects nothing; files without
-> the flag are neither checked nor used. The answer then carries
-> `flatField: { channels: [...] }`, one item per fluorescent channel:
+> the flag are neither checked nor used. `flatField=true`, the flag's name until
+> 2026-12-28, when only the exported numbers were corrected, is refused `400`. The stored **frames** of every matched
+> channel are rewritten corrected, so everything read from the server afterwards
+> (frames, segmentation, exports) is of the corrected pictures; only
+> `original.*` stays as recorded. The answer then carries
+> `flatField: { channels: [...] }`, one item per fluorescent channel, `applied: true` when its frames were
+> corrected:
 > `{channel, applied: true, id, label, referenceFile, referenceChannel,
-> nFields, cornerOverCentre, warning?}` or `{channel, applied: false, reason}`
+> nFields, cornerOverCentre, warnings?}` or `{channel, applied: false, reason}`
 > (`noReference`, `ambiguous`, `otherLine`, `irmChannel`, `lineConflict`,
-> `unreadable`, `sizeMismatch`, `unsupportedData`, `noPlanes`,
+> `unreadable`, `sizeMismatch`, `otherSetup`, `unsupportedData`, `noPlanes`,
 > `weakReference`, `notSmooth`, `saturated`, `offsetMismatch`, `badFit`,
-> `other`). `warning` is
-> `{code: "timeApart", hours}` when an ND2 reference was recorded more than
-> 12 h from the video. Building the profile never fails the upload. See [flat-field correction](../guides/videos-and-channels.md#flat-field-correction-uneven-illumination).
+> `other`). `warnings` lists `{code: "timeApart", hours}` (an ND2 reference
+> recorded more than 12 h from the video), `{code: "otherAngle", video,
+> reference}` (at another TIRF angle) and `{code: "levelUncertain"}` (hardly any
+> dark background in the video). A reference that gives no profile never fails the
+> upload; a rewrite of the frames that broke off does, and the upload is removed. See [flat-field correction](../guides/videos-and-channels.md#flat-field-correction-uneven-illumination).
 
 > **Channel replacement is whole-array.** `PATCH /channels` replaces the list, so
 > send every channel back with all of its fields, not just the one you changed.

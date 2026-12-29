@@ -30,7 +30,10 @@ export interface ChannelRemovalPlan {
    *  it is a no-op, not an error. */
   removedFrameIds: string[];
   /** Gap frames that lost their pixels because the real frame they are served
-   *  from was removed. They leave coverage but own no file to delete. */
+   *  from was removed. They leave coverage, and the blank picture extraction
+   *  wrote for them goes with them: outside coverage and `sparseFill` nothing
+   *  marks it as no exposure, and a channel measured from its stored frames
+   *  read it as zeros (review of PR #754). */
   sparseDependentsDropped: string[];
   /** The channel no longer exists on this container at all. */
   fullyRemoved: boolean;
@@ -89,7 +92,7 @@ export function applyChannelRemoval(
   // A sparse channel's gap frames hold no acquisition of their own; the
   // backend serves each from the last real frame before it. Delete that real
   // frame's PNG and the gaps have nothing left to be served from, so they
-  // leave coverage as well. They own no file, hence the separate list.
+  // leave coverage as well, on a list of their own.
   //
   // Read from `sparseFill`, NOT from `sparseFillFrameIds`. The id-keyed mirror
   // is documented as "PURELY A RENDERING OPTIMISATION ... nothing on the
@@ -362,10 +365,9 @@ export async function removeChannelFromFrames(
     // gallery already offers as its own operation, so refuse rather than leave
     // a row pointing at nothing.
     //
-    // The dependent GAP frames are checked too. They own no file, so they are
-    // absent from `removedFrameIds` — but they lose their pixels exactly the
-    // same way when the anchor they read from goes, so judging only the frames
-    // with files would leave a gap covered by nothing.
+    // The dependent GAP frames are checked too: they lose their pixels exactly
+    // the same way when the anchor they read from goes, so judging only
+    // `removedFrameIds` would leave a gap covered by nothing.
     const survivorFor = new Map<string, string>();
     for (const frameId of [
       ...plan.removedFrameIds,
@@ -394,7 +396,10 @@ export async function removeChannelFromFrames(
 
   // Second pass: every plan is valid, so mutate.
   for (const { containerId, plan, frames, indexById, survivorFor } of planned) {
-    for (const frameId of plan.removedFrameIds) {
+    for (const frameId of [
+      ...plan.removedFrameIds,
+      ...plan.sparseDependentsDropped,
+    ]) {
       const frameIndex = indexById.get(frameId);
       if (frameIndex === undefined) {
         continue;
@@ -418,9 +423,6 @@ export async function removeChannelFromFrames(
     // removed channel are rewritten.
     const removedSuffix = `/${channelName}.png`;
     for (const frame of frames) {
-      if (!plan.removedFrameIds.includes(frame.id)) {
-        continue;
-      }
       if (!frame.originalPath || !frame.originalPath.endsWith(removedSuffix)) {
         continue;
       }

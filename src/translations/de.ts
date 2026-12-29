@@ -493,16 +493,21 @@ export default {
       help: 'Korrigiert beim Hochladen kleine Verschiebungen zwischen Kanälen, indem jeder am ersten ausgerichtet wird (nur Translation).',
       confirm: 'Registrieren & hochladen',
       decline: 'Ohne Registrierung hochladen',
+      confirmNext: 'Registrieren',
+      declineNext: 'Nicht registrieren',
     },
     flatField: {
-      label: 'Ungleichmäßige Ausleuchtung korrigieren (Flat Field)',
-      help: 'Die TIRF-Ausleuchtung ist in der Mitte des Bildfelds stärker als am Rand, sodass derselbe Mikrotubulus in der Mitte heller erscheint. Wählen Sie eine Aufnahme einer fluoreszierenden Lösung mit denselben Einstellungen: Die hintergrundbereinigten Intensitäten in den exportierten Tabellen werden dann durch ihr Ausleuchtungsprofil geteilt. Rohspalten, angezeigte Bilder und Segmentierung bleiben unverändert. Das Video selbst taugt nicht als Referenz: Ein rohes TIRF-Bild besteht größtenteils aus dem Kamera-Offset und wirkt deshalb gleichmäßig, auch wenn die Ausleuchtung es nicht ist.',
+      promptTitle: 'Ungleichmäßige Ausleuchtung korrigieren?',
+      help: 'Das TIRF-Licht ist in der Mitte des Bildfelds stärker als am Rand, sodass derselbe Mikrotubulus in der Mitte heller aussieht. Wenn Sie Ja wählen, werden beim Hochladen die Bilder selbst korrigiert: Editor, Segmentierung, Kymographen und exportierte Intensitäten verwenden dann die korrigierten Bilder. Das lässt sich später nicht ausschalten; die Originaldaten bleiben wie aufgenommen erhalten. Die Korrektur braucht eine Aufnahme einer fluoreszierenden Lösung mit demselben Objektiv, Laser, TIRF-Winkel und derselben Vergrößerung, auf demselben Teil des Kamerachips wie das Video oder auf einem größeren, wenn beide Dateien .nd2 sind. Das Video selbst taugt nicht als Referenz: Ein rohes TIRF-Bild besteht größtenteils aus dem Kamera-Offset und wirkt deshalb gleichmäßig, auch wenn die Ausleuchtung es nicht ist.',
+      decline: 'Nein, wie aufgenommen hochladen',
+      confirm: 'Ja, Bilder korrigieren',
+      upload: 'Korrigieren & hochladen',
       pick: 'Referenzdateien auswählen',
       pickHint:
         'Eine .nd2- oder .tif-Datei einer fluoreszierenden Lösung pro Fluoreszenzkanal, zugeordnet über die Laserlinie (z. B. 488) oder die Wellenlänge. Eine einkanalige .tif nennt ihre Linie im Dateinamen (InSol 488.tif). IRM wird nie korrigiert.',
       remove: '{{name}} entfernen',
       needReference:
-        'Wählen Sie eine Referenzdatei oder schalten Sie die Korrektur aus.',
+        'Wählen Sie eine Referenzdatei, oder gehen Sie zurück und laden Sie ohne Korrektur hoch.',
       stillImages:
         'Korrigiert werden nur Videos und Stapel (.nd2, mehrseitige .tif); Einzelbilder werden unverändert hochgeladen.',
       tooLarge:
@@ -511,21 +516,27 @@ export default {
       wrongType:
         '{{name}}: Eine Referenz muss eine .nd2- oder .tif-Datei sein.',
       applied:
-        '{{file}}: Die Intensitäten von {{channels}} werden auf ungleichmäßige Ausleuchtung korrigiert.',
+        '{{file}}: Die Bilder von {{channels}} wurden auf ungleichmäßige Ausleuchtung korrigiert.',
       notApplied:
-        '{{file}}: {{channel}} wird nicht auf ungleichmäßige Ausleuchtung korrigiert, {{reason}}.',
+        '{{file}}: Die Bilder von {{channel}} wurden nicht auf ungleichmäßige Ausleuchtung korrigiert und bleiben wie aufgenommen, {{reason}}.',
+      nothingToCorrect:
+        '{{file}}: Nichts wurde auf ungleichmäßige Ausleuchtung korrigiert, die Datei enthält keinen Fluoreszenzkanal eines Videos.',
       reason: {
-        noReference: 'keine Referenzdatei passt dazu',
+        noReference:
+          'keine Referenzdatei passt dazu (nennen Sie die Laserlinie im Kanalnamen oder bei einer Datei mit nur einem Kanal im Dateinamen, z. B. 488)',
         ambiguous:
           'mehrere Referenzen passen dazu: laden Sie für seine Laserlinie ein einziges Bild der Lösung hoch',
         unreadable: 'die Referenzdatei konnte nicht gelesen werden',
         sizeMismatch: 'die Referenz hat eine andere Bildgröße',
+        otherSetup:
+          'die Referenz wurde mit einer anderen Kamera, einem anderen Kameramodus oder einer anderen Vergrößerung aufgenommen oder auf einem Teil des Chips, der das Video nicht abdeckt',
         unsupportedData: 'seine Bilder sind keine rohen Kamerawerte',
         noPlanes:
           'es gibt kein Bild, aus dem sich der Kamera-Offset schätzen lässt',
         weakReference:
-          'die Referenz ist für ein verlässliches Profil zu dunkel: ein kleiner Fehler im Kamera-Offset würde es verzerren',
-        badFit: 'die Referenz ergibt kein brauchbares Ausleuchtungsprofil',
+          'die Referenz ist gegenüber dem Hintergrund des Videos für ein verlässliches Profil zu dunkel',
+        badFit:
+          'die Referenz zeigt kein klares Ausleuchtungsprofil (ist es ein Bild der Probe statt der Lösung?)',
         otherLine: 'die Referenz gehört zu einer anderen Laserlinie',
         irmChannel: 'die Datei zeichnet ihn auf dem IRM-Lichtweg auf',
         lineConflict:
@@ -535,10 +546,14 @@ export default {
         saturated: 'die Referenz ist gesättigt (überbelichtet)',
         offsetMismatch:
           'die Referenz wurde mit einer anderen Kameraeinstellung aufgenommen',
-        other: 'das Profil konnte nicht erstellt werden',
+        other: 'die Korrektur konnte nicht durchgeführt werden',
       },
       timeApart:
         '{{file}}: Die Referenz für {{channel}} wurde {{hours}} h vom Video entfernt aufgenommen. Wurde das Mikroskop dazwischen neu justiert, nehmen Sie eine neue auf.',
+      otherAngle:
+        '{{file}}: Die Referenz für {{channel}} wurde mit einem anderen TIRF-Winkel aufgenommen (Referenz {{reference}}, Video {{video}}), das Licht kann darauf also anders verteilt sein. Nehmen Sie die Lösung für eine verlässliche Korrektur mit dem Winkel des Videos auf.',
+      levelUncertain:
+        '{{file}}: {{channel}} wurde korrigiert, aber das Video hat wenig dunklen Hintergrund, aus dem sich der Wert ohne Licht bestimmen lässt; dunkle Stellen können um einige Zählwerte abweichen.',
     },
     projectRequired:
       'Sie müssen ein Projekt auswählen, bevor Sie Bilder hochladen können',
@@ -596,7 +611,7 @@ export default {
           'Bilddrift wird korrigiert (Position {{index}}/{{total}})',
         position: 'Position {{index}}/{{total}}',
         generatingThumbnail: 'Vorschaubild wird erzeugt',
-        flatField: 'Ausleuchtungsprofil wird erstellt',
+        flatField: 'Ungleichmäßige Ausleuchtung wird korrigiert',
         persistingPositions: 'Positionen werden gespeichert',
         videoReady: 'Video bereit',
       },
@@ -2047,7 +2062,7 @@ export default {
         kymographs:
           'Sobald ein Video verfolgte Mikrotubuli hat, bietet die Projektseite eine Ansicht Kymographen und der Video-Editor eine Schaltfläche Kymographen, die den Kymograph-Editor öffnet.',
         flatField:
-          'Flat-Field-Korrektur beim Hochladen, optional: Aktivieren Sie im Upload-Dialog „Ungleichmäßige Ausleuchtung korrigieren“ und fügen Sie für jeden Fluoreszenzkanal eine Aufnahme einer fluoreszierenden Lösung hinzu. Die daraus gemessene Ausleuchtung teilt die hintergrundkorrigierten Intensitäten des Mikrotubuli-Exports und der Kymographen, sodass ein Filament in einer Ecke so hell erscheint wie dasselbe Filament in der Mitte (unkorrigiert sind die Ecken bis zu etwa 40 % dunkler). Die Lösungsaufnahme ist nötig, weil ein rohes TIRF-Bild gleichmäßig ausgeleuchtet aussieht: Etwa 90 % jedes Pixelwerts sind der Kamera-Offset, und die Ungleichmäßigkeit steckt in den wenigen Zählwerten darüber. Ohne Referenz wird nichts korrigiert; IRM, hinzugefügte Kanäle, Einzelbilder und als .mp4 oder .avi hochgeladene Filme (kodierte Bilder, keine Kamerawerte) werden nie korrigiert. Eine Referenz einer anderen Laserlinie, eine für ein verlässliches Profil zu dunkle, eine mit Luftblase oder Kammerrand und eine übersteuerte werden nicht verwendet, und die Upload-Karte sagt warum.',
+          'Ungleichmäßige Ausleuchtung (Flat Field), Frage beim Hochladen: Nachdem Sie eine .nd2- oder .tif-Datei in einem Mikrotubuli-Projekt abgelegt haben, fragt die App, ob sie korrigiert werden soll. Für ein Ja brauchen Sie für jeden Fluoreszenzkanal eine Aufnahme einer fluoreszierenden Lösung, auf das Glas fokussiert, mit demselben Objektiv, Laser, TIRF-Winkel und derselben Vergrößerung, auf demselben Teil des Kamerachips (oder auf einem größeren, wenn beide Dateien .nd2 sind: Dann passt eine Aufnahme des ganzen Chips für jeden Ausschnitt). Dann werden die Bilder selbst korrigiert, einmalig und endgültig, sodass ein Filament in einer Ecke demselben Filament in der Mitte in Aussehen und Messwert deutlich näher kommt (unkorrigiert sind die Ecken bis zu etwa 40 % dunkler), und Editor, Segmentierung, Kymographen und Exporte verwenden die korrigierten Bilder. Die Originaldaten bleiben wie aufgenommen erhalten. Die Lösungsaufnahme ist nötig, weil ein rohes TIRF-Bild gleichmäßig ausgeleuchtet aussieht: Etwa 90 % jedes Pixelwerts sind der Kamera-Offset, und die Ungleichmäßigkeit steckt in den wenigen Zählwerten darüber. Ohne Referenz wird nichts korrigiert; IRM, hinzugefügte Kanäle, Einzelbilder und als .mp4 oder .avi hochgeladene Filme (kodierte Bilder, keine Kamerawerte) werden nie korrigiert. Eine Referenz einer anderen Laserlinie, eine für ein verlässliches Profil zu dunkle, eine mit anderer Kamera, Vergrößerung oder von einem anderen Teil des Chips, eine mit Luftblase oder Kammerrand und eine übersteuerte werden nicht verwendet, und die Upload-Karte sagt warum.',
       },
     },
 
@@ -2525,7 +2540,7 @@ export default {
         'Optionale Stufen enden mit einer Warnung, der Rest des Pakets entsteht trotzdem. Bei der Mikrotubuli-Intensität wird ein eingeschränkter Lauf zusätzlich im Paket selbst festgehalten — in metrics_status.json und am Anfang des Messwert-Leitfadens. Prüfen Sie das, bevor Sie sich auf ein Blatt verlassen.',
       flatFieldNote: 'Auf ungleichmäßige Ausleuchtung korrigierte Intensitäten',
       flatFieldNoteText:
-        'Wurde ein Video mit einer Referenzaufnahme einer fluoreszierenden Lösung hochgeladen, werden signalMinusBackground in Microtubule Metrics und intensity_minus_background in den Trajektorien- und Segmenttabellen der Kymographen durch die gemessene Ausleuchtung geteilt. Die Spalte flatFieldProfile (flat_field_profile in den Kymographentabellen) nennt das verwendete Profil und ist leer, wo nichts korrigiert wurde. Rohe Band- und Hintergrundwerte werden nie verändert.',
+        'Wurde ein Video beim Hochladen auf ungleichmäßige Ausleuchtung korrigiert, werden alle Intensitäten in Microtubule Metrics und in den Kymographentabellen, einschließlich des Hintergrunds, in den korrigierten Bildern gemessen, also in denen, die der Editor zeigt. Die Spalte flatFieldProfile (flat_field_profile in den Kymographentabellen) nennt das verwendete Profil und ist leer, wo nichts korrigiert wurde. Teilen Sie die Werte nicht noch einmal durch die Ausleuchtung.',
     },
 
     // Automatisierte Assays

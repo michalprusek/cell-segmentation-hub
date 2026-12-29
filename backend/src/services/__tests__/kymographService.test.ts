@@ -83,7 +83,8 @@ import {
   buildKymograph,
   buildKymographBatch,
   everyTrackHasTimeEdge,
-  kymographFlatFieldStamp,
+  FLAT_FIELD_UNREADABLE,
+  kymographFlatFieldProfile,
   KymographTrackNotFoundError,
   loadKymographContainerContext,
   mlBodyOutputPixels,
@@ -738,22 +739,11 @@ describe('buildKymograph', () => {
     );
     const files = new Map<string, string>();
 
+    // The keys the Node side does not read are left out.
     const profile = {
       schema: 'spheroseg.flat_field/1',
-      id: 'a1b2c3d4e5f6',
       label: 'insol.nd2:488:a1b2c3d4e5f6',
-      degree: 1,
       coefficients: [1, 0.05, -0.05],
-      width: 64,
-      height: 64,
-      offset: 109.5,
-      offset_source: 'estimated',
-      reference: { file: 'insol.nd2', channel: '488' },
-      n_fields: 4,
-      fit_r2: 0.99,
-      corner_over_centre: [0.7, 0.68, 0.66, 0.65],
-      signal_above_offset: 820,
-      clipped_fraction: 0,
     };
 
     beforeEach(() => {
@@ -770,7 +760,7 @@ describe('buildKymograph', () => {
       files.set(
         path.join(containerDir, 'flat_field.json'),
         JSON.stringify({
-          schema: 'spheroseg.flat_field_sidecar/1',
+          schema: 'spheroseg.flat_field_sidecar/2',
           createdAt: '2026-12-18T00:00:00Z',
           references: ['insol.nd2'],
           channels: { TIRF_488: profile, added_561: profile },
@@ -823,49 +813,46 @@ describe('buildKymograph', () => {
         detectVelocity,
       });
 
-    it('sends the channel profile with its stored shifts and names it', async () => {
+    // The kymograph samples the stored frames, which the upload corrected. An
+    // ML told the profile would divide a second time.
+    it.each([true, false])(
+      'tells the ML nothing of the correction (detecting: %s)',
+      async detect => {
+        mockAxios.post.mockResolvedValue({
+          data: { ...ML_RESPONSE.data, tracks: [] },
+        });
+        await request('TIRF_488', detect);
+        const body = mockAxios.post.mock.calls[0][1];
+        expect(JSON.stringify(body)).not.toMatch(/flat|coefficients/);
+      }
+    );
+
+    it('names what the measured frames were corrected with', async () => {
       mockAxios.post.mockResolvedValue({
-        data: {
-          ...ML_RESPONSE.data,
-          tracks: [],
-          flat_field_profile: 'insol.nd2:488:a1b2c3d4e5f6',
-        },
+        data: { ...ML_RESPONSE.data, tracks: [] },
       });
+      const label = 'insol.nd2:488:a1b2c3d4e5f6';
+      expect((await request('TIRF_488')).flatFieldProfile).toBe(label);
+      // Nothing measured, a channel left as recorded, and an added channel
+      // (even with a profile on file): none.
+      expect((await request('TIRF_488', false)).flatFieldProfile).toBeNull();
+      expect((await request('IRM')).flatFieldProfile).toBeNull();
+      expect((await request('added_561')).flatFieldProfile).toBeNull();
 
-      const result = await request('TIRF_488');
-
-      const body = mockAxios.post.mock.calls[0][1];
-      expect(body.flat_field.shifts).toEqual({ '0': [2, -3] });
-      expect(body.flat_field.profile).toMatchObject({
-        schema: 'spheroseg.flat_field/1',
-        degree: 1,
-        coefficients: [1, 0.05, -0.05],
-        width: 64,
-        height: 64,
-      });
-      // Rebuilt from known keys; the ML derives the id and label itself.
-      expect(body.flat_field.profile).not.toHaveProperty('label');
-      expect(result.flatFieldProfile).toBe('insol.nd2:488:a1b2c3d4e5f6');
-    });
-
-    it('sends nothing without detection: nothing is measured', async () => {
-      const result = await request('TIRF_488', false);
-
-      expect(mockAxios.post.mock.calls[0][1]).not.toHaveProperty('flat_field');
-      expect(result.flatFieldProfile).toBeNull();
-    });
-
-    it('sends nothing for a channel without a profile', async () => {
-      const result = await request('IRM');
-
-      expect(mockAxios.post.mock.calls[0][1]).not.toHaveProperty('flat_field');
-      expect(result.flatFieldProfile).toBeNull();
-    });
-
-    it('sends nothing for an added channel, even with a profile on file', async () => {
-      await request('added_561');
-
-      expect(mockAxios.post.mock.calls[0][1]).not.toHaveProperty('flat_field');
+      const container = {
+        id: 'container-1',
+        projectId: 'proj-42',
+        channels: [{ name: 'TIRF_488' }],
+      };
+      expect(await kymographFlatFieldProfile(container, 'TIRF_488')).toBe(label);
+      expect(await kymographFlatFieldProfile(container, 'gone')).toBeNull();
+      // Null says "as recorded", so a file that cannot be read says itself.
+      files.set(path.join(containerDir, 'flat_field.json'), '{"schema"');
+      expect(await kymographFlatFieldProfile(container, 'TIRF_488')).toBe(
+        FLAT_FIELD_UNREADABLE
+      );
+      files.delete(path.join(containerDir, 'flat_field.json'));
+      expect(await kymographFlatFieldProfile(container, 'TIRF_488')).toBeNull();
     });
 
     // Not flat-field: every request of a shifted frame names its registration
@@ -974,87 +961,6 @@ describe('buildKymograph', () => {
         'KymographService',
         expect.objectContaining({ zeroBorder: 'sampled' })
       );
-    });
-
-    // The kymograph store names its trajectories by this stamp
-    // (kymographRenderStore.ts): it must change with whatever is sent.
-    describe('the stamp of what is sent', () => {
-      const CONTAINER = {
-        id: 'container-1',
-        projectId: 'proj-42',
-        channels: [
-          { name: 'IRM', type: 'irm' },
-          { name: 'TIRF_488', type: 'fluorescent' },
-          { name: 'added_561', type: 'fluorescent', pngBacked: true },
-        ],
-      };
-      const sidecar = (channels: Record<string, unknown>) =>
-        files.set(
-          path.join(containerDir, 'flat_field.json'),
-          JSON.stringify({
-            schema: 'spheroseg.flat_field_sidecar/1',
-            createdAt: '2026-12-18T00:00:00Z',
-            references: ['insol.nd2'],
-            channels,
-            skipped: {},
-          })
-        );
-
-      const stampOf = async (channel: string) =>
-        (await kymographFlatFieldStamp(CONTAINER, channel)).stamp;
-      const NONE = { stamp: 'none', profileId: null };
-
-      it("is 'none' where nothing is sent", async () => {
-        expect(await kymographFlatFieldStamp(CONTAINER, 'IRM')).toEqual(NONE);
-        expect(await kymographFlatFieldStamp(CONTAINER, 'added_561')).toEqual(
-          NONE
-        );
-        expect(await kymographFlatFieldStamp(CONTAINER, 'gone')).toEqual(NONE);
-        files.delete(path.join(containerDir, 'flat_field.json'));
-        expect(await kymographFlatFieldStamp(CONTAINER, 'TIRF_488')).toEqual(
-          NONE
-        );
-      });
-
-      it('names the id of the profile sent, which is not itself sent', async () => {
-        const first = await kymographFlatFieldStamp(CONTAINER, 'TIRF_488');
-        expect(first.profileId).toBe('a1b2c3d4e5f6');
-        sidecar({ TIRF_488: { ...profile, id: undefined } });
-        expect(await kymographFlatFieldStamp(CONTAINER, 'TIRF_488')).toEqual({
-          stamp: first.stamp,
-          profileId: null,
-        });
-      });
-
-      it('is a hash of what is sent, and changes with the profile and the shifts', async () => {
-        const first = await stampOf('TIRF_488');
-        expect(first).toMatch(/^[0-9a-f]{40}$/);
-        expect(await stampOf('TIRF_488')).toBe(first);
-
-        sidecar({
-          TIRF_488: { ...profile, coefficients: [1, 0.06, -0.05] },
-        });
-        const otherProfile = await stampOf('TIRF_488');
-        expect(otherProfile).not.toBe(first);
-
-        sidecar({ TIRF_488: profile });
-        expect(await stampOf('TIRF_488')).toBe(first);
-        files.set(
-          path.join(containerDir, 'registration.json'),
-          JSON.stringify({
-            channels: ['IRM', 'TIRF_488'],
-            frames: {
-              '0': [
-                [0, 0],
-                [1, -3],
-              ],
-            },
-          })
-        );
-        const otherShifts = await stampOf('TIRF_488');
-        expect(otherShifts).not.toBe(first);
-        expect(otherShifts).not.toBe(otherProfile);
-      });
     });
   });
 

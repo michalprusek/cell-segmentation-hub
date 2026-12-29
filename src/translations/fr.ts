@@ -489,16 +489,21 @@ export default {
       help: 'Corrige les petits décalages entre canaux au téléversement en alignant chacun sur le premier (translation uniquement).',
       confirm: 'Recaler et téléverser',
       decline: 'Téléverser sans recalage',
+      confirmNext: 'Recaler',
+      declineNext: 'Ne pas recaler',
     },
     flatField: {
-      label: 'Corriger l’éclairage inégal (flat field)',
-      help: 'L’éclairage TIRF est plus intense au centre du champ que sur les bords : le même microtubule paraît donc plus brillant au centre. Choisissez une image d’une solution fluorescente prise avec les mêmes réglages : les intensités après soustraction du fond des tableaux exportés sont alors divisées par son profil d’éclairage. Les colonnes brutes, les images affichées et la segmentation restent inchangées. La vidéo ne peut pas servir de référence à elle-même : une image TIRF brute est surtout constituée de l’offset de la caméra, elle paraît donc uniforme même quand l’éclairage ne l’est pas.',
+      promptTitle: 'Corriger l’éclairage inégal ?',
+      help: 'La lumière TIRF est plus intense au centre du champ que sur les bords : le même microtubule paraît donc plus brillant au centre. Si vous répondez oui, ce sont les images elles-mêmes qui sont corrigées au téléversement : l’éditeur, la segmentation, les kymographes et les intensités exportées utilisent alors les images corrigées. Ce choix ne peut pas être annulé ensuite ; les données originales sont conservées telles qu’elles ont été enregistrées. La correction nécessite une image d’une solution fluorescente prise avec le même objectif, le même laser, le même angle TIRF et le même grossissement, sur la même partie du capteur de la caméra que la vidéo, ou sur une plus grande si les deux fichiers sont des .nd2. La vidéo ne peut pas servir de référence à elle-même : une image TIRF brute est surtout constituée de l’offset de la caméra, elle paraît donc uniforme même quand l’éclairage ne l’est pas.',
+      decline: 'Non, téléverser tel quel',
+      confirm: 'Oui, corriger les images',
+      upload: 'Corriger et téléverser',
       pick: 'Choisir les fichiers de référence',
       pickHint:
         'Un .nd2 ou .tif de solution fluorescente par canal fluorescent, associé par raie laser (p. ex. 488) ou longueur d’onde. Un .tif à un seul canal indique sa raie dans le nom du fichier (InSol 488.tif). L’IRM n’est jamais corrigé.',
       remove: 'Retirer {{name}}',
       needReference:
-        'Choisissez un fichier de référence ou désactivez la correction.',
+        'Choisissez un fichier de référence, ou revenez en arrière et téléversez sans la correction.',
       stillImages:
         'Seules les vidéos et les piles (.nd2, .tif multipage) sont corrigées ; les images fixes sont téléversées telles quelles.',
       tooLarge:
@@ -506,21 +511,27 @@ export default {
       tooMany: 'Au plus {{max}} fichiers de référence.',
       wrongType: '{{name}} : une référence doit être un fichier .nd2 ou .tif.',
       applied:
-        '{{file}} : les intensités de {{channels}} seront corrigées de l’éclairage inégal.',
+        '{{file}} : les images de {{channels}} ont été corrigées de l’éclairage inégal.',
       notApplied:
-        '{{file}} : {{channel}} ne sera pas corrigé de l’éclairage inégal, {{reason}}.',
+        '{{file}} : les images de {{channel}} n’ont pas été corrigées de l’éclairage inégal et restent telles qu’enregistrées, {{reason}}.',
+      nothingToCorrect:
+        '{{file}} : rien n’a été corrigé pour l’éclairage inégal, le fichier ne contient aucun canal fluorescent de vidéo.',
       reason: {
-        noReference: 'aucun fichier de référence ne lui correspond',
+        noReference:
+          'aucun fichier de référence ne lui correspond (indiquez la raie laser dans le nom du canal ou, pour un fichier à un seul canal, dans celui du fichier, p. ex. 488)',
         ambiguous:
           'plusieurs références lui correspondent : chargez une seule image de solution de sa raie laser',
         unreadable: 'le fichier de référence n’a pas pu être lu',
         sizeMismatch: 'la référence a une autre taille d’image',
+        otherSetup:
+          'la référence a été prise avec une autre caméra, un autre mode de caméra ou un autre grossissement, ou sur une partie du capteur qui ne couvre pas la vidéo',
         unsupportedData:
           'ses images ne sont pas des valeurs brutes de la caméra',
         noPlanes: 'aucune image ne permet d’estimer l’offset de la caméra',
         weakReference:
-          'la référence est trop faible pour un profil fiable : une petite erreur sur l’offset de la caméra le fausserait',
-        badFit: 'la référence ne donne pas de profil d’éclairage utilisable',
+          'la référence est trop faible par rapport au fond de la vidéo pour un profil fiable',
+        badFit:
+          'la référence ne montre pas de profil d’éclairage net (est-ce une image de l’échantillon plutôt que de la solution ?)',
         otherLine: 'la référence est d’une autre raie laser',
         irmChannel: 'son fichier l’enregistre sur le trajet lumineux IRM',
         lineConflict:
@@ -530,10 +541,14 @@ export default {
         saturated: 'la référence est saturée (surexposée)',
         offsetMismatch:
           'la référence a été acquise avec un autre réglage de la caméra',
-        other: 'le profil n’a pas pu être construit',
+        other: 'la correction n’a pas pu être effectuée',
       },
       timeApart:
         '{{file}} : la référence de {{channel}} a été acquise à {{hours}} h de la vidéo. Si le microscope a été réaligné entre-temps, acquérez-en une nouvelle.',
+      otherAngle:
+        '{{file}} : la référence de {{channel}} a été prise à un autre angle TIRF (référence {{reference}}, vidéo {{video}}), la lumière peut donc s’y répartir autrement. Pour une correction fiable, enregistrez la solution à l’angle de la vidéo.',
+      levelUncertain:
+        '{{file}} : {{channel}} a été corrigé, mais la vidéo a peu de fond sombre permettant d’estimer le niveau sans lumière ; les zones faibles peuvent s’écarter de quelques comptes.',
     },
     projectRequired:
       'Vous devez sélectionner un projet avant de pouvoir télécharger des images',
@@ -590,7 +605,7 @@ export default {
           'Correction de la dérive (position {{index}}/{{total}})',
         position: 'Position {{index}}/{{total}}',
         generatingThumbnail: 'Génération de la vignette',
-        flatField: 'Construction du profil d’éclairage',
+        flatField: 'Correction de l’éclairage inégal',
         persistingPositions: 'Enregistrement des positions',
         videoReady: 'Vidéo prête',
       },
@@ -2035,7 +2050,7 @@ export default {
         kymographs:
           'Dès qu’une vidéo a des microtubules suivis, la page du projet propose une vue Kymographes et l’éditeur vidéo un bouton Kymographes qui ouvre l’éditeur de kymographes.',
         flatField:
-          'Correction de champ plat (flat field) au téléversement, facultative : cochez Corriger l’éclairage inégal dans la boîte de dialogue de téléversement et ajoutez une image d’une solution fluorescente pour chaque canal fluorescent. L’éclairage mesuré sur cette image divise les intensités après soustraction du fond dans l’export des microtubules et dans les kymographes, de sorte qu’un filament dans un coin paraît aussi brillant que le même filament au centre (sans correction, les coins paraissent jusqu’à environ 40 % plus sombres). L’image de solution est nécessaire car une image TIRF brute semble uniformément éclairée : environ 90 % de chaque pixel est l’offset de la caméra, et l’inégalité tient dans les quelques comptes au-dessus. Sans référence, rien n’est corrigé ; l’IRM, les canaux ajoutés, les images fixes et les vidéos importées en .mp4 ou .avi (images encodées, pas les comptes de la caméra) ne le sont jamais. Une référence d’une autre raie laser, trop faible pour un profil fiable, avec une bulle ou un bord de chambre, ou saturée n’est pas utilisée, et la carte de téléversement dit pourquoi.',
+          'Éclairage inégal (flat field), question posée au téléversement : après le dépôt d’un .nd2 ou .tif dans un projet de microtubules, l’application demande s’il faut le corriger. Pour répondre oui, il faut une image d’une solution fluorescente pour chaque canal fluorescent, mise au point sur le verre et prise avec le même objectif, le même laser, le même angle TIRF et le même grossissement, sur la même partie du capteur (ou une plus grande si les deux fichiers sont des .nd2 : une image du capteur entier convient alors à tous les recadrages). Les images elles-mêmes sont alors corrigées, une seule fois et définitivement, de sorte que l’aspect et la mesure d’un filament dans un coin se rapprochent nettement de ceux du même filament au centre (sans correction, les coins paraissent jusqu’à environ 40 % plus sombres), et l’éditeur, la segmentation, les kymographes et les exports utilisent les images corrigées. Les données originales sont conservées telles qu’elles ont été enregistrées. L’image de solution est nécessaire car une image TIRF brute semble uniformément éclairée : environ 90 % de chaque pixel est l’offset de la caméra, et l’inégalité tient dans les quelques comptes au-dessus. Sans référence, rien n’est corrigé ; l’IRM, les canaux ajoutés, les images fixes et les vidéos importées en .mp4 ou .avi (images encodées, pas les comptes de la caméra) ne le sont jamais. Une référence d’une autre raie laser, trop faible pour un profil fiable, prise avec une autre caméra, un autre grossissement ou une autre partie du capteur, avec une bulle ou un bord de chambre, ou saturée n’est pas utilisée, et la carte de téléversement dit pourquoi.',
       },
     },
 
@@ -2514,7 +2529,7 @@ export default {
         'Les étapes facultatives se soldent par un avertissement et le reste de l’archive est tout de même produit. Pour l’intensité des microtubules, une exécution dégradée est en outre consignée dans l’archive elle-même, dans metrics_status.json et en tête du guide des mesures : consultez-les avant de vous fier à une feuille.',
       flatFieldNote: 'Intensités corrigées de l’éclairage inégal',
       flatFieldNoteText:
-        'Si une vidéo a été téléversée avec une référence de solution fluorescente, signalMinusBackground dans Microtubule Metrics et intensity_minus_background dans les feuilles de trajectoires et de segments des kymographes sont divisés par l’éclairage mesuré. La colonne flatFieldProfile (flat_field_profile dans les feuilles des kymographes) nomme le profil utilisé et reste vide là où rien n’a été corrigé. Les valeurs brutes de la bande et du fond ne changent jamais.',
+        'Si l’éclairage inégal d’une vidéo a été corrigé au téléversement, toutes les intensités de Microtubule Metrics et des feuilles des kymographes, fonds compris, sont mesurées dans les images corrigées, celles que montre l’éditeur. La colonne flatFieldProfile (flat_field_profile dans les feuilles des kymographes) nomme le profil utilisé et reste vide là où rien n’a été corrigé. Ne divisez pas à nouveau par l’éclairage.',
     },
 
     // Essais automatisés

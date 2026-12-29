@@ -62,8 +62,8 @@ COPY --chown=app:app backend/segmentation/models/mt_measure.py /app/models/mt_me
 COPY --chown=app:app backend/src/services/video/pythonHelpers/channel_registration.py /app/models/channel_registration.py
 # The illumination (flat-field) profile, from the same one home, for the same
 # reason: a run builds it from its own solution fields and divides the
-# background-subtracted readouts by it, with the code the upload and the
-# /mt-metrics and /kymograph endpoints use (see mt_pipeline/flat.py).
+# background-subtracted readouts by it, with the fit the upload corrects
+# its stored frames with (see mt_pipeline/flat.py).
 COPY --chown=app:app backend/src/services/video/pythonHelpers/flat_field.py /app/models/flat_field.py
 
 # Where that package lives in THIS image. Set explicitly rather than left to the

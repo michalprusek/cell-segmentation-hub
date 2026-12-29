@@ -54,7 +54,6 @@ import {
   buildKymograph,
   buildKymographBatch,
   framePngPath,
-  kymographFlatFieldStamp,
   type KymographServiceInput,
   type KymographServiceResult,
   type KymographTrack,
@@ -74,7 +73,6 @@ import {
   invalidateChannelFrameStamps,
   isKymographStoreFileName,
   kymographStoreVersion,
-  storePartVersion,
 } from '../kymographRenderStore';
 import {
   KYMO_STORE_BATCH_ITEMS,
@@ -374,7 +372,7 @@ describe('a job', () => {
     );
   });
 
-  it('with a flat-field profile on file, stores the trajectories under a version naming it, keeps them, and asks again for nothing (#717)', async () => {
+  it('with a flat-field profile on file, stores the trajectories with it, keeps them, and asks again for nothing (#717)', async () => {
     const LABEL = 'insol.nd2:488:a1b2c3d4e5f6';
     const sidecar = path.join(
       h.uploadDir,
@@ -388,7 +386,7 @@ describe('a job', () => {
     await fs.writeFile(
       sidecar,
       JSON.stringify({
-        schema: 'spheroseg.flat_field_sidecar/1',
+        schema: 'spheroseg.flat_field_sidecar/2',
         createdAt: '2026-12-18T00:00:00Z',
         references: ['insol.nd2'],
         channels: {
@@ -413,12 +411,6 @@ describe('a job', () => {
         skipped: {},
       })
     );
-    const { stamp: flatField, profileId } = await kymographFlatFieldStamp(
-      ROW,
-      'GFP'
-    );
-    expect(flatField).not.toBe('none');
-    expect(profileId).toBe('a1b2c3d4e5f6');
     mockBatch.mockImplementation(async inputs =>
       inputs.map(input => ({
         result: {
@@ -433,17 +425,15 @@ describe('a job', () => {
     expect(await storeFiles()).toHaveLength(6);
     for (const t of ['t1', 't2', 't3']) {
       const version = await versionOf(t);
-      const autoVersion = storePartVersion({ version, flatField }, 'auto');
-      expect(autoVersion).not.toBe(version);
       expect(await storeFiles()).toEqual(
         expect.arrayContaining([
           `${version}.image.kymo.json`,
-          `${autoVersion}.auto.kymo.json`,
+          `${version}.auto.kymo.json`,
         ])
       );
       const stored = JSON.parse(
         await fs.readFile(
-          path.join(chDir(), `${autoVersion}.auto.kymo.json`),
+          path.join(chDir(), `${version}.auto.kymo.json`),
           'utf8'
         )
       );
@@ -461,64 +451,6 @@ describe('a job', () => {
       'KymographStore',
       expect.objectContaining({ stored: 0, mlChunks: 0, pruned: 0 })
     );
-  });
-
-  it.each<[string, string | null]>([
-    ['an uncorrected answer', null],
-    // Review of #717, round 2, finding 4: the answer must name the profile
-    // the stamp was read with, not merely some profile.
-    ['an answer corrected with another profile', 'insol.nd2:488:0123456789ab'],
-  ])('%s under a flat-field profile is not stored (#717)', async (_name, label) => {
-    const sidecar = path.join(
-      h.uploadDir,
-      'projects',
-      P,
-      'images',
-      C,
-      'flat_field.json'
-    );
-    await fs.mkdir(path.dirname(sidecar), { recursive: true });
-    await fs.writeFile(
-      sidecar,
-      JSON.stringify({
-        schema: 'spheroseg.flat_field_sidecar/1',
-        createdAt: '2026-12-18T00:00:00Z',
-        references: ['insol.nd2'],
-        channels: {
-          GFP: {
-            schema: 'spheroseg.flat_field/1',
-            id: 'a1b2c3d4e5f6',
-            label: 'insol.nd2:488:a1b2c3d4e5f6',
-            degree: 1,
-            coefficients: [1, 0.05, -0.05],
-            width: 64,
-            height: 64,
-            offset: 109.5,
-            offset_source: 'estimated',
-            reference: { file: 'insol.nd2', channel: '488' },
-            n_fields: 4,
-            fit_r2: 0.99,
-            corner_over_centre: [0.7, 0.68, 0.66, 0.65],
-            signal_above_offset: 820,
-            clipped_fraction: 0,
-          },
-        },
-        skipped: {},
-      })
-    );
-    mockBatch.mockImplementation(async inputs =>
-      inputs.map(input => ({
-        result: {
-          ...answer(input),
-          flatFieldProfile: input.detectVelocity ? label : null,
-        },
-      }))
-    );
-    svc.request(C, 'GFP');
-    await idle();
-    const files = await storeFiles();
-    expect(files.filter(f => f.endsWith('.image.kymo.json'))).toHaveLength(3);
-    expect(files.filter(f => f.endsWith('.auto.kymo.json'))).toHaveLength(0);
   });
 
   it('a tracking pass that re-mints every trackId but moves nothing asks the ML for nothing', async () => {

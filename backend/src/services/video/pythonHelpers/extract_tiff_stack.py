@@ -23,6 +23,7 @@ import json
 import re
 import sys
 from pathlib import Path
+from xml.etree import ElementTree
 
 import numpy as np
 
@@ -272,6 +273,26 @@ def _strip_bioformats_scaffold(
     return [f"c{idx}" for idx in indices]
 
 
+def _ome_channel_names(tf, count: int) -> list[str | None] | None:
+    """The ``<Channel Name>`` of the file's first OME image, None for a channel
+    without one: that two of three are named says which of them is the IRM.
+    None unless the image has ``count`` channels and the names differ."""
+    ome = getattr(tf, "ome_metadata", None)
+    if not isinstance(ome, str):
+        return None
+    try:
+        pixels = ElementTree.fromstring(ome).find(".//{*}Pixels")
+    except ElementTree.ParseError:
+        return None
+    channels = [] if pixels is None else pixels.findall("{*}Channel")
+    labels = [(c.get("Name") or "").strip() or None for c in channels]
+    return labels if len(labels) == count and _all_distinct(_named(labels)) else None
+
+
+def _named(labels: list[str | None]) -> list[str | None]:
+    return [n for n in labels if n]
+
+
 def _resolve_channel_names(
     tf, count: int, source_stem: str | None = None
 ) -> list[str | None]:
@@ -286,6 +307,10 @@ def _resolve_channel_names(
          bare index (``"c1"``/``"c2"``/…) so a shared source filename in
          the tail never leaks into the stored name.
       4. Genuinely distinct per-slice ``Labels`` used verbatim.
+      5. OME-XML ``<Channel Name>``, also when only some channels have one.
+         Without it an OME file's IRM channel reached the app as ``"Channel
+         1"``: typed fluorescent, and open to the illumination correction
+         (review of PR #754).
     When none yields ``count`` distinct names (e.g. an ImageJ-registered
     stack whose only label is the source filename, repeated per channel)
     we return all-``None`` so the caller falls back to ``"Channel N"`` —
@@ -307,11 +332,11 @@ def _resolve_channel_names(
         if isinstance(meta, dict):
             info = meta.get("Info") or meta.get("info") or ""
 
-        def accept(names: list[str] | None) -> list[str] | None:
+        def accept(names: list[str | None] | None) -> list[str | None] | None:
             """A candidate set, unless any of it is a file name."""
             if not names:
                 return None
-            if any(_looks_like_filename(n, source_stem) for n in names):
+            if any(_looks_like_filename(n, source_stem) for n in _named(names)):
                 return None
             return names
 
@@ -332,6 +357,9 @@ def _resolve_channel_names(
             return scaffold
         if _all_distinct(labels) and accept(labels):
             return labels
+        ome = accept(_ome_channel_names(tf, count))
+        if ome:
+            return ome
     except Exception as exc:
         # A regex/type/index bug in the helpers above would otherwise be
         # indistinguishable from "no metadata" and silently collapse every
@@ -917,14 +945,15 @@ def _load_and_resolve(src: Path) -> tuple[np.ndarray, dict]:
         )
 
     # If `_C_for_meta` was guessed before C was known, align it now.
-    if len(raw_channel_labels) != C:
-        raw_channel_labels = (raw_channel_labels + [None] * C)[:C]
+    if len(raw_channel_labels) < C:
+        raw_channel_labels = [None] * C
+    raw_channel_labels = raw_channel_labels[:C]
 
     # Final safety net: guarantee the channels are DISTINGUISHABLE. If the
     # resolver couldn't produce distinct names (collision after realignment,
     # or a degenerate source), drop to all-``None`` so every channel gets a
     # unique ``"Channel N"`` below — never two identical names.
-    if not _all_distinct(raw_channel_labels):
+    if not _all_distinct(_named(raw_channel_labels)):
         raw_channel_labels = [None] * C
 
     # Two parallel names per channel:
@@ -936,13 +965,19 @@ def _load_and_resolve(src: Path) -> tuple[np.ndarray, dict]:
     # `wavelengthNm` is parsed from the resolved name (e.g. "TIRF_491"→491)
     # so fluorescence channels type correctly downstream; label-free names
     # (IRM/BF) yield None and stay IRM.
+    # Labels that differ only in what a file name cannot hold ("TIRF 488" and
+    # "TIRF_488") would share one PNG, the last channel's: number them.
+    names = [_sanitize_name(raw, f"Channel_{i + 1}")
+             for i, raw in enumerate(raw_channel_labels)]
+    if not _all_distinct(names):
+        names = [f"{n[:_CHANNEL_NAME_MAX_LEN - 4]}_{i + 1}" for i, n in enumerate(names)]
     channels: list[dict] = []
     for i in range(C):
         raw = raw_channel_labels[i]
         display = raw if (isinstance(raw, str) and raw.strip()) else f"Channel {i + 1}"
         channels.append(
             {
-                "name": _sanitize_name(raw, f"Channel_{i + 1}"),
+                "name": names[i],
                 "displayName": display,
                 "wavelengthNm": _wavelength_from_name(raw),
             }

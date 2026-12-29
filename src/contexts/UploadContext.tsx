@@ -21,7 +21,7 @@ import {
   UploadOperationText,
 } from '@/lib/uploadUtils';
 import { VIDEO_UPLOAD_TRANSFER_SHARE } from '@/lib/constants';
-import { flatFieldNotices } from '@/lib/flatField';
+import { flatFieldNotices, holdsCameraCounts } from '@/lib/flatField';
 
 export interface UploadSession {
   id: string;
@@ -53,9 +53,9 @@ interface UploadContextType {
     /** Opt-in multimodal channel registration at extraction (MT projects only;
      *  the backend re-gates by project type). */
     registerChannels?: boolean,
-    /** Fluorescent-solution references for flat-field correction, sent with
-     *  every VIDEO of the batch (MT projects only; the backend re-gates).
-     *  Still images are uploaded uncorrected. */
+    /** Fluorescent-solution references: correct the frames of every VIDEO of
+     *  the batch for uneven illumination (MT projects only; the backend
+     *  re-gates). Still images are uploaded as they are. */
     flatFieldReferences?: File[]
   ) => string;
   cancelUpload: (sessionId?: string) => void;
@@ -486,6 +486,10 @@ export const UploadProvider: React.FC<{ children: React.ReactNode }> = ({
             // Published for the `videoUploadProgress` socket handler, which
             // continues this file's slice once the transfer is done.
             videoSliceRef.current = { index: i, segment };
+            const references =
+              flatFieldReferences?.length && holdsCameraCounts(vfile)
+                ? flatFieldReferences
+                : undefined;
             try {
               const uploaded = await apiClient.uploadVideo(
                 projectId,
@@ -527,16 +531,19 @@ export const UploadProvider: React.FC<{ children: React.ReactNode }> = ({
                 },
                 registerChannels,
                 signal,
-                flatFieldReferences
+                references
               );
               videoSuccess++;
               // What the server did with the references, kept on the card past
-              // the progress text (`storedAs: 'image'` never carries any; a
-              // stubbed client in tests may resolve nothing at all).
-              const notes =
-                uploaded && uploaded.storedAs !== 'image'
-                  ? flatFieldNotices(vfile.name, uploaded.flatField)
-                  : [];
+              // the progress text.
+              const notes = references
+                ? flatFieldNotices(
+                    vfile.name,
+                    uploaded.storedAs === 'image'
+                      ? undefined
+                      : uploaded.flatField
+                  )
+                : [];
               if (notes.length > 0) {
                 setSessions(prev => {
                   const s = prev[sessionId];

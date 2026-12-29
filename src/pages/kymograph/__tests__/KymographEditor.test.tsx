@@ -1685,7 +1685,7 @@ describe('KymographEditor: the rest of the page', () => {
     vi.mocked(renderKymographTrack).mockImplementation(
       async (_c, trackId, req) =>
         req.mode === 'image'
-          ? // The picture is never corrected: its answer names no profile.
+          ? // Only the trajectories call names the profile.
             imageResponse({ trackId })
           : savedResponse(trackId === 'track_B' ? SET_B : SET, {
               flatFieldProfile: LABEL,

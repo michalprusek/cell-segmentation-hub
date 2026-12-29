@@ -1,19 +1,27 @@
-"""CLI: build an uploaded container's illumination (flat-field) profiles.
+"""CLI: correct an uploaded container's pictures for uneven illumination.
 
 WHAT IT IS FOR
 --------------
 A TIRF field is not lit evenly: once the camera offset is subtracted, the
 corners of the 2026-12-17 InSol (fluorescent solution) images read 0.60-0.69 of
 the centre, with the brightest point off centre. The same microtubule therefore
-reads up to ~1.6x brighter in the middle of the frame than in a corner. Dividing
-the BACKGROUND-SUBTRACTED readout by the profile F (mean 1, so values stay in
-counts) removes that. ``flat_field.py`` holds the profile; this script builds it
-for one upload from the fluorescent-solution reference file(s) the user picked
-in the upload dialog, and writes it next to the container's original as
-``flat_field.json``. The exporters (MT metrics, kymograph velocities) read the
-sidecar and send the profile to the ML service, which applies it per pixel.
-Nothing here touches a pixel: the frames, the display and the segmentation
-input stay exactly as extracted.
+reads up to ~1.6x brighter in the middle of the frame than in a corner. The
+user is asked at upload whether to correct that. If so, this script
+
+1. fits the illumination F (mean 1, so values stay in counts) from the
+   fluorescent-solution reference file(s) picked in the upload dialog
+   (``flat_field.py``);
+2. REWRITES every stored frame of each corrected channel with the corrected
+   picture (``flat_field.PictureCorrection``), so the editor, the segmentation
+   and the kymographs all work on it;
+3. records the profile next to the container's original as
+   ``flat_field.json``. The sidecar means "the frames of these channels ARE
+   corrected", and the MT metrics export measures those channels from their
+   stored frames instead of the original. The original file itself is never
+   changed.
+
+It runs after channel registration and drift correction, so a stored frame may
+be shifted; F is read at the sensor pixel (``registration.json``).
 
 WHY A SEPARATE REFERENCE, AND WHY THE OFFSET COMES FROM THE MOVIE
 ------------------------------------------------------------------
@@ -118,6 +126,9 @@ a line in conflict, with another line or with an unknown one.
 Usage:
 
     build_flat_field.py '<spec json>'
+    build_flat_field.py -            (the spec on stdin: 1536 positions, the most
+                                      one upload may have, are 160 KB of paths,
+                                      over Linux's 128 KB for one argument)
 
     {"containers": ["/abs/container/dir", ...],
      "channels":   [{"name": "TIRF_488", "displayName": "TIRF 488",
@@ -126,18 +137,34 @@ Usage:
      "video":      "/abs/container/dir/original.nd2"}      (optional)
 
 ``video`` is the uploaded movie, read for its pixel type (a movie that is not
-raw uint8/uint16 counts is refused, see :func:`video_dtype`) and its
-acquisition time: a
-reference recorded more than :data:`MAX_HOURS_APART` hours away from it is
-still used, but the channel's outcome carries a ``timeApart`` warning (the lamp,
-the alignment or the TIRF angle may have changed in between).
+raw uint8/uint16 counts is refused, see :func:`video_dtype`), its acquisition
+time and how each channel was recorded (:class:`Setup`).
 
-Writes ``<container>/flat_field.json`` into EVERY container dir (the positions
-of one multi-position upload share the camera and the illumination, so they
-share the profile) and prints one JSON object: per channel either ``applied``
-with the profile's id and label, or ``applied: false`` with a ``reason`` code
-(:data:`REASONS`) and a message. Exit 0 whenever it could decide, including
-when nothing could be corrected; 2 on a malformed spec.
+A reference stands for the movie pixel by pixel. Where both files record it
+(ND2), one of another camera, magnification or readout, or of a part of the
+sensor that does not cover the movie's, is refused (``otherSetup``): two movies
+of one day and one size came from regions 233 px apart. One of a LARGER part is
+cut to the movie's (:func:`_cuts`), so one whole-chip solution serves every
+crop.
+
+A reference that fits is used with a warning when it was recorded more than
+:data:`MAX_HOURS_APART` hours away (``timeApart``: the lamp or the alignment may
+have changed) or at another TIRF angle (``otherAngle``: the light falls
+differently; Assays wells record their InSol in epi, angle 0), and when the
+movie has too little dark background to tell the level it is corrected around
+(``levelUncertain``, ``flat_field.LEVEL_DOUBT``).
+
+Corrects the frames of EVERY container dir (the positions of one multi-position
+upload share the camera and the illumination, so they share the profile), writes
+``<container>/flat_field.json`` when anything was corrected, and prints
+``PROGRESS`` lines and one JSON object: per channel either ``applied`` with the
+profile's id and label, or ``applied: false`` with a ``reason`` code
+(:data:`REASONS`) and a message; such a channel's frames are not touched. Exit 0 whenever it could decide, including
+when nothing could be corrected; :data:`EXIT_NOTHING_WRITTEN` when it failed
+with every frame still as recorded. After ANY other end the caller must not keep
+the containers: 2 on a malformed spec or a container that is already corrected
+(a second pass would divide twice), :data:`EXIT_REWRITE_FAILED` when some frames
+are corrected and some are not, a signal, or an answer that never arrived.
 """
 from __future__ import annotations
 
@@ -145,15 +172,19 @@ import json
 import os
 import re
 import sys
+import traceback
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 import numpy as np
 from PIL import Image
 
 import flat_field
+from channel_registration import read_registration_sidecar, shift_frame
+from frame_png import save_frame_png
 from large_images import raise_pil_pixel_limit
 
 raise_pil_pixel_limit()
@@ -195,7 +226,15 @@ _PLANE = re.compile(r"Plane #\d+:")
 #: Sidecar file name, next to the container's ``original.*`` and
 #: ``registration.json``.
 SIDECAR = "flat_field.json"
-SIDECAR_SCHEMA = "spheroseg.flat_field_sidecar/1"
+#: ``/1`` (2026-12-18) described a profile the exports divided by, over frames
+#: that were NOT corrected. ``/2``: the stored frames are corrected.
+SIDECAR_SCHEMA = "spheroseg.flat_field_sidecar/2"
+
+#: Failed before the first frame was written: they are as recorded. The only
+#: failure after which the caller may keep the containers.
+EXIT_NOTHING_WRITTEN = 3
+#: The frames are in a mixed state (``correct_drift.EXIT_REWRITE_FAILED``).
+EXIT_REWRITE_FAILED = 4
 
 #: Reference planes read per file, spread evenly over its positions and
 #: timepoints. Each is block-averaged on arrival, so 64 fields of 2048 x 2048
@@ -211,6 +250,23 @@ MAX_REFERENCE_BYTES = 1 << 30
 WAVELENGTH_TOLERANCE_NM = 5.0
 #: A reference recorded further than this from the movie gets a warning.
 MAX_HOURS_APART = 12.0
+#: So does one recorded at another TIRF angle, in the units iLas2 writes: the
+#: illumination changes shape with it. On this deployment's microscope 0.02 is
+#: ~20 nm of depth (0.9206 = 116 nm, 0.9728 = 67 nm).
+TIRF_ANGLE_TOLERANCE = 0.02
+#: Two pixel sizes further apart than this are two magnifications. One camera
+#: here records 0.10833 and, recalibrated, 0.10902 (0.6 %).
+PIXEL_SIZE_TOLERANCE = 0.05
+
+#: The least part of a reference's variation that the fitted F must explain
+#: (R^2 over its 4 x 4 block means). A picture of the sample offered instead of
+#: a solution is nearly always refused as too dim (71 of 72 real ones,
+#: 2026-12-29), but one movie passed every gate with an F that explained 16 and
+#: 35 % of it. The 45 solution files accepted beside them read 0.65-0.99.
+#: Only here, not in ``flat_field``, which Assays shares: an evenly lit solution
+#: scores low too. What is refused for that varies across the field by less than
+#: the reference's own grain, so little is lost by leaving the pictures alone.
+MIN_REFERENCE_FIT = 0.5
 # Julian Day Number of the Unix epoch; ND2 stores the acquisition instant as a
 # JD float (see backend/essays/module/mt_pipeline/layout.py).
 _JD_UNIX_EPOCH = 2440587.5
@@ -225,6 +281,7 @@ REASONS = (
     "lineConflict",     # a name and the stored excitation give different lines
     "unreadable",       # the matching reference could not be read
     "sizeMismatch",     # the reference frames are not the movie's size
+    "otherSetup",       # another camera, magnification or part of the sensor
     "unsupportedData",  # not raw integer counts, see the module doc
     "noPlanes",         # no non-constant movie frame to estimate the offset
     "weakReference",    # the reference is barely above the camera offset
@@ -234,6 +291,57 @@ REASONS = (
     "offsetMismatch",   # the movie's offset is not below the reference's floor
     "other",
 )
+
+
+@dataclass(frozen=True)
+class Setup:
+    """How an ND2 records that a channel was imaged. None: not recorded, which
+    neither refuses a reference nor vouches for it."""
+
+    camera: Optional[str] = None
+    #: ``(x0, y0, x1, y1)`` of the frame on the sensor. Its axes are the
+    #: picture's: on two movies of one camera cropped differently, the
+    #: sensor's own column and row pattern moved by exactly the difference
+    #: (2026-12-28: 232, 370, 138 columns found, 233, 370, 137 recorded).
+    region: Optional[tuple[int, int, int, int]] = None
+    #: Pixels of :attr:`region` along each side of one pixel of the frame.
+    binning: tuple[int, int] = (1, 1)
+    um_per_px: Optional[float] = None
+    #: Binning (x, y), flips and rotation, each None when not recorded.
+    readout: tuple = (None,) * 5
+    #: iLas2's angle; 0 is epi-illumination.
+    tirf_angle: Optional[float] = None
+
+    def conflict(self, ref: "Setup") -> Optional[str]:
+        """Why a reference recorded as ``ref`` does not show this channel's
+        illumination pixel for pixel, or None."""
+        if self.camera and ref.camera and self.camera != ref.camera:
+            return f"recorded with the camera {ref.camera}, not {self.camera}"
+        if (self.um_per_px and ref.um_per_px and abs(self.um_per_px - ref.um_per_px)
+                > PIXEL_SIZE_TOLERANCE * self.um_per_px):
+            return (f"recorded at {ref.um_per_px:.4f} um per pixel, not "
+                    f"{self.um_per_px:.4f}")
+        if (any(a != b for a, b in zip(self.readout, ref.readout) if None not in (a, b))
+                or (self.region and ref.region and self.binning != ref.binning)):
+            return "recorded with another binning, flip or rotation of the camera"
+        if self.region and ref.region and self._window(ref) is None:
+            return (f"recorded on the camera region {ref.region}, which does not cover "
+                    f"{self.region}")
+        return None
+
+    def _window(self, ref: "Setup") -> Optional[tuple[slice, slice]]:
+        (x0, y0, x1, y1), (a0, b0, a1, b1) = self.region, ref.region  # type: ignore[misc]
+        if a0 <= x0 and b0 <= y0 and x1 <= a1 and y1 <= b1:
+            nx, ny = self.binning
+            top, left = (y0 - b0) // ny, (x0 - a0) // nx
+            return np.s_[top:top + (y1 - y0) // ny, left:left + (x1 - x0) // nx]
+        return None
+
+    def window(self, ref: "Setup") -> Optional[tuple[slice, slice]]:
+        """The part of a frame recorded as ``ref`` that lies on this region."""
+        if not (self.region and ref.region) or self.conflict(ref):
+            return None
+        return self._window(ref)
 
 
 @dataclass
@@ -262,6 +370,15 @@ class RefChannel:
     #: A file of this one channel whose name says it is a solution
     #: (``InSol 488 day2.tif`` with a channel ``C1``).
     file_solution: bool = False
+    setup: Setup = Setup()
+    #: The same fields cut to a smaller region a channel of the movie was
+    #: recorded on (:func:`_cuts`).
+    cuts: dict[tuple[int, int, int, int], flat_field.ReferenceStack] = field(
+        default_factory=dict)
+
+    def fields_for(self, movie: Setup) -> flat_field.ReferenceStack:
+        """The fields on the pixels of a channel recorded as ``movie``."""
+        return self.cuts.get(movie.region, self.stack)  # type: ignore[arg-type]
 
     @property
     def label(self) -> str:
@@ -325,13 +442,13 @@ class Outcome:
     profile: Optional[flat_field.FlatFieldProfile] = None
     reference_file: str = ""
     reference_channel: str = ""
-    #: Not a refusal: said on the card beside the applied line.
-    warning: Optional[dict] = None
+    #: Not refusals: said on the card beside the applied line.
+    warnings: list[dict] = field(default_factory=list)
 
     def to_json(self) -> dict:
         out: dict = {"channel": self.channel, "applied": self.applied}
-        if self.warning:
-            out["warning"] = self.warning
+        if self.warnings:
+            out["warnings"] = self.warnings
         if self.profile is not None:
             p = self.profile
             out.update({
@@ -472,16 +589,14 @@ def _optional(read):
         return None
 
 
-def nd2_channel_paths(f, count: int) -> list[tuple[Optional[str], str]]:
-    """``(light path, optical configuration)`` of each channel of an open ND2.
+def _nd2_planes(f, count: int) -> list[tuple[str, dict]]:
+    """``(description, sample setting)`` of each channel of an open ND2.
 
     Read as ``mt_pipeline.layout._channel_headers`` reads them: the plane
     description split on ``Plane #<n>:`` (a file of one channel may carry no
-    such header), each plane's sample setting
-    ``SampleSetting[PlaneNew[i].SampleIndex]`` holding the optical
-    configurations and the camera's light path. The configuration is the first
-    one named, cut to :func:`config_suffix`. Whatever is not recorded is
-    ``(None, "")``: unknown, never a guess."""
+    such header), and the plane's sample setting
+    ``SampleSetting[PlaneNew[i].SampleIndex]``. Whatever is not recorded is
+    ``""`` or ``{}``."""
     text = _optional(lambda: (f.text_info or {}).get("description", "")) or ""
     parts = (_optional(lambda: _PLANE.split(text)[1:] or [text])
              if isinstance(text, str) else None) or [""]
@@ -490,11 +605,24 @@ def nd2_channel_paths(f, count: int) -> list[tuple[Optional[str], str]]:
     planes = planes if isinstance(planes, dict) else {}
     settings = _optional(lambda: list((planes.get("SampleSetting") or {}).values())) or []
     plane_new = _optional(lambda: list((planes.get("PlaneNew") or {}).values())) or []
-    out: list[tuple[Optional[str], str]] = []
+    out = []
     for i in range(count):
         setting = _optional(lambda: settings[plane_new[i].get("SampleIndex", 0)])
-        if not isinstance(setting, dict):
-            setting = {}
+        part = parts[i] if i < len(parts) else ""
+        out.append((part if isinstance(part, str) else "",
+                    setting if isinstance(setting, dict) else {}))
+    return out
+
+
+def nd2_channel_paths(f, count: int) -> list[tuple[Optional[str], str]]:
+    """``(light path, optical configuration)`` of each channel of an open ND2.
+
+    The sample setting holds the optical configurations and the camera's light
+    path. The configuration is the first one named, cut to
+    :func:`config_suffix`. Whatever is not recorded is ``(None, "")``: unknown,
+    never a guess."""
+    out: list[tuple[Optional[str], str]] = []
+    for part, setting in _nd2_planes(f, count):
         configs = _optional(lambda: [
             v.get("OpticalConfigName") for v in (setting.get("OpticalConfigs") or {}).values()
             if isinstance(v, dict)]) or []
@@ -506,9 +634,62 @@ def nd2_channel_paths(f, count: int) -> list[tuple[Optional[str], str]]:
         if not isinstance(light_path_name, str):
             light_path_name = None
         config = next((c for c in configs if isinstance(c, str) and c), "")
-        part = parts[i] if i < len(parts) else ""
-        out.append((nd2_light_path(part if isinstance(part, str) else "", light_path_name),
-                    config_suffix(config)))
+        out.append((nd2_light_path(part, light_path_name), config_suffix(config)))
+    return out
+
+
+#: ``Ilas2 TIRF Angle: 0.9728 (67 nm)`` in a plane's description.
+_TIRF_ANGLE = re.compile(r"TIRF Angle:\s*(\d+(?:\.\d+)?)")
+
+
+def nd2_setups(f, count: int) -> list[Setup]:
+    """The :class:`Setup` of each channel of an open ND2."""
+    sizes = dict(f.sizes)
+    size = (int(sizes.get("X", 0)), int(sizes.get("Y", 0)))
+
+    def quad(d: dict) -> tuple[int, ...]:
+        return tuple(int(d[f"i{i:010d}"]) for i in range(4))
+
+    def region(camera: dict) -> Optional[tuple[int, int, int, int]]:
+        # A picture is taken in one of two formats and the file does not say
+        # which; they agreed in all 106 files looked at (2026-12-28).
+        formats = [camera[k] for k in ("FormatQuality", "FormatFast")]
+        x0, y0, x1, y1 = quad(formats[0]["SensorUser"])
+        if quad(formats[1]["SensorUser"]) != (x0, y0, x1, y1):
+            return None
+        if (x0, y0, x1, y1) == (0, 0, 0, 0):  # the whole sensor
+            pixels = formats[0]["Desc"]["SensorPixels"]
+            x1, y1 = int(pixels["i0000000000"]), int(pixels["i0000000001"])
+        # Every pixel of a binned frame is nx x ny of the region's.
+        nx, ny = binning((x0, y0, x1, y1))
+        if min(nx, ny) < 1 or (x1 - x0, y1 - y0) != (nx * size[0], ny * size[1]):
+            return None
+        return x0, y0, x1, y1
+
+    def binning(on: tuple[int, int, int, int]) -> tuple[int, int]:
+        return (on[2] - on[0]) // size[0], (on[3] - on[1]) // size[1]
+
+    def readout(camera: dict) -> tuple:
+        def of(block: str, key: str):
+            return _optional(lambda: camera[block][key])
+
+        desc = of("FormatQuality", "Desc") or {}
+        return (*(_optional(lambda: float(desc[k])) for k in ("BinningX", "BinningY")),
+                *(of("PropertiesFast", k) for k in ("Cam0Flip", "Cam0Rotate180", "Rotate")))
+
+    # An uncalibrated file reads as 1 um per pixel.
+    pixel_size = _optional(lambda: _positive(f.voxel_size().x)
+                           if f.metadata.channels[0].volume.axesCalibrated[0] else None)
+    out = []
+    for part, setting in _nd2_planes(f, count):
+        camera = setting.get("CameraSetting") or {}
+        name = _optional(lambda: camera.get("CameraUniqueName"))
+        angle = _TIRF_ANGLE.search(part)
+        on = _optional(lambda: region(camera))
+        out.append(Setup(camera=name if isinstance(name, str) and name else None,
+                         region=on, binning=binning(on) if on else (1, 1),
+                         um_per_px=pixel_size, readout=readout(camera),
+                         tirf_angle=float(angle.group(1)) if angle else None))
     return out
 
 
@@ -517,7 +698,18 @@ def nd2_channel_paths(f, count: int) -> list[tuple[Optional[str], str]]:
 # ---------------------------------------------------------------------------
 
 
-def _read_nd2(path: Path, file_label: str) -> list[RefChannel]:
+def _cuts(movie: list[Setup], ref: Setup) -> dict[tuple, tuple[slice, slice]]:
+    """Region of a movie channel -> the part of a reference frame on it.
+
+    A reference recorded on a larger part of the same sensor (a whole chip, or
+    a region around the movie's) shows the illumination of the movie's pixels
+    too. One cut per region: which channel the reference is for is known only
+    once they are matched, and channels of one movie can differ."""
+    windows = [(m.region, m.window(ref)) for m in movie if m.region != ref.region]
+    return {region: w for region, w in windows if w is not None}  # type: ignore[misc]
+
+
+def _read_nd2(path: Path, file_label: str, movie: list[Setup]) -> list[RefChannel]:
     import nd2
 
     from extract_nd2 import Nd2Frames, _build_channel_meta, position_axis
@@ -533,6 +725,8 @@ def _read_nd2(path: Path, file_label: str) -> list[RefChannel]:
         meta = _build_channel_meta(f, c_count)
         excitations = nd2_excitations(f, c_count)
         paths = nd2_channel_paths(f, c_count)
+        setups = nd2_setups(f, c_count)
+        cuts = [_cuts(movie, setup) for setup in setups]
         # Every position has the same number of timepoints; the first view says
         # how many (and validates the layout before anything else is read).
         views = {0: Nd2Frames(f, position=0 if pos_axis else None)}
@@ -550,11 +744,14 @@ def _read_nd2(path: Path, file_label: str) -> list[RefChannel]:
                                wavelength_nm=m.get("wavelengthNm"),
                                dtype=_dtype_name(cyx), acquired_at=acquired_at,
                                excitation_nm=excitations[c], light=paths[c][0],
-                               config=paths[c][1])
+                               config=paths[c][1], setup=setups[c],
+                               cuts={r: flat_field.ReferenceStack() for r in cuts[c]})
                     for c, m in enumerate(meta)
                 ]
             for c, ch in enumerate(out):
                 ch.stack.add(cyx[c], ceiling=ceiling)
+                for region, window in cuts[c].items():
+                    ch.cuts[region].add(cyx[c][window], ceiling=ceiling)
             del cyx
     return out or []
 
@@ -575,8 +772,10 @@ def _read_tiff(path: Path, file_label: str) -> list[RefChannel]:
     return out
 
 
-def read_reference(path: Path, file_label: str) -> list[RefChannel]:
-    """Every channel of one reference file, its fields block-averaged.
+def read_reference(path: Path, file_label: str,
+                   movie: Optional[list[Setup]] = None) -> list[RefChannel]:
+    """Every channel of one reference file, its fields block-averaged, whole
+    and cut to the regions the channels of ``movie`` were recorded on.
 
     Raises ``ValueError`` with a reason the user can act on for a file that is
     too large or of a type this deployment cannot read; whatever the readers
@@ -590,7 +789,7 @@ def read_reference(path: Path, file_label: str) -> list[RefChannel]:
             f"frames, at most {MAX_REFERENCE_BYTES / 2**30:.0f} GiB")
     suffix = Path(file_label).suffix.lower() or path.suffix.lower()
     if suffix == ".nd2":
-        chans = _read_nd2(path, file_label)
+        chans = _read_nd2(path, file_label, movie or [])
     elif suffix in (".tif", ".tiff"):
         chans = _read_tiff(path, file_label)
     else:
@@ -637,7 +836,7 @@ def nd2_acquired_at(f) -> Optional[str]:
 def video_channels(path: Optional[Path]) -> dict[str, dict]:
     """What the uploaded movie records of each channel (ND2 only), by name.
 
-    ``{"excitationNm", "light", "config"}``, each None (or "") when not
+    ``{"excitationNm", "light", "config", "setup"}``, each None (or "") when not
     recorded. Named as the extractor named the container's channels
     (``extract_nd2._build_channel_meta``). A name two channels share says
     nothing and is left out; so is every channel when the file cannot be read
@@ -655,10 +854,11 @@ def video_channels(path: Optional[Path]) -> dict[str, dict]:
             names = [m["name"] for m in _build_channel_meta(f, count)]
             excitations = nd2_excitations(f, count)
             paths = nd2_channel_paths(f, count)
+            setups = nd2_setups(f, count)
     except Exception:  # noqa: BLE001 - a missing hint, never a failure
         return {}
-    return {name: {"excitationNm": ex, "light": light, "config": config}
-            for name, ex, (light, config) in zip(names, excitations, paths)
+    return {name: {"excitationNm": ex, "light": light, "config": config, "setup": setup}
+            for name, ex, (light, config), setup in zip(names, excitations, paths, setups)
             if names.count(name) == 1}
 
 
@@ -749,7 +949,8 @@ def pairing_broken(channel: dict, ref: RefChannel) -> Optional[tuple[str, str]]:
 
     Every rule :func:`match_reference` applies that forbids a pair, checked on
     the pair it chose: no channel on the IRM light path, no label-free
-    reference, no line in conflict, and :func:`line_rule_broken`. :func:`build`
+    reference, no line in conflict, and :func:`line_rule_broken`; and that both
+    were recorded on the same pixels (:meth:`Setup.conflict`). :func:`build`
     runs it right before the profile is fitted, so no path around the matcher
     breaks one of them."""
     name, line, _emission = channel_line(channel)
@@ -769,6 +970,9 @@ def pairing_broken(channel: dict, ref: RefChannel) -> Optional[tuple[str, str]]:
             f"{name} ({_describe(line, None)}) cannot take the reference {there} "
             f"({_describe(ref.line, None)}): a laser line must be known on both "
             "sides and be the same")
+    conflict = channel.get("setup", Setup()).conflict(ref.setup)
+    if conflict is not None:
+        return "otherSetup", f"the reference {there} was {conflict}"
     return None
 
 
@@ -873,12 +1077,49 @@ def match_reference(channel: dict, candidates: list[RefChannel],
            "(e.g. 488 InSol)" if unnamed else ""))
 
 
-def _frame_pngs(container: Path, channel: str) -> list[Path]:
+def _drift_applied(container: Path) -> dict[str, list[int]]:
+    """Frame -> ``[dy, dx]`` drift correction moved it by; empty when it did
+    not run (``drift.json``, written before the frames' shifts are composed)."""
+    try:
+        return json.loads((container / "drift.json").read_text())["applied"]
+    except FileNotFoundError:
+        return {}
+
+
+def _box_left(size: tuple[int, int], *steps: tuple[int, int]) -> tuple[int, int, int, int]:
+    """``(y0, y1, x0, x1)`` of the camera's picture in a frame of ``size``
+    (height, width) moved by ``steps``, one after the other. The sum does not
+    say it: two shifts that cancel out have both cut the picture."""
+    box = [0, size[0], 0, size[1]]
+    for step in steps:
+        for i, by in ((0, step[0]), (2, step[1])):
+            box[i], box[i + 1] = max(0, box[i] + by), min(size[i // 2], box[i + 1] + by)
+    return tuple(box)  # type: ignore[return-value]
+
+
+def _stored_frames(container: Path, channel: str) -> list[tuple[Path, int, int]]:
+    """Every stored frame of ``channel`` with the shift ``(dy, dx)`` it carries.
+
+    A stored frame is ``shift(raw, dy, dx)`` with the offsets of
+    ``registration.json`` (channel registration composed with drift); without
+    the file nothing was shifted. Raises ``FileNotFoundError`` when a frame of
+    the container lacks this channel: a channel is corrected whole or not at all.
+    """
     frames = container / "frames"
     if not frames.is_dir():
         return []
-    return [d / f"{channel}.png" for d in sorted(frames.iterdir())
-            if (d / f"{channel}.png").is_file()]
+    sidecar = read_registration_sidecar(container)
+    names, offsets = (sidecar[0], sidecar[1]) if sidecar else ([], {})
+    c = names.index(channel) if channel in names else None
+    out = []
+    for d in sorted(p for p in frames.iterdir() if p.is_dir()):
+        path = d / f"{channel}.png"
+        if not path.is_file():
+            raise FileNotFoundError(f"frame {d.name} has no stored picture of {channel}")
+        row = offsets.get(int(d.name)) if c is not None else None
+        dy, dx = row[c] if row else (0, 0)
+        out.append((path, int(dy), int(dx)))
+    return out
 
 
 RAW_DTYPES = ("uint8", "uint16")
@@ -946,12 +1187,19 @@ def movie_offset(containers: list[Path], channel: str, reference_dtype: str,
     if (source_dtype == "uint8") != (reference_dtype == "uint8"):
         raise ValueError(f"the movie holds {source_dtype} counts and the reference "
                          f"{reference_dtype}; they are not one camera setting")
-    paths = [p for c in containers for p in _frame_pngs(c, channel)]
-    if not paths:
+    stored = [f for c in containers for f in _stored_frames(c, channel)]
+    if not stored:
         raise flat_field.FlatFieldError("no_planes", f"no stored frame of {channel}")
     sample = flat_field.MovieSample(MAX_OFFSET_PLANES)
     shape: Optional[tuple[int, int]] = None
-    for p in _spread(paths, MAX_OFFSET_PLANES):
+    first = _spread(stored, MAX_OFFSET_PLANES)
+    # The rest is read only while planes are missing: a channel exposed every
+    # other frame can have its gaps on every one of the spread-out frames.
+    taken = set(first)
+    rest = [f for f in stored if f not in taken]
+    for p, dy, dx in first + rest:
+        if sample.full:
+            break
         with Image.open(p) as im:
             a = np.asarray(im)
         if a.ndim != 2:
@@ -963,7 +1211,9 @@ def movie_offset(containers: list[Path], channel: str, reference_dtype: str,
                 f"{channel} is stored as {bits}-bit frames and the reference holds "
                 f"{reference_dtype} counts; only raw uint8/uint16 data can be corrected")
         shape = (int(a.shape[0]), int(a.shape[1]))
-        sample.add(a)
+        # Back to the sensor's pixels, where F is: a shifted background against
+        # an unshifted F tilts the line the level is read from.
+        sample.add(shift_frame(a, -dy, -dx))
         del a
     return sample.offset(), len(sample), shape, sample.movie(), sample.noise()  # type: ignore[return-value]
 
@@ -983,9 +1233,45 @@ _FF_REASONS = {
 }
 
 
+class RewriteFailed(RuntimeError):
+    """Frames may be corrected in part; the containers must not be kept."""
+
+
+def correct_frames(containers: list[Path],
+                   profiles: dict[str, flat_field.FlatFieldProfile],
+                   on_progress: Optional[Callable[[int, int], None]] = None) -> int:
+    """Rewrite the stored frames of ``profiles``' channels, corrected. Returns
+    how many files it wrote."""
+    jobs = []
+    for name, profile in profiles.items():
+        correction = flat_field.PictureCorrection(profile)
+        jobs += [(correction, drift.get(str(int(f[0].parent.name)), (0, 0)), *f)
+                 for c in containers for drift in [_drift_applied(c)]
+                 for f in _stored_frames(c, name)]
+
+    def one(job) -> None:
+        correction, drift, path, dy, dx = job
+        with Image.open(path) as im:
+            plane = np.asarray(im)
+        # The recorded shift is registration + drift.
+        box = _box_left(plane.shape[:2], (dy - drift[0], dx - drift[1]), drift)
+        save_frame_png(correction(plane, dy=dy, dx=dx, box=box), path)
+
+    # Threads: Pillow releases the GIL while it encodes, the bulk of the work.
+    with ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 2)) as pool:
+        for done, _ in enumerate(pool.map(one, jobs), start=1):
+            if on_progress is not None:
+                on_progress(done, len(jobs))
+    return len(jobs)
+
+
 def build(containers: list[Path], channels: list[dict],
-          references: list[dict], video: Optional[Path] = None) -> dict:
-    """Read the references, match, fit, write the sidecars. Returns the report."""
+          references: list[dict], video: Optional[Path] = None,
+          on_progress: Optional[Callable[[int, int], None]] = None) -> dict:
+    """Read the references, match, fit, correct the frames, write the sidecars.
+
+    Returns the report. Raises :class:`RewriteFailed` once frames may have
+    been written and not all of it succeeded."""
     video_time = video_acquired_at(video)
     try:
         source_dtype: Optional[str] = video_dtype(video)
@@ -998,7 +1284,8 @@ def build(containers: list[Path], channels: list[dict],
     for ref in references:
         label = Path(str(ref.get("name") or ref["path"])).name
         try:
-            chans = read_reference(Path(ref["path"]), label)
+            chans = read_reference(Path(ref["path"]), label,
+                                   [c["setup"] for c in recorded.values()])
         except Exception as exc:  # noqa: BLE001 - one bad file must not sink the others
             # The path is the server's temp file; the user knows the file by name.
             error = str(exc).replace(str(ref["path"]), label)[:300]
@@ -1033,25 +1320,40 @@ def build(containers: list[Path], channels: list[dict],
                 raise ValueError(dtype_error)
             offset, n_planes, shape, movie, noise = movie_offset(
                 containers, name, ref.dtype, source_dtype)
-            if ref.stack.frame_shape is not None and ref.stack.frame_shape != shape:
+            fields = ref.fields_for(ch.get("setup", Setup()))
+            if fields.frame_shape is not None and fields.frame_shape != shape:
                 raise flat_field.FlatFieldError(
                     "size_mismatch",
-                    f"the reference is {ref.stack.frame_shape[1]}x{ref.stack.frame_shape[0]} px, "
+                    f"the reference is {fields.frame_shape[1]}x{fields.frame_shape[0]} px, "
                     f"{name} is {shape[1]}x{shape[0]} px")
-            if len(ref.stack) == 0:
+            if len(fields) == 0:
                 raise flat_field.FlatFieldError(
                     "no_fields", f"every field of {ref.file}:{ref.label} is constant")
-            profile = ref.stack.build(
+            angles = (ch.get("setup", Setup()).tirf_angle, ref.setup.tirf_angle)
+            profile = fields.build(
                 offset=offset, offset_source="estimated",
                 reference={"file": ref.file, "channel": ref.label,
                            "source": "uploaded reference",
-                           "offsetPlanes": n_planes},
+                           "offsetPlanes": n_planes,
+                           "videoTirfAngle": angles[0], "tirfAngle": angles[1]},
                 movie=movie, block_noise=noise)
+            if profile.fit_r2 is not None and profile.fit_r2 < MIN_REFERENCE_FIT:
+                raise flat_field.FlatFieldError(
+                    "degenerate",
+                    f"a smooth illumination explains only {100 * profile.fit_r2:.0f} % of what "
+                    f"{ref.file}:{ref.label} shows (at least {100 * MIN_REFERENCE_FIT:.0f} % is "
+                    "needed): a picture of the sample, or a field too evenly lit to correct")
+            warnings: list[dict] = []
             apart = hours_apart(video_time, ref.acquired_at)
-            warning = ({"code": "timeApart", "hours": int(round(apart))}
-                       if apart is not None and apart > MAX_HOURS_APART else None)
+            if apart is not None and apart > MAX_HOURS_APART:
+                warnings.append({"code": "timeApart", "hours": int(round(apart))})
+            if None not in angles and abs(angles[0] - angles[1]) > TIRF_ANGLE_TOLERANCE:
+                warnings.append({"code": "otherAngle", "video": angles[0],
+                                 "reference": angles[1]})
+            if flat_field.level_uncertain(profile, movie):
+                warnings.append({"code": "levelUncertain"})
             outcomes.append(Outcome(name, True, profile=profile, reference_file=ref.file,
-                                    reference_channel=ref.label, warning=warning))
+                                    reference_channel=ref.label, warnings=warnings))
         except flat_field.FlatFieldError as exc:
             outcomes.append(Outcome(name, False, _FF_REASONS.get(exc.reason, "other"),
                                     str(exc), reference_file=ref.file,
@@ -1060,17 +1362,28 @@ def build(containers: list[Path], channels: list[dict],
             outcomes.append(Outcome(name, False, "unsupportedData", str(exc),
                                     reference_file=ref.file, reference_channel=ref.label))
 
+    profiles = {o.channel: o.profile for o in outcomes if o.profile is not None}
     sidecar = {
         "schema": SIDECAR_SCHEMA,
         "createdAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "references": [r["name"] for r in ref_report],
-        "channels": {o.channel: o.profile.to_json() for o in outcomes if o.profile is not None},
+        "channels": {name: profile.to_json() for name, profile in profiles.items()},
         "skipped": {o.channel: {"reason": o.reason, "message": o.message}
                     for o in outcomes if o.profile is None},
     }
-    for c in containers:
-        write_sidecar(c, sidecar)
-    return {"channels": [o.to_json() for o in outcomes], "references": ref_report}
+    # The answer is complete before the first frame changes: past that point
+    # every failure costs the upload.
+    report = {"channels": [o.to_json() for o in outcomes], "references": ref_report}
+    if not profiles:
+        return report
+    try:
+        correct_frames(containers, profiles, on_progress)
+        # Last, so that a sidecar always means corrected frames.
+        for c in containers:
+            write_sidecar(c, sidecar)
+    except Exception as exc:  # noqa: BLE001 - whatever it was, the frames are mixed
+        raise RewriteFailed(f"{type(exc).__name__}: {exc}") from exc
+    return report
 
 
 def write_sidecar(container: Path, sidecar: dict) -> None:
@@ -1082,10 +1395,10 @@ def write_sidecar(container: Path, sidecar: dict) -> None:
 
 def main(argv: list[str]) -> int:
     if len(argv) != 1:
-        print("usage: build_flat_field.py '<spec json>'", file=sys.stderr)
+        print("usage: build_flat_field.py '<spec json>' | -", file=sys.stderr)
         return 2
     try:
-        spec = json.loads(argv[0])
+        spec = json.loads(sys.stdin.read() if argv[0] == "-" else argv[0])
         containers = [Path(str(c)) for c in spec["containers"]]
         channels = [c for c in spec["channels"] if isinstance(c, dict) and c.get("name")]
         references = [r for r in spec["references"] if isinstance(r, dict) and r.get("path")]
@@ -1097,7 +1410,24 @@ def main(argv: list[str]) -> int:
         print("build_flat_field.py: every container must be an existing directory",
               file=sys.stderr)
         return 2
-    report = build(containers, channels, references, video)
+    if any((c / SIDECAR).exists() for c in containers):
+        print("build_flat_field.py: a container is already corrected", file=sys.stderr)
+        return 2
+
+    def progress(done: int, total: int) -> None:
+        if done % 5 == 0 or done == total:
+            print(f"PROGRESS {done / total:.4f} {done} {total}", flush=True)
+
+    try:
+        report = build(containers, channels, references, video, progress)
+    except RewriteFailed as exc:
+        print(f"flat-field: REWRITE FAILED PART-WAY ({exc}). Some frames are "
+              "corrected and some are not; this container must not be kept.",
+              file=sys.stderr)
+        return EXIT_REWRITE_FAILED
+    except Exception:  # noqa: BLE001 - build() turns every later one into RewriteFailed
+        traceback.print_exc()
+        return EXIT_NOTHING_WRITTEN
     print(json.dumps(report))
     return 0
 

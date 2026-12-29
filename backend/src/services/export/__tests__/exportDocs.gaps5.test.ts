@@ -333,7 +333,11 @@ describe('generateMetricsGuide — microtubules', () => {
     const guide = generateMetricsGuide('microtubules', {} as ExportOptions);
     // The question users actually ask about MT metrics.
     expect(guide).toContain('Which channel do the intensity numbers come from?');
-    expect(guide).toContain('raw 16-bit');
+    expect(guide).toContain('**original 16-bit** ND2/TIFF');
+    // An illumination correction is in the pictures, so in every column; a
+    // reader told that some of them are raw would correct them again.
+    expect(guide).toMatch(/pictures themselves were corrected at upload/);
+    expect(guide).not.toMatch(/raw statistics|stay raw|never\s+corrected/);
     expect(guide).toContain('metrics_wide.csv');
     expect(guide).toContain('Microtubule Metrics (wide)');
     expect(guide).toContain('<channel>_<measure>');

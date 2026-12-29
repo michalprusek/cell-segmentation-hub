@@ -2,8 +2,10 @@ import { describe, it, expect } from 'vitest';
 import {
   FLAT_FIELD_REASONS,
   FLAT_FIELD_REFERENCE_MAX_BYTES,
+  FLAT_FIELD_WARNINGS,
   MAX_FLAT_FIELD_REFERENCES,
   flatFieldNotices,
+  illuminationCanBeCorrected,
   referenceProblem,
 } from '@/lib/flatField';
 
@@ -17,9 +19,18 @@ function fileOfSize(name: string, size: number): File {
 }
 
 describe('flatFieldNotices', () => {
-  it('says nothing for an upload that came without references', () => {
-    expect(flatFieldNotices('movie.nd2', undefined)).toEqual([]);
-    expect(flatFieldNotices('movie.nd2', { channels: [] })).toEqual([]);
+  it.each([
+    // A photograph is stored as a still image and answers no outcome.
+    ['stored as an image', undefined],
+    ['without a fluorescent channel', { channels: [] }],
+  ])('says that nothing was corrected in a file %s', (_what, outcome) => {
+    expect(flatFieldNotices('movie.nd2', outcome)).toEqual([
+      {
+        key: 'images.flatField.nothingToCorrect',
+        params: { file: 'movie.nd2' },
+        level: 'warn',
+      },
+    ]);
   });
 
   it('names every corrected channel in one info line', () => {
@@ -56,13 +67,17 @@ describe('flatFieldNotices', () => {
     expect(notices[2].reasonKey).toBe('images.flatField.reason.noReference');
   });
 
-  it('warns, without refusing, when the reference was recorded far from the video', () => {
+  it('has a line for every doubt about a corrected channel', () => {
     const notices = flatFieldNotices('movie.nd2', {
       channels: [
         {
           channel: 'TIRF_488',
           applied: true,
-          warning: { code: 'timeApart', hours: 30 },
+          warnings: [
+            { code: 'timeApart', hours: 30 },
+            { code: 'otherAngle', reference: 0, video: 0.9728 },
+            { code: 'fromAnotherBuild' },
+          ],
         },
         { channel: 'TIRF_561', applied: true },
       ],
@@ -78,6 +93,16 @@ describe('flatFieldNotices', () => {
         params: { file: 'movie.nd2', channel: 'TIRF_488', hours: 30 },
         level: 'warn',
       },
+      {
+        key: 'images.flatField.otherAngle',
+        params: {
+          file: 'movie.nd2',
+          channel: 'TIRF_488',
+          reference: 0,
+          video: 0.9728,
+        },
+        level: 'warn',
+      },
     ]);
   });
 
@@ -90,6 +115,35 @@ describe('flatFieldNotices', () => {
       channels: [{ channel: 'TIRF_561', applied: false }],
     });
     expect(m.reasonKey).toBe('images.flatField.reason.other');
+  });
+});
+
+describe('illuminationCanBeCorrected', () => {
+  // Over the still-image cap a .tif is a stack; a small one is a stack only
+  // with a second page, which one byte does not have.
+  const STACK = 21 * 1024 * 1024;
+  it.each([
+    [[['a.nd2', 1]], true],
+    [
+      [
+        ['a.png', 1],
+        ['B.TIF', STACK],
+      ],
+      true,
+    ],
+    [[['still.tif', 1]], false],
+    [
+      [
+        ['a.mp4', STACK],
+        ['b.avi', STACK],
+        ['c.png', 1],
+      ],
+      false,
+    ],
+    [[], false],
+  ] as [[string, number][], boolean][])('%j: %s', async (drop, expected) => {
+    const files = drop.map(([name, size]) => fileOfSize(name, size));
+    expect(await illuminationCanBeCorrected(files)).toBe(expected);
   });
 });
 
@@ -146,8 +200,13 @@ describe('flat-field translations', () => {
     for (const reason of FLAT_FIELD_REASONS) {
       expect(ff.reason[reason], `${lang} reason.${reason}`).toBeTruthy();
     }
+    for (const code of FLAT_FIELD_WARNINGS) {
+      expect(ff[code], `${lang} ${code}`).toContain('{{file}}');
+      expect(ff[code], `${lang} ${code}`).toContain('{{channel}}');
+    }
     expect(ff.timeApart).toContain('{{hours}}');
-    expect(ff.timeApart).toContain('{{channel}}');
+    expect(ff.otherAngle).toContain('{{reference}}');
+    expect(ff.otherAngle).toContain('{{video}}');
     expect(ff.applied).toContain('{{file}}');
     expect(ff.applied).toContain('{{channels}}');
     expect(ff.notApplied).toContain('{{channel}}');
@@ -156,8 +215,11 @@ describe('flat-field translations', () => {
     expect(ff.tooLarge).toContain('{{name}}');
     expect(ff.tooMany).toContain('{{max}}');
     for (const key of [
-      'label',
+      'promptTitle',
       'help',
+      'decline',
+      'confirm',
+      'upload',
       'pick',
       'pickHint',
       'remove',

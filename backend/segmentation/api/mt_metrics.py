@@ -3,10 +3,11 @@
 Designed for the project-export pipeline. The Node export service POSTs a
 request per video container with the original ND2/TIFF absolute path,
 which channels (by index + display name) to sample, and the polylines
-per frame. This endpoint re-reads the original file so the intensity
-numbers are derived from raw 16-bit signal rather than the 8-bit
-display-normalised per-channel PNGs (which percentile-clip and are
-unsuitable for absolute fluorescence quantification).
+per frame. This endpoint re-reads the original file, so the intensity
+numbers are derived from the recorded signal at full depth. Channels whose
+picture the original does not hold are read from the stored per-frame PNGs
+instead: those added after upload (``png_channels``) and those the upload
+corrected for uneven illumination (``corrected_channels``).
 
 For each (frame, polyline, channel) it emits a long-format row with:
 - length_px, area_px (band area at the supplied thickness)
@@ -34,7 +35,7 @@ import re
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Dict, List, Literal, Optional, Tuple
+from typing import Dict, List, Literal, Optional, Tuple
 
 import numpy as np
 from fastapi import APIRouter, HTTPException
@@ -57,17 +58,6 @@ if str(_MODELS_DIR) not in sys.path:
 import mt_measure  # noqa: E402
 # The competition math, off the same models DIRECTORY and for the same reason.
 import mt_competition  # noqa: E402
-
-# The flat-field profile has one definition, beside the backend helper that
-# builds it at upload (``pythonHelpers/flat_field.py``). The ML image copies it
-# flat onto PYTHONPATH (=/app, like ``large_images.py``); a checkout finds it at
-# its source path, appended for the same no-shadowing reason as above.
-_HELPERS_DIR = (
-    Path(__file__).resolve().parents[2] / "src" / "services" / "video" / "pythonHelpers"
-)
-if _HELPERS_DIR.is_dir() and str(_HELPERS_DIR) not in sys.path:
-    sys.path.append(str(_HELPERS_DIR))
-import flat_field  # noqa: E402
 
 # The filament profile sampler, reused from the kymograph path. Private by name
 # because nothing outside this service should sample a polyline; shared anyway
@@ -237,20 +227,19 @@ class MTMetricsRequest(BaseModel):
     # ``source_frame_index``. Empty / absent = every channel covers every frame,
     # which is every container extracted before 2026-08-28.
     sparse_fill: Dict[str, Dict[str, int]] = Field(default_factory=dict)
-    # Illumination (flat-field) profiles, channel machine name -> the profile as
-    # ``flat_field.FlatFieldProfile.to_json()`` wrote it into the container's
-    # ``flat_field.json`` sidecar at upload. A channel named here has its
-    # BACKGROUND-SUBTRACTED readout (``signal_minus_background``) divided per
-    # pixel by F at the pixel's SENSOR position (the frame's registration offset
-    # undone), and its rows say which profile in ``flat_field_profile``. Raw
-    # columns are never touched. Only volume channels: a PNG-backed (added)
-    # channel was not acquired with the reference.
+    # Channels of the original whose STORED frames hold another picture than the
+    # original does: the upload corrected them for uneven illumination
+    # (``build_flat_field.py``). They are measured from the stored frames, so an
+    # exported intensity is the intensity of the picture the editor shows. Not
+    # repeated in ``channel_names`` or ``png_channels``.
     #
-    # Optional with a None default, and omitted by Node when no sampled channel
-    # has a profile: this model is extra="forbid", so an ML build that predates
-    # the field would otherwise 422 every export.
-    flat_field: Optional[Dict[str, Dict[str, Any]]] = None
-
+    # Unlike an added channel's PNG, such a frame carries the zero fill its
+    # registration and drift shifts left at the border, which is not measured
+    # (``_stored_box``), and every frame should be there (``missing_frames``).
+    #
+    # Omitted by Node when there is none; an ML build that predates the field
+    # refuses the request (extra="forbid") instead of measuring the original.
+    corrected_channels: List[str] = Field(default_factory=list)
 
 class MTMetricsRow(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -284,12 +273,8 @@ class MTMetricsRow(BaseModel):
     # band mask is empty.
     median_background: Optional[float] = None
     mean_background: Optional[float] = None
-    # Flat-field corrected when ``flat_field_profile`` is set: the mean over the
-    # band of (pixel - median_background) / F(pixel). Otherwise mean - median.
+    # mean_intensity - median_background.
     signal_minus_background: Optional[float] = None
-    # The profile ``signal_minus_background`` was divided by
-    # (``<reference file>:<reference channel>:<id>``), or None when it was not.
-    flat_field_profile: Optional[str] = None
 
 
 class MTChannelSummary(BaseModel):
@@ -365,11 +350,12 @@ class MTMetricsResponse(BaseModel):
     frames_processed: int
     frame_height: int
     frame_width: int
-    # Channel -> why its flat-field profile was NOT applied although the
-    # request sent one (a profile fitted for another frame size). Those rows
-    # are uncorrected and their ``flat_field_profile`` is None. Defaulted, so a
-    # consumer that predates it still parses the body.
-    flat_field_skipped: Dict[str, str] = {}
+    # Channel -> how many of its stored frames gave nothing, and so no rows.
+    # Corrected channel: every frame of the file without a readable one; Node
+    # knows whether the user removed the channel from it or the file is gone.
+    # Added channel (``png_channels``), which may cover only some frames: only
+    # the files that are there and cannot be read.
+    missing_frames: Dict[str, int] = {}
 
 
 # ----------------------------------------------------------------------------
@@ -562,6 +548,19 @@ def _within(mask: np.ndarray, box: Optional[Tuple[int, int, int, int]]) -> np.nd
     return out
 
 
+def _stored_box(frame: np.ndarray) -> Optional[Tuple[int, int, int, int]]:
+    """The acquired part of a stored frame, as :func:`_shifted_box`; None when
+    that is the whole frame (or nothing is).
+
+    Read off the picture: the fill of a shifted frame is 0, and the correction
+    writes no measured pixel as 0 (``flat_field.PictureCorrection``). The
+    recorded shifts could not say it: they are the SUM of registration and
+    drift, and two shifts that cancel out have both cut the picture.
+    """
+    box = mt_measure.mask_bbox(frame != 0)
+    return None if box is None or tuple(box) == (0, frame.shape[0], 0, frame.shape[1]) else box
+
+
 _CHANNEL_NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 
@@ -570,7 +569,8 @@ def _load_png_frame(
 ) -> Optional[np.ndarray]:
     """Load a PNG-backed channel's raster for frame ``t`` as a 2-D float64
     array, or None when the PNG is absent (partial coverage — an added channel
-    may cover only some frames) or its shape doesn't match (height, width).
+    may cover only some frames), cannot be decoded (one damaged file must not
+    cost an export the videos already measured) or is not (height, width).
 
     ``name`` is validated against the channel-name whitelist and the resolved
     path is asserted to stay under the storage root before any read.
@@ -584,7 +584,13 @@ def _load_png_frame(
         return None
     from PIL import Image
 
-    arr = np.asarray(Image.open(p))
+    try:
+        with Image.open(p) as im:
+            arr = np.asarray(im)
+    except (OSError, SyntaxError) as exc:  # Pillow's for a truncated or broken PNG
+        logger.error("mt-metrics: png channel %s frame %d cannot be read: %s",
+                     scrub(name), t, scrub(str(exc)))
+        return None
     if arr.ndim == 3:
         arr = arr.mean(axis=2)
     if arr.shape != (height, width):
@@ -765,8 +771,6 @@ def _emit_channel_rows(
     profiles_out: Optional[Dict[str, List[Optional[np.ndarray]]]] = None,
     backgrounds_out: Optional[Dict[str, List[Optional[float]]]] = None,
     thickness: int = 5,
-    flat: Optional["flat_field.FlatFieldProfile"] = None,
-    flat_shift: Tuple[float, float] = (0.0, 0.0),
     valid_box: Optional[Tuple[int, int, int, int]] = None,
 ) -> None:
     """Append one row per polyline for ``channel_name`` on frame ``fr``.
@@ -786,13 +790,6 @@ def _emit_channel_rows(
     own index except on a sparse channel's gap frame. It is carried on every row
     rather than derived downstream so the sheet says, per measurement, whether
     it is an independent observation.
-
-    ``flat`` is the channel's illumination profile, if it has one. Then
-    ``signal_minus_background`` is the mean over the band of
-    ``(pixel - median_background) / F``, with F read at each band pixel's SENSOR
-    position: ``flat_shift`` is the ``(dy, dx)`` this frame was shifted by into
-    the registered space the polylines live in, the same offset ``frame_arr``
-    was shifted by. Every other column stays raw.
     """
     for pl_idx, pl in enumerate(fr.polylines):
         band = _within(band_masks[pl_idx], valid_box)
@@ -815,14 +812,6 @@ def _emit_channel_rows(
             (sig.mean - median_bg)
             if (sig.n and median_bg is not None) else None
         )
-        if flat is not None and signal_minus_bg is not None and median_bg is not None:
-            # Per pixel, not (mean - bg) / mean(F): a filament running from the
-            # centre towards a corner sees a different F along its length.
-            signal_minus_bg = flat_field.corrected_band_mean(
-                frame_arr, band, median_bg, flat,
-                dy=flat_shift[0], dx=flat_shift[1],
-                bbox=mt_measure.mask_bbox(band),
-            )
 
         # Competition needs the PROFILE along the filament, which the band
         # statistics above deliberately collapse. Sampled here rather than in a
@@ -853,56 +842,7 @@ def _emit_channel_rows(
             median_background=median_bg,
             mean_background=mean_bg,
             signal_minus_background=signal_minus_bg,
-            # Named only on a row whose number was divided by it: a row
-            # without a background-subtracted value has nothing corrected,
-            # and is blank like the Automated Assays rows.
-            flat_field_profile=(flat.label if flat is not None
-                                and signal_minus_bg is not None else None),
         ))
-
-
-def _parse_flat_fields(
-    raw: Optional[Dict[str, Dict[str, Any]]],
-    channel_names: List[str],
-    height: int,
-    width: int,
-) -> Tuple[Dict[str, "flat_field.FlatFieldProfile"], Dict[str, str]]:
-    """Validate the request's profiles against THIS file.
-
-    Returns ``(profiles, skipped)``. A profile that is malformed or falls too
-    low anywhere in its frame is a broken sidecar: 400 with the reason, since
-    dividing by it would ship a wrong number in the corrected column. A
-    profile fitted for ANOTHER frame size describes another sensor area, not a
-    broken file: that channel is left uncorrected (its rows carry no profile
-    label) and ``skipped`` says why, rather than failing the whole export. A
-    profile for a channel this request does not sample from the volume is
-    ignored.
-    """
-    out: Dict[str, flat_field.FlatFieldProfile] = {}
-    skipped: Dict[str, str] = {}
-    for name, payload in (raw or {}).items():
-        if name not in channel_names:
-            logger.info(
-                "mt-metrics: flat-field profile for %s ignored (not a sampled "
-                "volume channel)", scrub(name),
-            )
-            continue
-        try:
-            profile = flat_field.profile_from_json(payload)
-        except flat_field.FlatFieldError as exc:
-            raise HTTPException(
-                status_code=400,
-                detail=f"flat-field profile for channel {name}: {exc} ({exc.reason})",
-            )
-        try:
-            profile.check_frame(height, width)
-        except flat_field.FlatFieldError as exc:
-            logger.warning("mt-metrics: flat-field profile for %s not applied: %s",
-                           scrub(name), exc)
-            skipped[name] = str(exc)
-            continue
-        out[name] = profile
-    return out, skipped
 
 
 # ----------------------------------------------------------------------------
@@ -968,22 +908,13 @@ def _mt_metrics_sync(req: MTMetricsRequest) -> MTMetricsResponse:
     # PNG-backed (added) channels live next to the original as per-frame PNGs.
     frames_dir = path.parent / "frames"
 
-    # Illumination profiles, validated against this file's frame size up front
-    # so a bad one fails the request before any measuring starts.
-    flats, flats_skipped = _parse_flat_fields(req.flat_field, list(req.channel_names), H, W)
-    if flats:
-        logger.info(
-            "mt-metrics: flat-field correction of signal_minus_background on %s",
-            ", ".join(f"{scrub(n)} ({p.id})" for n, p in flats.items()),
-        )
-
     # Gap frames per channel, resolved once (the frame loop below is the outer
     # one, so doing it per (frame, channel) would re-validate the same map on
     # every frame). Empty for every channel of a dense container, which is what
     # keeps this whole feature a no-op there.
     gaps_by_channel: Dict[str, Dict[int, int]] = {
         name: _sparse_gaps(req.sparse_fill, name, T)
-        for name in list(req.channel_names) + list(req.png_channels)
+        for name in [*req.channel_names, *req.png_channels, *req.corrected_channels]
     }
 
     # Whole-image per-channel totals over the whole video: sum of EVERY pixel of
@@ -1040,6 +971,8 @@ def _mt_metrics_sync(req: MTMetricsRequest) -> MTMetricsResponse:
             pixel_count=pix,
             frames=covered,
         ))
+    # Stored frames that should be there and are not, or cannot be read.
+    missing: Dict[str, int] = {}
     # Whole-image totals for PNG-backed (added) channels: stream over every
     # frame that actually has a PNG (partial coverage → fewer frames). One PIL
     # open per covered frame keeps memory bounded (no full-video buffer).
@@ -1053,10 +986,16 @@ def _mt_metrics_sync(req: MTMetricsRequest) -> MTMetricsResponse:
                 continue
             arr = _load_png_frame(frames_dir, t, name, H, W)
             if arr is None:
+                # An added channel may cover only some frames; a file that is
+                # there and gave nothing is a loss.
+                if (frames_dir / f"{t:04d}" / f"{name}.png").exists():
+                    missing[name] = missing.get(name, 0) + 1
                 continue
             total += float(arr.sum())
             pix += int(arr.size)
             frames_present += 1
+        if not pix and name in missing:
+            continue  # nothing could be read, and 0 would read as a measurement
         channel_summaries.append(MTChannelSummary(
             channel=name,
             total_intensity=total,
@@ -1065,6 +1004,35 @@ def _mt_metrics_sync(req: MTMetricsRequest) -> MTMetricsResponse:
             frames=frames_present,
         ))
 
+    # And for channels measured from their stored frames: over the acquired part
+    # of each, since the fill of a shifted frame would pull the mean down.
+    for name in req.corrected_channels:
+        total = 0.0
+        pix = 0
+        frames_present = 0
+        for t in range(T):
+            if t in gaps_by_channel[name]:
+                continue
+            arr = _load_png_frame(frames_dir, t, name, H, W)
+            if arr is None:
+                missing[name] = missing.get(name, 0) + 1
+                continue
+            y0, y1, x0, x1 = _stored_box(arr) or (0, H, 0, W)
+            total += float(arr.sum())
+            pix += (y1 - y0) * (x1 - x0)
+            frames_present += 1
+        if pix:  # else nothing was measured, and 0 would read as a measurement
+            channel_summaries.append(MTChannelSummary(
+                channel=name,
+                total_intensity=total,
+                mean_intensity=total / pix,
+                pixel_count=pix,
+                frames=frames_present,
+            ))
+    for name, n in missing.items():
+        logger.warning("mt-metrics: %d of %d stored frames of channel %s are missing or unreadable",
+                       n, T, scrub(name))
+
     rows: List[MTMetricsRow] = []
     # Competition is a CROSS-channel measure, so it can only be formed once a
     # frame's channels have all been read. `fluorescent` keeps the caller's
@@ -1072,7 +1040,7 @@ def _mt_metrics_sync(req: MTMetricsRequest) -> MTMetricsResponse:
     competition_rows: List[MTCompetitionRow] = []
     fluorescent = [
         c for c in (req.fluorescent_channels or [])
-        if c in set(req.channel_names) | set(req.png_channels)
+        if c in {*req.channel_names, *req.png_channels, *req.corrected_channels}
     ]
     want_competition = len(fluorescent) >= 2
 
@@ -1146,10 +1114,6 @@ def _mt_metrics_sync(req: MTMetricsRequest) -> MTMetricsResponse:
                 frame_profiles if want_competition else None,
                 frame_backgrounds if want_competition else None,
                 req.thickness_px,
-                # F is fixed to the sensor; the band is in registered space, so
-                # it is read back at the pixels this frame was shifted from.
-                flat=flats.get(channel_name),
-                flat_shift=(float(shift[0]), float(shift[1])),
                 valid_box=valid_box,
             )
 
@@ -1167,6 +1131,22 @@ def _mt_metrics_sync(req: MTMetricsRequest) -> MTMetricsResponse:
                 frame_profiles if want_competition else None,
                 frame_backgrounds if want_competition else None,
                 req.thickness_px,
+            )
+
+        # Corrected channels: also in the stored space, but with the zero fill of
+        # its shifts at the border, which holds no measurement.
+        for name in req.corrected_channels:
+            src_t = gaps_by_channel[name].get(t, t)
+            frame_arr = _load_png_frame(frames_dir, src_t, name, H, W)
+            if frame_arr is None:
+                continue
+            _emit_channel_rows(
+                frame_arr, band_masks, polyline_lengths,
+                vicinity_masks, fr, name, rows, src_t,
+                frame_profiles if want_competition else None,
+                frame_backgrounds if want_competition else None,
+                req.thickness_px,
+                valid_box=_stored_box(frame_arr),
             )
 
         # 5. Every channel of this frame has been read, so the pairs can form.
@@ -1207,7 +1187,7 @@ def _mt_metrics_sync(req: MTMetricsRequest) -> MTMetricsResponse:
         frames_processed=len(req.frames),
         frame_height=int(H),
         frame_width=int(W),
-        flat_field_skipped=flats_skipped,
+        missing_frames=missing,
     )
 
 

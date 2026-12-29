@@ -487,15 +487,21 @@ export default {
       help: 'Při nahrání opraví malé posuny mezi kanály zarovnáním každého k prvnímu (pouze translace).',
       confirm: 'Registrovat a nahrát',
       decline: 'Nahrát bez registrace',
+      confirmNext: 'Registrovat',
+      declineNext: 'Neregistrovat',
     },
     flatField: {
-      label: 'Opravit nerovnoměrné osvětlení (flat field)',
-      help: 'TIRF osvětlení je uprostřed zorného pole silnější než na okrajích, takže stejný mikrotubulus má ve středu vyšší intenzitu. Vyberte snímek fluorescenčního roztoku nasnímaný se stejným nastavením: intenzity po odečtení pozadí v exportovaných tabulkách se pak vydělí jeho profilem osvětlení. Surové sloupce, zobrazené snímky i segmentace zůstávají beze změny. Samotné video jako referenci použít nejde: surový TIRF snímek je převážně offset kamery, takže vypadá rovnoměrně, i když osvětlení rovnoměrné není.',
+      promptTitle: 'Opravit nerovnoměrné osvětlení?',
+      help: 'TIRF osvětlení je uprostřed zorného pole silnější než na okrajích, takže stejný mikrotubulus vypadá ve středu jasnější. Když zvolíte ano, opraví se při nahrání přímo snímky: editor, segmentace, kymografy i exportované intenzity pak pracují s opravenými snímky. Později to vypnout nejde; původní data zůstávají uložená tak, jak byla nasnímaná. K opravě je potřeba snímek fluorescenčního roztoku pořízený se stejným objektivem, laserem, úhlem TIRF a zvětšením, na stejné části čipu kamery jako video, nebo na větší, pokud jsou oba soubory .nd2. Samotné video jako referenci použít nejde: surový TIRF snímek je převážně offset kamery, takže vypadá rovnoměrně, i když osvětlení rovnoměrné není.',
+      decline: 'Ne, nahrát bez opravy',
+      confirm: 'Ano, opravit snímky',
+      upload: 'Opravit a nahrát',
       pick: 'Vybrat referenční soubory',
       pickHint:
         'Pro každý fluorescenční kanál jeden soubor .nd2 nebo .tif s fluorescenčním roztokem, přiřazený podle laserové linky (např. 488) nebo vlnové délky. Jednokanálový .tif nese linku v názvu souboru (InSol 488.tif). IRM se nikdy neopravuje.',
       remove: 'Odebrat {{name}}',
-      needReference: 'Vyberte referenční soubor, nebo opravu vypněte.',
+      needReference:
+        'Vyberte referenční soubor, nebo se vraťte zpět a nahrajte video bez opravy.',
       stillImages:
         'Opravují se jen videa a stacky (.nd2, vícestránkový .tif); jednotlivé obrázky se nahrají beze změny.',
       tooLarge:
@@ -503,20 +509,26 @@ export default {
       tooMany: 'Nejvýše {{max}} referenčních souborů.',
       wrongType: '{{name}}: reference musí být soubor .nd2 nebo .tif.',
       applied:
-        '{{file}}: intenzity kanálů {{channels}} se budou opravovat na nerovnoměrné osvětlení.',
+        '{{file}}: snímky kanálů {{channels}} jsou opravené na nerovnoměrné osvětlení.',
       notApplied:
-        '{{file}}: kanál {{channel}} se na nerovnoměrné osvětlení neopraví, {{reason}}.',
+        '{{file}}: snímky kanálu {{channel}} se na nerovnoměrné osvětlení neopravily a zůstávají tak, jak byly nasnímané, {{reason}}.',
+      nothingToCorrect:
+        '{{file}}: na nerovnoměrné osvětlení se nic neopravilo, soubor neobsahuje fluorescenční kanál videa.',
       reason: {
-        noReference: 'neodpovídá mu žádný referenční soubor',
+        noReference:
+          'neodpovídá mu žádný referenční soubor (uveďte laserovou linku v názvu kanálu, u jednokanálového souboru stačí v názvu souboru, např. 488)',
         ambiguous:
           'odpovídá mu víc referencí: nahrajte pro jeho laserovou linku jediný snímek roztoku',
         unreadable: 'referenční soubor nešlo přečíst',
         sizeMismatch: 'reference má jinou velikost snímku',
+        otherSetup:
+          'reference byla pořízena jinou kamerou, v jiném režimu kamery, s jiným zvětšením nebo na části čipu, která video nepokrývá',
         unsupportedData: 'jeho snímky nejsou surové hodnoty z kamery',
         noPlanes: 'chybí snímek, ze kterého by šel odhadnout offset kamery',
         weakReference:
-          'reference je na spolehlivý profil příliš tmavá: malá chyba offsetu kamery by ho zkreslila',
-        badFit: 'z reference nevyšel použitelný profil osvětlení',
+          'reference je proti pozadí videa na spolehlivý profil příliš tmavá',
+        badFit:
+          'z reference není vidět jasný profil osvětlení (není to snímek vzorku místo roztoku?)',
         otherLine: 'referenční soubor je z jiné laserové linky',
         irmChannel: 'soubor ho zaznamenal na světelné cestě IRM',
         lineConflict:
@@ -524,10 +536,14 @@ export default {
         notSmooth: 'reference není hladká (bublina, okraj nebo nečistota)',
         saturated: 'reference je saturovaná (přeexponovaná)',
         offsetMismatch: 'reference byla pořízena s jiným nastavením kamery',
-        other: 'profil se nepodařilo sestavit',
+        other: 'opravu se nepodařilo provést',
       },
       timeApart:
         '{{file}}: reference pro kanál {{channel}} byla pořízena {{hours}} h od videa. Pokud se mikroskop mezitím seřizoval, pořiďte novou.',
+      otherAngle:
+        '{{file}}: reference pro kanál {{channel}} byla pořízena při jiném úhlu TIRF (reference {{reference}}, video {{video}}), světlo na ni proto může dopadat jinak. Pro spolehlivou opravu pořiďte snímek roztoku při úhlu videa.',
+      levelUncertain:
+        '{{file}}: kanál {{channel}} je opravený, ale video má málo tmavého pozadí, ze kterého by šla určit úroveň bez světla, takže tmavá místa se mohou lišit o několik jednotek.',
     },
     projectRequired: 'Před nahráním obrázků musíte vybrat projekt',
     pending: 'Čekající',
@@ -582,7 +598,7 @@ export default {
           'Korekce posunu snímku (pozice {{index}}/{{total}})',
         position: 'Pozice {{index}}/{{total}}',
         generatingThumbnail: 'Generování náhledu',
-        flatField: 'Sestavování profilu osvětlení',
+        flatField: 'Oprava nerovnoměrného osvětlení',
         persistingPositions: 'Ukládání pozic',
         videoReady: 'Video připraveno',
       },
@@ -1993,7 +2009,7 @@ export default {
         kymographs:
           'Jakmile má video sledované mikrotubuly, stránka projektu nabídne zobrazení Kymografy a video editor tlačítko Kymografy, které otevře editor kymografu.',
         flatField:
-          'Oprava nerovnoměrného osvětlení (flat field) při nahrání, volitelná: v dialogu nahrávání zaškrtněte Opravit nerovnoměrné osvětlení a ke každému fluorescenčnímu kanálu přidejte snímek fluorescenčního roztoku. Osvětlení změřené z tohoto snímku dělí intenzity po odečtení pozadí v exportu mikrotubulů i v kymografech, takže vlákno v rohu vyjde stejně jasné jako totéž vlákno uprostřed (bez opravy jsou rohy až asi o 40 % tmavší). Snímek roztoku je nutný, protože surový snímek TIRF vypadá rovnoměrně osvětlený: asi 90 % hodnoty každého pixelu tvoří offset kamery a nerovnoměrnost je jen v několika jednotkách nad ním. Bez referenčního snímku se nic neopravuje; IRM, přidané kanály, statické snímky a videa nahraná jako .mp4 nebo .avi (kódované snímky, ne hodnoty z kamery) se neopravují nikdy. Reference jiné laserové linky, reference příliš tmavá na spolehlivý profil, reference s bublinou nebo okrajem komůrky a přesvícená reference se nepoužijí a karta nahrávání řekne proč.',
+          'Nerovnoměrné osvětlení (flat field), dotaz při nahrání: když do projektu mikrotubulů vložíte .nd2 nebo .tif, aplikace se zeptá, jestli ho má opravit. K odpovědi ano je potřeba ke každému fluorescenčnímu kanálu snímek fluorescenčního roztoku zaostřený na sklo a pořízený se stejným objektivem, laserem, úhlem TIRF a zvětšením, na stejné části čipu kamery (nebo na větší, pokud jsou oba soubory .nd2: jeden snímek celého čipu pak poslouží pro každý výřez). Opraví se pak přímo snímky, jednou a natrvalo, takže vlákno v rohu se vzhledem i naměřeným jasem výrazně přiblíží stejnému vláknu uprostřed (bez opravy jsou rohy až asi o 40 % tmavší), a s opravenými snímky pracuje editor, segmentace, kymografy i exporty. Původní data zůstávají uložená tak, jak byla nasnímaná. Snímek roztoku je nutný, protože surový snímek TIRF vypadá rovnoměrně osvětlený: asi 90 % hodnoty každého pixelu tvoří offset kamery a nerovnoměrnost je jen v několika jednotkách nad ním. Bez referenčního snímku se nic neopravuje; IRM, přidané kanály, statické snímky a videa nahraná jako .mp4 nebo .avi (kódované snímky, ne hodnoty z kamery) se neopravují nikdy. Reference jiné laserové linky, reference příliš tmavá na spolehlivý profil, reference z jiné kamery, s jiným zvětšením nebo z jiné části čipu, reference s bublinou nebo okrajem komůrky a přesvícená reference se nepoužijí a karta nahrávání řekne proč.',
       },
     },
 
@@ -2467,7 +2483,7 @@ export default {
         'Volitelné fáze skončí jen varováním a zbytek balíčku se vytvoří. U intenzit mikrotubulů se navíc omezený běh zapíše přímo do balíčku, do metrics_status.json a do záhlaví průvodce metrikami — než se na list spolehnete, podívejte se tam.',
       flatFieldNote: 'Intenzity opravené na nerovnoměrné osvětlení',
       flatFieldNoteText:
-        'Pokud bylo video nahráno s referenčním snímkem fluorescenčního roztoku, jsou signalMinusBackground v listu Microtubule Metrics a intensity_minus_background v listech trajektorií a úseků kymografu vyděleny změřeným osvětlením. Sloupec flatFieldProfile (v listech kymografu flat_field_profile) uvádí použitý profil a tam, kde se nic neopravovalo, je prázdný. Surové hodnoty pásu a pozadí se nemění nikdy.',
+        'Pokud se u videa při nahrání opravilo nerovnoměrné osvětlení, měří se všechny intenzity v listu Microtubule Metrics i v listech kymografů, včetně pozadí, v opravených snímcích, tedy v těch, které ukazuje editor. Sloupec flatFieldProfile (v listech kymografu flat_field_profile) uvádí použitý profil a tam, kde se nic neopravovalo, je prázdný. Hodnoty už osvětlením znovu nedělte.',
     },
 
     // Automatizované eseje
