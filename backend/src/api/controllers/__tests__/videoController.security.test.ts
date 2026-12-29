@@ -258,8 +258,25 @@ describe('VideoController security regressions (round-2 GAP-2 + GAP-3)', () => {
       expect(prismaImageUpdate).not.toHaveBeenCalled();
     });
 
-    it('accepts a single source channel + persists', async () => {
+    it('rejects a channel listed twice', async () => {
       prismaImageFindUnique.mockResolvedValue(VALID_CONTAINER_ROW);
+      const res = await request(buildApp())
+        .patch('/images/video-1/channels')
+        .send({
+          channels: [
+            { name: 'IRM', type: 'irm', isSegmentationSource: true },
+            { name: 'IRM', type: 'irm', isSegmentationSource: false },
+          ],
+        });
+      expect(res.status).toBe(400);
+      expect(prismaImageUpdate).not.toHaveBeenCalled();
+    });
+
+    it('accepts a single source channel + persists', async () => {
+      prismaImageFindUnique.mockResolvedValue({
+        ...VALID_CONTAINER_ROW,
+        channels: [...VALID_CONTAINER_ROW.channels, { name: 'GFP' }],
+      });
       prismaImageUpdate.mockResolvedValue({});
 
       const res = await request(buildApp())
@@ -467,32 +484,11 @@ describe('VideoController security regressions (round-2 GAP-2 + GAP-3)', () => {
       expect(sparse.isSegmentationSource).toBe(false);
     });
 
-    it('passes a genuinely new channel through untouched', async () => {
-      storedContainer();
-
-      const res = await request(buildApp())
-        .patch('/images/video-1/channels')
-        .send({
-          channels: [
-            ...NARROW_BODY,
-            { name: 'GFP', type: 'fluorescent', isSegmentationSource: false },
-          ],
-        });
-
-      expect(res.status).toBe(200);
-      expect(persisted()[2]).toEqual({
-        name: 'GFP',
-        type: 'fluorescent',
-        isSegmentationSource: false,
-      });
-    });
-
-    it('strips the forged keys off a channel the stored row has never heard of', async () => {
-      // The assert direction has to hold for a name that is NOT in the stored
-      // row too, or the hole is trivial to walk through: invent a channel (or
-      // rename an existing one, which misses the lookup the same way), claim
-      // `staticSource`, and `collapseStaticChannelFrames` will drop 298 frames
-      // of real acquisition from the queue on that claim alone.
+    it('takes no channel the stored row has never heard of, whatever it claims', async () => {
+      // Channels are added by add-channel, which writes their pictures too. A
+      // name out of nowhere (or a renamed channel, which misses the lookup the
+      // same way) has none, and claiming `staticSource` with it would make
+      // `collapseStaticChannelFrames` drop 298 frames of real acquisition.
       storedContainer();
 
       const res = await request(buildApp())
@@ -505,22 +501,13 @@ describe('VideoController security regressions (round-2 GAP-2 + GAP-3)', () => {
               type: 'irm',
               isSegmentationSource: false,
               staticSource: true,
-              staticShifts: { f0: [0, 0] },
-              sparseSource: true,
-              sparseFill: { '1': 0 },
-              frameIds: ['forged'],
-              pngBacked: true,
-              proxyRangeMax: 1,
             },
           ],
         });
 
-      expect(res.status).toBe(200);
-      expect(persisted()[2]).toEqual({
-        name: 'IRM_2',
-        type: 'irm',
-        isSegmentationSource: false,
-      });
+      expect(res.status).toBe(409);
+      expect(res.body.error).toMatch(/reload/);
+      expect(prismaImageUpdate).not.toHaveBeenCalled();
     });
   });
 

@@ -45,7 +45,7 @@ import { prisma } from '../../db/prismaClient';
 import { config } from '../../utils/config';
 import { logger } from '../../utils/logger';
 import { getStorageProvider } from '../../storage/index';
-import { resolveChannelPath } from '../../utils/channelPath';
+import { framePicturePath } from '../../utils/channelPath';
 import { safeMlFilename } from '../../utils/mlFilename';
 import { mapWithConcurrency } from '../../utils/concurrency';
 import { segmentationTimeoutMs } from '../../constants/imageLimits';
@@ -251,7 +251,12 @@ export async function runTemporalVote(
         return;
       }
       try {
-        const framePath = resolveChannelPath(f.originalPath, note.channel);
+        // The file the segmentation read, on a sparse gap included.
+        const framePath = framePicturePath(
+          f.originalPath,
+          note.channel,
+          container?.channels
+        );
         const buffer = await getStorageProvider().getBuffer(framePath);
         const form = new FormData();
         form.append('file', buffer, {

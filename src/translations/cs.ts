@@ -1404,8 +1404,6 @@ export default {
     queued: 'Ve frontě',
     failed: 'Chyba',
     no_segmentation: 'Bez segmentace',
-    uploading: 'Nahrává se',
-    uploadFailed: 'Nahrání se nezdařilo',
     disconnected: 'Odpojeno od serveru',
     error: 'Chyba ML služby',
     ready: 'Připraven k segmentaci',

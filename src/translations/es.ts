@@ -1426,8 +1426,6 @@ export default {
     queued: 'En cola',
     failed: 'Fallido',
     no_segmentation: 'Sin segmentación',
-    uploading: 'Subiendo',
-    uploadFailed: 'Error al subir',
     disconnected: 'Desconectado del servidor',
     error: 'Error del servicio ML',
     ready: 'Listo para segmentación',

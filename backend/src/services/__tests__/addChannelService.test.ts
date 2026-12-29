@@ -521,6 +521,51 @@ describe('addChannelToFrames validation', () => {
     });
   });
 
+  it('says of a sparse source which target frames its gaps read from', async () => {
+    // Three source frames, the middle one a gap that reads from the first,
+    // added to frames 4, 5 and 7 of the video.
+    mockProject.mockResolvedValue({ id: 'p1', type: 'microtubules' });
+    mockDetectKind.mockReturnValueOnce('nd2');
+    mockExtract.mockResolvedValueOnce({
+      kind: 'single',
+      result: {
+        frameCount: 3,
+        width: 512,
+        height: 512,
+        channels: [
+          {
+            name: 'a',
+            type: 'fluorescent',
+            isSegmentationSource: false,
+            sparseSource: true,
+            sparseFill: { '1': 0 },
+          },
+        ],
+      },
+    });
+    mockImageFindMany
+      .mockResolvedValueOnce(
+        [7, 4, 5].map(i => ({
+          id: `f${i}`,
+          parentVideoId: 'c1',
+          frameIndex: i,
+          isVideoContainer: false,
+        }))
+      )
+      .mockResolvedValueOnce([
+        { id: 'c1', channels: [], width: 512, height: 512, frameCount: 9 },
+      ]);
+
+    await addChannelToFrames({ ...baseParams, imageIds: ['f4', 'f5', 'f7'] });
+
+    expect(addedChannel()).toMatchObject({
+      frameIds: ['f4', 'f5', 'f7'],
+      sparseSource: true,
+      sparseFill: { '5': 4 },
+      sparseFillFrameIds: { f5: 'f4' },
+    });
+  });
+
   it('flags exactly ONE source when a multi-channel IRM stack is added', async () => {
     // A multi-channel source is named `<slug>_1`, `<slug>_2`, … so a stack the
     // user calls `IRM` becomes `IRM_1` and `IRM_2` — and the detector matches

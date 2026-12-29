@@ -178,6 +178,11 @@ export function ChannelOverlayList({
       setRenamingChannel(null);
     } catch (err) {
       logger.error('Failed to rename channel', err);
+      // The channels may have changed under this page (the server then refuses
+      // the whole list): show what the video has now.
+      void queryClient.invalidateQueries({
+        queryKey: ['video-frames', containerId],
+      });
       toast.error(
         t('editor.channels.renameFailed', {
           defaultValue: 'Rename failed',

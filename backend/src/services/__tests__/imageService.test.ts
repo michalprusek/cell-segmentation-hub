@@ -651,6 +651,19 @@ describe('ImageService — getImageById', () => {
     expect(prismaMock.image.findFirst).not.toHaveBeenCalled();
   });
 
+  it('an invitation gives access only once it is accepted', async () => {
+    prismaMock.user.findUnique.mockResolvedValueOnce({ email: 'u@test.com' });
+    prismaMock.image.findFirst.mockResolvedValueOnce(null);
+
+    await service.getImageById('img-1', 'user-1');
+
+    const { where } = prismaMock.image.findFirst.mock.calls[0][0];
+    expect(where.project.OR[1].shares.some.OR).toEqual([
+      { sharedWithId: 'user-1', status: 'accepted' },
+      { email: 'u@test.com', status: 'accepted' },
+    ]);
+  });
+
   it('returns null when image not found (no permission)', async () => {
     prismaMock.user.findUnique.mockResolvedValueOnce({ email: 'u@test.com' });
     prismaMock.image.findFirst.mockResolvedValueOnce(null);
@@ -813,6 +826,34 @@ describe('ImageService — deleteImage', () => {
     expect(storageMock.delete).toHaveBeenCalledWith('uploads/test.jpg');
     expect(storageMock.delete).toHaveBeenCalledWith('uploads/test_thumb.jpg');
     expect(prismaMock.image.delete).toHaveBeenCalledWith({ where: { id: 'img-1' } });
+  });
+
+  it.each([
+    ['a gap that stays still shows it', 1, false],
+    ['no gap that stays shows it', 0, true],
+  ])('a deleted frame of a sparse channel: %s', async (_, gapsLeft, removed) => {
+    const picture = 'projects/p/images/vid-1/frames/0000/IRM.png';
+    prismaMock.image.findFirst.mockResolvedValueOnce(
+      makeImage({
+        originalPath: picture,
+        parentVideoId: 'vid-1',
+        frameIndex: 0,
+      })
+    );
+    prismaMock.image.delete.mockResolvedValueOnce({});
+    prismaMock.image.findUnique.mockResolvedValueOnce({
+      channels: [{ name: 'IRM', sparseFill: { '1': 0, '2': 0, '4': 3 } }],
+    });
+    prismaMock.image.count.mockResolvedValueOnce(gapsLeft);
+
+    await service.deleteImage('img-1', 'user-1');
+
+    expect(prismaMock.image.count).toHaveBeenCalledWith({
+      where: { parentVideoId: 'vid-1', frameIndex: { in: [1, 2] } },
+    });
+    const deleted = storageMock.delete.mock.calls.map(c => c[0]);
+    expect(deleted.includes(picture)).toBe(removed);
+    expect(deleted).toContain('uploads/test_thumb.jpg');
   });
 
   it('does NOT delete a thumbnail from storage when thumbnailPath is null', async () => {

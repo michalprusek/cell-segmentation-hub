@@ -631,10 +631,7 @@ export interface ProjectImage {
     | 'segmented'
     | 'queued'
     | 'no_segmentation'
-    | 'no_polygons'
-    // Video containers only: frames still being read, and an upload that failed.
-    | 'pending_extraction'
-    | 'extraction_failed';
+    | 'no_polygons';
   segmentationResult?: SegmentationData;
   project_id?: string;
   thumbnail_url?: string;

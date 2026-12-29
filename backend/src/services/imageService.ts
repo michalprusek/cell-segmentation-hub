@@ -22,6 +22,7 @@ import { convertImageForDisplay } from './video/pythonExtractor';
 import { previewUrlFor } from './previews/previewVersion';
 import { removePreviews } from './previews/previewFiles';
 import { removeKymographPreviewDir } from './kymographs/kymographPreviewPaths';
+import { sparseGaps, standInFrame } from '../utils/channelPath';
 import { assertSafeStorageSegment } from '../utils/storagePath';
 import { readCellSensPixelSizeUm } from './olympusCellSensScale';
 import { isWriteConflict } from './segmentationVersion';
@@ -945,10 +946,7 @@ export class ImageService {
                 some: {
                   OR: [
                     { sharedWithId: userId, status: 'accepted' },
-                    {
-                      email: user.email,
-                      status: { in: ['pending', 'accepted'] },
-                    },
+                    { email: user.email, status: 'accepted' },
                   ],
                 },
               },
@@ -1082,12 +1080,14 @@ export class ImageService {
     thumbnailPath: string | null;
     segmentationThumbnailPath: string | null;
     isVideoContainer: boolean;
+    parentVideoId: string | null;
+    frameIndex: number | null;
   }): Promise<void> {
     const storage = getStorageProvider();
     // An `extraction_failed` container has `originalPath: ''`, which would
     // resolve to the upload directory itself.
     for (const key of [
-      image.originalPath,
+      (await this.standsInForAnother(image)) ? null : image.originalPath,
       image.thumbnailPath,
       image.segmentationThumbnailPath,
     ]) {
@@ -1107,6 +1107,34 @@ export class ImageService {
     if (image.isVideoContainer) {
       await this.removeContainerDir(image.projectId, image.id);
     }
+  }
+
+  /**
+   * Whether a deleted frame's picture is still what a remaining frame shows: a
+   * channel recorded every N-th frame keeps one picture for the frames in
+   * between. The storage GC removes it with the last of them.
+   */
+  private async standsInForAnother(image: {
+    parentVideoId: string | null;
+    frameIndex: number | null;
+  }): Promise<boolean> {
+    const { parentVideoId, frameIndex } = image;
+    if (!parentVideoId || frameIndex === null) {
+      return false;
+    }
+    const container = await this.prisma.image.findUnique({
+      where: { id: parentVideoId },
+      select: { channels: true },
+    });
+    const gaps = sparseGaps(container?.channels)
+      .filter(([, from]) => from === frameIndex)
+      .map(([gap]) => gap);
+    return (
+      gaps.length > 0 &&
+      (await this.prisma.image.count({
+        where: { parentVideoId, frameIndex: { in: gaps } },
+      })) > 0
+    );
   }
 
   /**
@@ -1893,6 +1921,7 @@ export class ImageService {
       ? (container.channels as unknown as Array<{
           name: string;
           isSegmentationSource?: boolean;
+          sparseFill?: Record<string, number> | null;
         }>)
       : [];
     const sourceChannel = resolveSegmentationSource(channels) ?? null;
@@ -1912,7 +1941,14 @@ export class ImageService {
       'images',
       containerId,
       'frames',
-      String(frameIndex).padStart(4, '0'),
+      // On a gap of a channel recorded every N-th frame, the picture that
+      // stands in for it: the gap's own holds a constant fill.
+      String(
+        standInFrame(
+          channels.find(c => c.name === sourceChannel),
+          frameIndex
+        )
+      ).padStart(4, '0'),
       `${sourceChannel}.png`
     );
 

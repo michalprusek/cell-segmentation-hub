@@ -31,8 +31,10 @@ import type {
 } from '../../types/kymograph';
 import {
   DEFAULT_INTENSITY_WIDTH,
+  KymographChannelCoverageError,
   KymographTrackNotFoundError,
   buildKymograph,
+  framesWithoutChannel,
   kymographFlatFieldProfile,
   type KymographCallOptions,
   type KymographServiceInput,
@@ -233,6 +235,20 @@ export async function renderKymographTrack(
     candidate === 'image' || (candidate === 'auto' && origin === 'auto')
       ? candidate
       : null;
+  // Before the store is asked: an answer stored while the channel still covered
+  // the video must not outlive a removal from one frame.
+  const uncovered = framesWithoutChannel(
+    container.channels,
+    request.channel,
+    index.frames.map(f => f.imageId)
+  );
+  if (uncovered > 0) {
+    throw new KymographChannelCoverageError(
+      request.channel,
+      uncovered,
+      index.frames.length
+    );
+  }
   const colour = request.channelColor ?? null;
   const target = part
     ? await storeTarget(container, index, trackId, geometryHash, request.channel)

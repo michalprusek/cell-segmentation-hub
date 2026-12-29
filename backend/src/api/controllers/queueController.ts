@@ -308,10 +308,7 @@ class QueueController {
                 some: {
                   OR: [
                     { sharedWithId: userId, status: 'accepted' },
-                    {
-                      email: user.email,
-                      status: { in: ['pending', 'accepted'] },
-                    },
+                    { email: user.email, status: 'accepted' },
                   ],
                 },
               },
@@ -504,10 +501,7 @@ class QueueController {
                 some: {
                   OR: [
                     { sharedWithId: userId, status: 'accepted' },
-                    {
-                      email: user.email,
-                      status: { in: ['pending', 'accepted'] },
-                    },
+                    { email: user.email, status: 'accepted' },
                   ],
                 },
               },
@@ -584,10 +578,7 @@ class QueueController {
                 some: {
                   OR: [
                     { sharedWithId: userId, status: 'accepted' },
-                    {
-                      email: user.email,
-                      status: { in: ['pending', 'accepted'] },
-                    },
+                    { email: user.email, status: 'accepted' },
                   ],
                 },
               },

@@ -6,6 +6,7 @@ import {
   UPLOAD_SESSIONS_STORAGE_KEY,
 } from '@/contexts/UploadContext';
 import { useUpload } from '@/contexts/useUpload';
+import { authEventEmitter } from '@/lib/authEvents';
 
 vi.mock('@/lib/api', () => ({
   default: {
@@ -13,10 +14,6 @@ vi.mock('@/lib/api', () => ({
     uploadImagesChunked: vi.fn(),
     uploadVideo: vi.fn(),
   },
-}));
-
-vi.mock('@/lib/authEvents', () => ({
-  authEventEmitter: { emit: vi.fn(), on: vi.fn(), off: vi.fn() },
 }));
 
 vi.mock('@/lib/tokenRefresh', () => ({
@@ -83,6 +80,31 @@ describe('UploadContext — persistence across page refresh', () => {
       configurable: true,
     });
     vi.clearAllMocks();
+  });
+
+  it('forgets them when the person signs out, here and in the storage', () => {
+    window.localStorage.setItem(
+      UPLOAD_SESSIONS_STORAGE_KEY,
+      JSON.stringify({
+        upload_1: {
+          id: 'upload_1',
+          projectId: 'proj_a',
+          status: 'failed',
+          currentOperation: [
+            { key: 'images.upload.op.failed', file: 'patient.nd2' },
+          ],
+          startedAt: Date.now() - 60_000,
+        },
+      })
+    );
+    const { result, unmount } = renderHook(() => useUpload(), { wrapper });
+    expect(Object.keys(result.current.sessions)).toEqual(['upload_1']);
+
+    act(() => authEventEmitter.emit({ type: 'signed_out' }));
+
+    expect(result.current.sessions).toEqual({});
+    expect(backing.get(UPLOAD_SESSIONS_STORAGE_KEY)).toBe('{}');
+    unmount();
   });
 
   it('restores persisted sessions on mount', () => {

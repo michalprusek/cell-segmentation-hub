@@ -1429,8 +1429,6 @@ export default {
     queued: 'En file',
     failed: 'Échoué',
     no_segmentation: 'Pas de segmentation',
-    uploading: 'Téléversement en cours',
-    uploadFailed: 'Échec du téléversement',
     disconnected: 'Déconnecté du serveur',
     error: 'Erreur du service ML',
     ready: 'Prêt pour la segmentation',

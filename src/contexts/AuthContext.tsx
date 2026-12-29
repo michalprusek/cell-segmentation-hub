@@ -276,6 +276,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const signOut = async () => {
+    // Before the request: what the providers keep of this person must go even
+    // when the server cannot be told.
+    authEventEmitter.emit({ type: 'signed_out' });
     try {
       setLoading(true);
 
@@ -347,6 +350,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       } catch {
         // Private mode: the user lands on the home page without the toast.
       }
+      authEventEmitter.emit({ type: 'signed_out' });
       hardRedirect('/');
     } catch (error: unknown) {
       // No toast from here: the dialog shows one, translated, and knows

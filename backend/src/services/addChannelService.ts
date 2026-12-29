@@ -497,6 +497,33 @@ function frameChannelAbs(
  * plus the list of its channels. For a plain image (png/jpg) this is a single
  * grayscale frame; for a video/stack/ND2 it delegates to the shared extractor.
  */
+/**
+ * What the extractor found of a channel recorded every N-th frame, said of the
+ * frames it is added to: source frame `i` becomes `frames[i]`. Without it the
+ * frames in between would show the constant fill the source holds there.
+ */
+function sparseOn(
+  source: ChannelMeta,
+  frames: readonly { id: string; frameIndex: number }[]
+): Pick<ChannelMeta, 'sparseSource' | 'sparseFill' | 'sparseFillFrameIds'> {
+  if (source.sparseSource !== true || !source.sparseFill) {
+    return {};
+  }
+  const pairs = Object.entries(source.sparseFill).flatMap(([gap, from]) => {
+    const [to, shown] = [frames[Number(gap)], frames[from]];
+    return to && shown ? [[to, shown] as const] : [];
+  });
+  return {
+    sparseSource: true,
+    sparseFill: Object.fromEntries(
+      pairs.map(([to, shown]) => [String(to.frameIndex), shown.frameIndex])
+    ),
+    sparseFillFrameIds: Object.fromEntries(
+      pairs.map(([to, shown]) => [to.id, shown.id])
+    ),
+  };
+}
+
 async function extractSource(
   originalName: string,
   tempFilePath: string,
@@ -786,6 +813,7 @@ export async function addChannelToFrames(
           // indistinguishable without comparing pixels.
           ...(source.frameCount === 1 ? { staticSource: true } : {}),
           ...(coverageIds ? { frameIds: coverageIds } : {}),
+          ...sparseOn(srcMeta, frames),
           wavelengthNm: srcMeta.wavelengthNm,
           displayColor:
             srcMeta.displayColor ??

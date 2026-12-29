@@ -8,7 +8,11 @@ const db = vi.hoisted(() => ({
 }));
 const rm = vi.hoisted(() => vi.fn());
 vi.mock('fs/promises', () => ({ default: { rm }, rm }));
-vi.mock('../../db/prismaClient', () => ({ prisma: { image: db } }));
+// One client for both: what matters is that both writes go through the callback.
+const transaction = vi.hoisted(() => vi.fn());
+vi.mock('../../db/prismaClient', () => ({
+  prisma: { image: { findMany: db.findMany }, $transaction: transaction },
+}));
 vi.mock('../../utils/config', () => ({ config: { UPLOAD_DIR: '/uploads' } }));
 vi.mock('../../utils/logger', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -24,7 +28,10 @@ beforeEach(() => {
   vi.clearAllMocks();
   rm.mockReset().mockResolvedValue(undefined);
   db.deleteMany.mockResolvedValue({ count: 0 });
-  db.updateMany.mockResolvedValue({ count: 0 });
+  db.updateMany.mockResolvedValue({ count: 1 });
+  transaction.mockImplementation(
+    (run: (tx: { image: typeof db }) => Promise<unknown>) => run({ image: db })
+  );
 });
 
 describe('endInterruptedUploads', () => {
@@ -48,24 +55,33 @@ describe('endInterruptedUploads', () => {
       isVideoContainer: true,
       segmentationStatus: 'pending_extraction',
     });
-    expect(db.deleteMany).toHaveBeenCalledWith({
-      where: { parentVideoId: { in: ['v1', 'v2'] } },
-    });
-    expect(db.updateMany).toHaveBeenCalledWith({
-      where: {
-        id: { in: ['v1', 'v2'] },
-        segmentationStatus: 'pending_extraction',
-      },
-      data: { segmentationStatus: 'extraction_failed' },
-    });
-    // The frames' rows first: a crash in between leaves the containers pending.
-    expect(db.deleteMany.mock.invocationCallOrder[0]).toBeLessThan(
-      db.updateMany.mock.invocationCallOrder[0]
+    expect(db.updateMany.mock.calls.map(c => c[0])).toEqual(
+      ['v1', 'v2'].map(id => ({
+        where: { id, segmentationStatus: 'pending_extraction' },
+        data: { segmentationStatus: 'extraction_failed' },
+      }))
     );
+    expect(db.deleteMany.mock.calls.map(c => c[0])).toEqual([
+      { where: { parentVideoId: 'v1' } },
+      { where: { parentVideoId: 'v2' } },
+    ]);
     expect(rm.mock.calls.map(c => c[0])).toEqual([
       dirOf('p1', 'v1'),
       dirOf('p2', 'v2'),
     ]);
+  });
+
+  it('leaves an upload alone that finished after the list was read', async () => {
+    db.findMany.mockResolvedValue([
+      { id: 'done', projectId: 'p1', name: 'a.nd2' },
+      { id: 'v2', projectId: 'p2', name: 'b.nd2' },
+    ]);
+    db.updateMany.mockResolvedValueOnce({ count: 0 });
+    expect(await endInterruptedUploads()).toBe(1);
+    expect(db.deleteMany.mock.calls.map(c => c[0])).toEqual([
+      { where: { parentVideoId: 'v2' } },
+    ]);
+    expect(rm.mock.calls.map(c => c[0])).toEqual([dirOf('p2', 'v2')]);
   });
 
   it('a directory that cannot be removed is logged, and the upload has ended', async () => {

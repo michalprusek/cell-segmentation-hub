@@ -995,9 +995,9 @@ export interface SegmentationRequest {
   channels?: string[];
 }
 
-// resolveChannelPath lives in utils/channelPath.ts so tests can import it
+// The path rules live in utils/channelPath.ts so tests can import them
 // without dragging in the heavy service module.
-import { frameChannelPath, resolveChannelPath } from '../utils/channelPath';
+import { frameChannelPath, framePicturePath } from '../utils/channelPath';
 
 export interface SegmentationResponse {
   success: boolean;
@@ -1343,19 +1343,16 @@ export class SegmentationService {
    * Throws for a channel the container does not have: segmenting what is left
    * would hand back a result that looks like the requested merge and is not.
    */
-  private async resolveMergeChannelPaths(
+  private resolveMergeChannelPaths(
     image: { originalPath: string; parentVideoId?: string | null },
-    channels: string[]
-  ): Promise<string[] | null> {
+    channels: string[],
+    containerChannels: unknown
+  ): string[] | null {
     if (!image.parentVideoId) {
       return null;
     }
-    const container = await this.prisma.image.findUnique({
-      where: { id: image.parentVideoId },
-      select: { channels: true },
-    });
-    const declared = Array.isArray(container?.channels)
-      ? (container.channels as unknown as Array<{
+    const declared = Array.isArray(containerChannels)
+      ? (containerChannels as Array<{
           name: string;
           sparseFill?: Record<string, number> | null;
         }>)
@@ -1476,9 +1473,21 @@ export class SegmentationService {
       // Get image buffer from storage. If the caller passed a channel
       // override for a multi-channel video frame, rewrite the path to point
       // at that channel's PNG; for non-frame rows (or no channel set) the
-      // helper is a no-op and we read the default originalPath.
+      // helper is a no-op and we read the default originalPath. On a gap of a
+      // channel recorded every N-th frame it is the picture the editor shows
+      // there, never the constant fill stored under the gap's own number.
       const storage = getStorageProvider();
-      const resolvedPath = resolveChannelPath(image.originalPath, channel);
+      const container = image.parentVideoId
+        ? await this.prisma.image.findUnique({
+            where: { id: image.parentVideoId },
+            select: { channels: true, pixelSizeUm: true },
+          })
+        : null;
+      const resolvedPath = framePicturePath(
+        image.originalPath,
+        channel,
+        container?.channels
+      );
       if (channel && resolvedPath !== image.originalPath) {
         logger.info(
           'Channel override applied for video-frame segmentation',
@@ -1490,7 +1499,11 @@ export class SegmentationService {
       // the first goes in `file`, the rest in `extra_channels`.
       const mergePaths =
         channels?.length && modelMergesChannels(model)
-          ? await this.resolveMergeChannelPaths(image, channels)
+          ? this.resolveMergeChannelPaths(
+              image,
+              channels,
+              container?.channels
+            )
           : null;
       const imageBuffer = await storage.getBuffer(
         mergePaths?.[0] ?? resolvedPath
@@ -1530,16 +1543,9 @@ export class SegmentationService {
       // disintegration resamples the frame to the 1.28 µm/px it was validated
       // at, MEDUSA to 0.09678 µm/px and requires it. Every other model's
       // /segment answers 400 to the field, so it is appended only here, and
-      // only with a usable value. The container lookup runs only for a frame
-      // of these models.
+      // only with a usable value.
       let pixelSizeUm: number | null = null;
       if (modelReadsPixelSize(model)) {
-        const container = image.parentVideoId
-          ? await this.prisma.image.findUnique({
-              where: { id: image.parentVideoId },
-              select: { pixelSizeUm: true },
-            })
-          : null;
         pixelSizeUm = resolveSegmentationPixelSizeUm({
           container: container?.pixelSizeUm,
           image: image.pixelSizeUm,
@@ -1561,10 +1567,6 @@ export class SegmentationService {
       // frame that was shifted sends it, so every other body is unchanged.
       let frameShifts: FrameShift[] | null = null;
       if (model === 'microtubule' && image.parentVideoId) {
-        const container = await this.prisma.image.findUnique({
-          where: { id: image.parentVideoId },
-          select: { channels: true },
-        });
         frameShifts = await frameShiftsFor(resolvedPath, container?.channels);
         if (frameShifts) {
           formData.append('frame_shifts', JSON.stringify(frameShifts));

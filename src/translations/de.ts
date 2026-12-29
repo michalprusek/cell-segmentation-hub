@@ -1439,8 +1439,6 @@ export default {
     queued: 'In Warteschlange',
     failed: 'Fehlgeschlagen',
     no_segmentation: 'Keine Segmentierung',
-    uploading: 'Wird hochgeladen',
-    uploadFailed: 'Upload fehlgeschlagen',
     disconnected: 'Vom Server getrennt',
     error: 'ML-Service-Fehler',
     ready: 'Bereit für Segmentierung',

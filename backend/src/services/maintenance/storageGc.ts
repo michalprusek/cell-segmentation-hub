@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '../../db';
 import { config } from '../../utils/config';
 import { logger } from '../../utils/logger';
+import { sparseGaps } from '../../utils/channelPath';
 import { previewVersion } from '../previews/previewVersion';
 
 /**
@@ -231,6 +232,7 @@ export async function loadLiveSnapshot(): Promise<LiveSnapshot> {
             isVideoContainer: true,
             parentVideoId: true,
             frameIndex: true,
+            channels: true,
             segmentation: { select: { id: true, updatedAt: true } },
           },
         }),
@@ -266,6 +268,16 @@ export async function loadLiveSnapshot(): Promise<LiveSnapshot> {
           segmentation: image.segmentation,
         })
       );
+    }
+  }
+  // A deleted frame that a gap of a sparse channel still shows keeps its
+  // pictures: nothing else holds them.
+  for (const image of images) {
+    const frames = snapshot.frameIndexes.get(image.id);
+    if (frames) {
+      sparseGaps(image.channels)
+        .filter(([gap]) => frames.has(gap))
+        .forEach(([, from]) => frames.add(from));
     }
   }
   for (const d of datasets) {snapshot.segmenterDatasetIds.add(d.id);}

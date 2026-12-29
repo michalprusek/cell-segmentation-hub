@@ -10,6 +10,7 @@ export interface AuthEvent {
     | 'signin_error'
     | 'signup_error'
     | 'logout_error'
+    | 'signed_out'
     | 'profile_error'
     | 'token_missing'
     | 'token_expired';

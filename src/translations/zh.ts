@@ -1319,8 +1319,6 @@ export default {
     queued: '排队中',
     failed: '失败',
     no_segmentation: '未分割',
-    uploading: '上传中',
-    uploadFailed: '上传失败',
     disconnected: '与服务器断开连接',
     error: 'ML服务错误',
     ready: '准备分割',

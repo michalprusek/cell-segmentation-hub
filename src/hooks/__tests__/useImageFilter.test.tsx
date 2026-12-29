@@ -236,7 +236,7 @@ describe('useImageFilter', () => {
 
   it('gives every status a place, so the order does not depend on the input', () => {
     const statuses = [
-      'extraction_failed',
+      'failed',
       'no_segmentation',
       'completed',
       'queued',
@@ -266,7 +266,7 @@ describe('useImageFilter', () => {
       'processing',
       'queued',
       'no_segmentation',
-      'extraction_failed',
+      'failed',
     ];
     expect(order(statuses)).toEqual(expected);
     expect(order([...statuses].reverse())).toEqual(expected);

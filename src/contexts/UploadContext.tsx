@@ -10,6 +10,7 @@ import React, {
 import axios from 'axios';
 import apiClient from '@/lib/api';
 import { useWebSocket } from '@/contexts/useWebSocket';
+import { authEventEmitter } from '@/lib/authEvents';
 import { logger } from '@/lib/logger';
 import { uploadToasts } from '@/lib/uploadEvents';
 import {
@@ -169,6 +170,19 @@ export const UploadProvider: React.FC<{ children: React.ReactNode }> = ({
       /* storage unavailable — silently degrade */
     }
   }, [sessions]);
+
+  // The next person to sign in on this browser must not see whose files these
+  // were. An upload still running keeps its card until it ends.
+  useEffect(() => {
+    const forget = () =>
+      setSessions(prev =>
+        Object.fromEntries(
+          Object.entries(prev).filter(([, s]) => s.status === 'uploading')
+        )
+      );
+    authEventEmitter.on('signed_out', forget);
+    return () => authEventEmitter.off('signed_out', forget);
+  }, []);
 
   // AbortController in a ref — NOT using useAbortController hook to avoid
   // auto-abort on unmount. The context provider lives at the app root and

@@ -353,7 +353,16 @@ describe('addBatchToQueue', () => {
         image: { updateMany: vi.fn().mockResolvedValue({ count: 2 }) },
       };
       return (cb as (tx: unknown) => Promise<unknown>)(tx);
-    });
+  
+    // An invitation nobody accepted lets no one segment.
+    expect(
+      prismaMock.image.findMany.mock.calls[0][0].where.project.OR[1].shares.some
+        .OR
+    ).toEqual([
+      { sharedWithId: 'user-1', status: 'accepted' },
+      { email: 'user@test.com', status: 'accepted' },
+    ]);
+  });
 
     const results = await service.addBatchToQueue(
       ['img-1', 'img-2', 'img-3'],

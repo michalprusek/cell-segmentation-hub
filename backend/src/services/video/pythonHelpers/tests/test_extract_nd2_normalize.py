@@ -63,6 +63,28 @@ def test_canonical_passthrough():
     assert normalize_to_tcyx(_mk((2, 2, 4, 5)), "TCYX").shape == (2, 2, 4, 5)
 
 
+def _named(*names):
+    from types import SimpleNamespace as NS
+
+    from extract_nd2 import _build_channel_meta
+
+    channels = [NS(channel=NS(name=n, emissionLambdaNm=500 + i))
+                for i, n in enumerate(names)]
+    return _build_channel_meta(NS(metadata=NS(channels=channels)), len(names))
+
+
+def test_two_channels_of_one_name_get_a_file_each():
+    # One file name for both would leave only the last channel's picture.
+    meta = _named("TIRF 488", "TIRF_488")
+    assert [m["name"] for m in meta] == ["TIRF_488_1", "TIRF_488_2"]
+    assert [m["displayName"] for m in meta] == ["TIRF 488", "TIRF_488"]
+    assert [m["wavelengthNm"] for m in meta] == [500.0, 501.0]
+    long = [m["name"] for m in _named("x" * 64, "x" * 64)]
+    assert len(set(long)) == 2 and max(map(len, long)) <= 64
+    # Names that differ stay as they were.
+    assert [m["name"] for m in _named("IRM", "TIRF 488")] == ["IRM", "TIRF_488"]
+
+
 def test_singleton_position_squeezed():
     # The regression: per-field NIS exports carry a length-1 P axis.
     assert normalize_to_tcyx(_mk((1, 2, 3, 4, 5)), "PTCYX").shape == (2, 3, 4, 5)

@@ -127,18 +127,6 @@ describe('ImageCard', () => {
     expect(badge).toHaveClass('bg-red-100', 'text-red-800');
   });
 
-  it('a video whose upload failed says so, not "No segmentation"', () => {
-    const failed = {
-      ...baseImage,
-      segmentationStatus: 'extraction_failed' as const,
-    };
-    render(<ImageCard {...defaultProps} image={failed} />);
-    expect(screen.getByText('Upload failed').closest('.flex')).toHaveClass(
-      'bg-red-100'
-    );
-    expect(screen.queryByText('No segmentation')).not.toBeInTheDocument();
-  });
-
   it('shows queued status badge', () => {
     const queuedImage = {
       ...baseImage,

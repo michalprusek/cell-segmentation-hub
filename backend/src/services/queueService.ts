@@ -481,10 +481,7 @@ export class QueueService {
                   some: {
                     OR: [
                       { sharedWithId: userId, status: 'accepted' },
-                      {
-                        email: user.email,
-                        status: { in: ['pending', 'accepted'] },
-                      },
+                      { email: user.email, status: 'accepted' },
                     ],
                   },
                 },

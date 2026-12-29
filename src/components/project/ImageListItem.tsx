@@ -8,7 +8,6 @@ import { Button } from '@/components/ui/button';
 import { Checkbox, checkboxTouchTargetClass } from '@/components/ui/checkbox';
 import { Trash2 } from 'lucide-react';
 import { useLanguage } from '@/contexts/useLanguage';
-import { imageStatusKey } from '@/lib/imageStatus';
 
 interface ImageListItemProps {
   image: ProjectImage;
@@ -116,12 +115,22 @@ export const ImageListItem = ({
                   ? 'bg-green-100 text-green-800 hover:bg-green-200 dark:bg-green-900/30 dark:text-green-300 dark:hover:bg-green-900/40'
                   : image.segmentationStatus === 'processing'
                     ? 'bg-blue-100 text-blue-800 hover:bg-blue-200 dark:bg-blue-900/30 dark:text-blue-300 dark:hover:bg-blue-900/40'
-                    : image.segmentationStatus === 'extraction_failed'
-                      ? 'bg-red-100 text-red-800 hover:bg-red-200 dark:bg-red-900/30 dark:text-red-300 dark:hover:bg-red-900/40'
-                      : 'bg-gray-100 text-gray-800 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600'
+                    : 'bg-gray-100 text-gray-800 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600'
               )}
             >
-              {String(t(imageStatusKey(image.segmentationStatus)))}
+              {/* Every state named, as the grid card does: an image that was
+                  never segmented (or whose run failed) used to read
+                  "Queued" here. */}
+              {image.segmentationStatus === 'completed' ||
+              image.segmentationStatus === 'segmented'
+                ? t('status.segmented')
+                : image.segmentationStatus === 'processing'
+                  ? t('status.processing')
+                  : image.segmentationStatus === 'queued'
+                    ? t('status.queued')
+                    : image.segmentationStatus === 'failed'
+                      ? t('status.failed')
+                      : t('status.no_segmentation')}
             </Badge>
           )}
         </div>

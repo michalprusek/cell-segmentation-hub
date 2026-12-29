@@ -1398,8 +1398,6 @@ export default {
     queued: 'Queued',
     failed: 'Failed',
     no_segmentation: 'No segmentation',
-    uploading: 'Uploading',
-    uploadFailed: 'Upload failed',
     disconnected: 'Disconnected from server',
     error: 'ML service error',
     ready: 'Ready for segmentation',

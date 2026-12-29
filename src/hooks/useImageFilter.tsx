@@ -40,10 +40,8 @@ const STATUS_ORDER: Partial<
   completed: 1,
   segmented: 1,
   processing: 2,
-  pending_extraction: 2,
   queued: 3,
   failed: 5,
-  extraction_failed: 5,
 };
 
 const statusOrder = (status: ProjectImage['segmentationStatus']): number =>

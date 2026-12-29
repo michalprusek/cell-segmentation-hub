@@ -93,6 +93,34 @@ export const SERVER_OWNED_CHANNEL_KEYS = [
   'proxyRangeMax',
 ] as const;
 
+/**
+ * The channels as the frame list sends them: a sparse gap names the frame it
+ * reads from only while that frame is still in the video. The editor asks for
+ * the pictures by that id; without one it asks for the gap's own, and the
+ * frame-data route finds the picture by its number.
+ */
+function withLiveStandIns(
+  channels: unknown,
+  frames: readonly { id: string }[]
+): unknown {
+  if (!Array.isArray(channels)) {
+    return channels;
+  }
+  const live = new Set(frames.map(f => f.id));
+  return (channels as (ChannelDTO | null)[]).map(c =>
+    c?.sparseFillFrameIds
+      ? {
+          ...c,
+          sparseFillFrameIds: Object.fromEntries(
+            Object.entries(c.sparseFillFrameIds).filter(([, from]) =>
+              live.has(from)
+            )
+          ),
+        }
+      : c
+  );
+}
+
 const SERVER_OWNED_CHANNEL_KEY_SET: ReadonlySet<string> = new Set(
   SERVER_OWNED_CHANNEL_KEYS
 );
@@ -859,7 +887,11 @@ export class VideoController {
         orderBy: { frameIndex: 'asc' },
         select: { id: true, frameIndex: true, segmentationStatus: true },
       });
-      ResponseHelper.success(res, { ...container, frames });
+      ResponseHelper.success(res, {
+        ...container,
+        channels: withLiveStandIns(container.channels, frames),
+        frames,
+      });
     } catch (err) {
       logger.error(
         `Frame list fetch failed: ${(err as Error).message}`,
@@ -960,6 +992,20 @@ export class VideoController {
           c => [c.name, c] as const
         )
       );
+      // A name the row does not have comes from a page opened before the channel
+      // was removed: written back, it would point at another channel's plane.
+      if (channels.some(c => !storedByName.has(c.name))) {
+        ResponseHelper.error(
+          res,
+          'The channels of this video have changed; reload the page',
+          409
+        );
+        return;
+      }
+      if (new Set(channels.map(c => c.name)).size !== channels.length) {
+        ResponseHelper.error(res, 'Each channel may be listed once', 400);
+        return;
+      }
       // Set by the merge below when a channel carries a key this server will
       // not write. Collected rather than thrown so the answer is a 400 that
       // names the problem, instead of a key vanishing on its way to the DB.
@@ -967,12 +1013,9 @@ export class VideoController {
       const merged = channels.map(c => {
         // Drop the server-owned keys the body carried, then re-add exactly what
         // the stored row has — so a value the row does not have does not
-        // survive, whatever the body claimed. The strip runs for EVERY channel,
-        // including one whose name is not in the stored row: exempting those
-        // would leave the assert direction wide open, since a body can invent a
-        // channel (or rename an existing one) and `findStaticChannel` would then
-        // believe a `staticSource: true` nothing measured and drop 298 frames of
-        // real acquisition out of the segmentation queue.
+        // survive, whatever the body claimed. Otherwise `findStaticChannel`
+        // would believe a `staticSource: true` nothing measured and drop 298
+        // frames of real acquisition out of the segmentation queue.
         const out: Record<string, unknown> = {};
         for (const [k, v] of Object.entries(c)) {
           // The key check sits HERE, on the line that turns a caller's string
