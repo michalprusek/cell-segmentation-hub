@@ -311,8 +311,9 @@ The movie cannot correct itself. A raw TIRF frame is about 90 % camera offset
 even when the illumination is not: the fall-off lives in the few counts above
 the offset. A uniform fluorescent solution, imaged the same way (see *How to
 record the reference* below), shows the illumination directly. Its shape
-correlated 0.95 to 0.97 with the TIRF fall-off and changed by about 1.3 %
-between sessions.
+correlated 0.95 to 0.97 with the TIRF fall-off, and between three sessions on
+one microscope it differed by 0.3 to 0.5 % across the frame and by at most
+1.5 % in the corners (camera offset subtracted).
 
 ### How to use it
 
@@ -542,7 +543,9 @@ Two things to expect of a corrected picture: the noise of a dim corner grows
 with its signal (by 1/F, up to about 1.6 times), and the correction is as good
 as the reference. On real microtubules of five Assays sessions, which are
 corrected with the same profile, the ratio of corner to centre rose from 0.67
-to 0.87, not to 1; what makes up the rest is not known.
+to 0.87, not to 1. The rest is in the darkest edge: where the light is above
+85 % of the mean, about nine tenths of the frame, corrected microtubules agree
+within about 5 %, and below that they stay too dim. Why is not known.
 
 ---
 

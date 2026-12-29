@@ -319,10 +319,11 @@ def _mt(y: int, x0: int, x1: int) -> np.ndarray:
 MT_CORNER, MT_CENTRE = _mt(76, 72, 102), _mt(H // 2, 40, 80)
 
 
-def lit_container(root: Path, shift=SHIFT, frames: int = 6) -> Path:
+def lit_container(root: Path, shift=SHIFT, frames: int = 6, drift=None) -> Path:
     """TIRF_488 under ``true_f`` with two equally bright microtubules, shifted
-    by ``shift`` like a registered frame, beside an IRM channel. The last TIRF
-    frame was never acquired (a constant plane)."""
+    by ``shift`` like a registered frame, beside an IRM channel; ``drift`` is
+    the part of ``shift`` that corrected the stage. The last TIRF frame was
+    never acquired (a constant plane)."""
     from channel_registration import shift_frame, write_registration_sidecar
 
     dy, dx = shift
@@ -340,6 +341,9 @@ def lit_container(root: Path, shift=SHIFT, frames: int = 6) -> Path:
     if shift != (0, 0):
         write_registration_sidecar(c, ["IRM", "TIRF_488"],
                                    {t: [[0, 0], list(shift)] for t in range(frames)})
+    if drift:
+        (c / "drift.json").write_text(json.dumps(
+            {"applied": {str(t): list(drift) for t in range(frames)}}))
     return c
 
 
@@ -368,9 +372,10 @@ def _over_background(img: np.ndarray, mt: np.ndarray) -> float:
     return float(img[mt].mean() - np.median(img[ring & ~(MT_CORNER | MT_CENTRE)]))
 
 
-@pytest.mark.parametrize("shift", [(0, 0), SHIFT])
-def test_the_stored_frames_become_the_picture_an_even_light_gives(tmp_path, shift):
-    c = lit_container(tmp_path, shift)
+@pytest.mark.parametrize("shift,drift", [((0, 0), None), (SHIFT, None), (SHIFT, SHIFT)],
+                         ids=["not moved", "registered", "drift"])
+def test_the_stored_frames_become_the_picture_an_even_light_gives(tmp_path, shift, drift):
+    c = lit_container(tmp_path, shift, drift=drift)
     ref = write_tiff_reference(tmp_path / "r.tif", true_f())
     before, irm = [_png(c, t) for t in range(6)], _digests(c, "IRM")
     report = build([c], [{"name": "TIRF_488"}], [{"path": str(ref), "name": "InSol 488.tif"}])
@@ -1632,7 +1637,7 @@ STEPS = {
 }
 
 
-@pytest.mark.parametrize("offset,recorded", [(3.0, True), (109.0, False)])
+@pytest.mark.parametrize("offset,recorded", [(3.0, True), (20.0, False), (109.0, False)])
 @pytest.mark.parametrize("registration,drift,lost", STEPS.values(), ids=STEPS)
 def test_a_black_edge_no_shift_left_is_measured_if_the_camera_can_read_0(
         tmp_path, monkeypatch, registration, drift, lost, offset, recorded):

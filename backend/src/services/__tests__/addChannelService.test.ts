@@ -603,6 +603,44 @@ describe('addChannelToFrames validation', () => {
     );
   });
 
+  it('gives two channels added under one name at once two names', async () => {
+    // The name is the file name, and the list says nothing of a channel until
+    // its frames are ready.
+    const irm = { name: 'irm', type: 'irm', isSegmentationSource: true };
+    mockProject.mockResolvedValue({ id: 'p1', type: 'microtubules' });
+    mockDetectKind.mockReturnValue(null);
+    mockImageFindMany.mockImplementation(
+      async ({ select }: { select: Record<string, true> }) =>
+        select.channels
+          ? [{ id: 'c1', channels: [irm], width: 512, height: 512, frameCount: 9 }]
+          : [{ id: 'f1', parentVideoId: 'c1', frameIndex: 0, isVideoContainer: false }]
+    );
+    (prisma.image.findUnique as ReturnType<typeof vi.fn>).mockResolvedValue({
+      channels: [irm],
+    });
+    const add = async () =>
+      (await addChannelToFrames({ ...baseParams, channelName: 'GFP' }))
+        .addedChannels;
+
+    expect((await Promise.all([add(), add()])).flat().sort()).toEqual([
+      'GFP',
+      'GFP_2',
+    ]);
+    const written = (fs.copyFile as ReturnType<typeof vi.fn>).mock.calls.map(
+      c => c[1]
+    );
+    expect(new Set(written).size).toBe(2);
+    // Both are done, so nothing holds the name any more.
+    expect(await add()).toEqual(['GFP']);
+
+    // Nor does an adding that failed.
+    (fs.copyFile as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+      new Error('disk full')
+    );
+    await expect(add()).rejects.toThrow('disk full');
+    expect(await add()).toEqual(['GFP']);
+  });
+
   it('flags exactly ONE source when a multi-channel IRM stack is added', async () => {
     // A multi-channel source is named `<slug>_1`, `<slug>_2`, … so a stack the
     // user calls `IRM` becomes `IRM_1` and `IRM_2` — and the detector matches

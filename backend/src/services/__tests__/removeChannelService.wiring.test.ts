@@ -51,7 +51,14 @@ beforeEach(() => {
   prismaMock.$transaction.mockImplementation(
     async (work: (tx: typeof prismaMock) => unknown) => work(prismaMock)
   );
-  // The video read again at the write: unchanged, unless a test says otherwise.
+  // The video and its frames read again at the write: unchanged, unless a test
+  // says otherwise.
+  prismaMock.image.findMany.mockImplementation(async ({ where }) => {
+    const { calls, results } = prismaMock.image.findMany.mock;
+    return results[
+      calls.findIndex(([q]) => q.where.parentVideoId === where.parentVideoId)
+    ].value;
+  });
   prismaMock.image.findUnique.mockImplementation(
     async ({ where }: { where: { id: string } }) =>
       (await prismaMock.image.findMany.mock.results[1].value).find(
@@ -341,6 +348,41 @@ describe('removeChannelFromFrames — the frame row still points at the file', (
       ['f0', 'projects/p1/images/vid1/frames/0000/base.png'],
       ['f1', 'projects/p1/images/vid1/frames/0001/base.png'],
     ]);
+  });
+
+  it('repoints a frame that another removal has just pointed at this channel', async () => {
+    const path = (channel: string) =>
+      `projects/p1/images/vid1/frames/0000/${channel}.png`;
+    const third = { ...CH, name: 'third' };
+    prismaMock.image.findMany
+      .mockResolvedValueOnce([frame('f0', 0)])
+      .mockResolvedValueOnce([{ id: CONTAINER, channels: [third, CH, OTHER] }])
+      .mockResolvedValueOnce([
+        { id: 'f0', frameIndex: 0, originalPath: path('third') },
+      ])
+      // Under the lock: 'third' is gone and the frame shows 'extra'.
+      .mockResolvedValueOnce([
+        { id: 'f0', frameIndex: 0, originalPath: path('extra') },
+      ]);
+    prismaMock.image.findUnique.mockResolvedValue({ channels: [CH, OTHER] });
+
+    await removeChannelFromFrames({
+      projectId: 'p1',
+      channelName: 'extra',
+      imageIds: ['f0'],
+    });
+
+    expect(prismaMock.image.update).toHaveBeenCalledWith({
+      where: { id: 'f0' },
+      data: { originalPath: path('base') },
+    });
+    // Read after the lock, and written before the file goes.
+    expect(prismaMock.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      prismaMock.image.findMany.mock.invocationCallOrder[3]
+    );
+    expect(
+      prismaMock.image.update.mock.invocationCallOrder.at(-1)!
+    ).toBeLessThan(rm.mock.invocationCallOrder[0]);
   });
 
   it('refuses to strip a frame of its last remaining channel', async () => {

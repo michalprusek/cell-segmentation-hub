@@ -29,7 +29,8 @@ counted, so a bar sitting at 95 % means compression, not a hang.
 
 The always-on microtubule exporters, and the wound time-series, are
 **non-fatal**: if one fails the job still completes and the failure is reported
-as a warning. Because a toast on a multi-hour export is easy to miss, a
+as a warning. So is a kymograph or an intensity profile that could not be made:
+one warning per reason names up to three videos and how many are missing. Because a toast on a multi-hour export is easy to miss, a
 degraded microtubule intensity run is _also_ recorded durably in
 `metrics/metrics_status.json` and as a banner at the top of
 `documentation/metrics_guide.md`. **Check those two files before trusting a
@@ -539,7 +540,7 @@ tracking, each over every frame of the video: the kymograph the
 [kymograph editor](project-types/microtubules.md#the-kymograph-editor) shows.
 `<microtubule>` in the file name is its label (`T<n>`, or its name). An
 untracked video exports the polylines of its first (selected) frame that has
-any, each sampled as a static line. Caps, always logged when hit:
+any, each sampled as a static line. Caps, reported as a warning when hit:
 **300 microtubules per tracked video**, **60 per untracked video** and **300
 profile frames per microtubule × channel**.
 
@@ -555,10 +556,10 @@ review, is exported as saved: neither filter applies to it. In the PNG an
 edited trajectory is drawn with long dashes and a manual one with short
 dashes; detected trajectories stay solid. Orphaned sets are never exported,
 nor is a set whose microtubule is **not in the current segmentation** (a video
-that is being segmented or tracked again); the server log names the video and
-the number of such sets. If a video is **re-tracked while the export runs**,
-the microtubules that changed identity are missing from it, saved sets
-included (the server log names them): export again.
+that is being segmented or tracked again); a warning names the video and the
+number of such sets. If a video is **re-tracked while the export runs**, the
+microtubules that changed identity are missing from it, saved sets included (a
+warning says so): export again.
 
 **One measurement.** The export measures every trajectory, saved or detected, at intensity width 5 with the dialog's line width and reduction; the editor's table uses the editor's settings.
 

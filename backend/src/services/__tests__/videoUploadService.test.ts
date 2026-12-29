@@ -22,6 +22,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 const {
   prismaImageCreate,
   prismaImageUpdate,
+  prismaImageUpdateMany,
   prismaImageCreateMany,
   prismaImageDeleteMany,
   prismaImageFindMany,
@@ -41,6 +42,7 @@ const {
 } = vi.hoisted(() => ({
   prismaImageCreate: vi.fn(),
   prismaImageUpdate: vi.fn(),
+  prismaImageUpdateMany: vi.fn(),
   prismaImageCreateMany: vi.fn(),
   prismaImageDeleteMany: vi.fn(),
   prismaImageFindMany: vi.fn(),
@@ -59,18 +61,21 @@ const {
   loggerErrorMock: vi.fn(),
 }));
 
-vi.mock('../../db/prismaClient', () => ({
-  prisma: {
+vi.mock('../../db/prismaClient', () => {
+  const prisma = {
     image: {
       create: prismaImageCreate,
       update: prismaImageUpdate,
+      updateMany: prismaImageUpdateMany,
       createMany: prismaImageCreateMany,
       deleteMany: prismaImageDeleteMany,
       findMany: prismaImageFindMany,
     },
     project: { findUnique: prismaProjectFindUnique },
-  },
-}));
+    $transaction: async (work: (tx: unknown) => unknown) => work(prisma),
+  };
+  return { prisma };
+});
 
 vi.mock('fs/promises', () => ({
   default: {
@@ -175,6 +180,7 @@ describe('videoUploadService.uploadVideoFromFile (round-2 GAP-1)', () => {
     sharpMock.mockResolvedValue(undefined);
     prismaImageCreate.mockResolvedValue({ id: 'container-1' });
     prismaImageUpdate.mockResolvedValue({});
+    prismaImageUpdateMany.mockResolvedValue({ count: 1 });
     prismaImageCreateMany.mockResolvedValue({ count: 5 });
     prismaImageDeleteMany.mockResolvedValue({ count: 0 });
     prismaImageFindMany.mockResolvedValue([]);
@@ -212,7 +218,7 @@ describe('videoUploadService.uploadVideoFromFile (round-2 GAP-1)', () => {
     expect(framesCall?.data).toHaveLength(5);
     expect(framesCall?.data?.[0]?.parentVideoId).toBe('container-1');
     // Container metadata is updated AFTER frames land.
-    expect(prismaImageUpdate).toHaveBeenCalledOnce();
+    expect(prismaImageUpdateMany).toHaveBeenCalledOnce();
   });
 
   it('rejects an unsafe channel name from the extractor instead of persisting an unreadable row (GAP-Curie)', async () => {
@@ -311,7 +317,7 @@ describe('videoUploadService.uploadVideoFromFile (round-2 GAP-1)', () => {
     // Each position writes its own frame rows + container metadata update.
     expect(prismaImageCreateMany).toHaveBeenCalledTimes(3);
     // Position container names carry the metadata label.
-    const updateNames = prismaImageUpdate.mock.calls
+    const updateNames = prismaImageUpdateMany.mock.calls
       .map(c => (c[0] as { data?: { name?: string } })?.data?.name)
       .filter(Boolean);
     expect(updateNames).toContain('WellD03.nd2 — D03_0000');
@@ -328,7 +334,7 @@ describe('videoUploadService.uploadVideoFromFile (round-2 GAP-1)', () => {
     ).toHaveLength(0);
     // Each container owns its OWN single-position TIFF original (self-
     // contained — no shared/dangling original across positions).
-    const originalPaths = prismaImageUpdate.mock.calls
+    const originalPaths = prismaImageUpdateMany.mock.calls
       .map(c => (c[0] as { data?: { originalPath?: string } })?.data?.originalPath)
       .filter(Boolean)
       .sort();
@@ -889,6 +895,46 @@ describe('videoUploadService.uploadVideoFromFile (round-2 GAP-1)', () => {
     expect(rmTargets.some(p => p === '/tmp/multer/zzz-broken.mp4')).toBe(true);
   });
 
+  it('does not finish an upload another process has already ended', async () => {
+    // A backend that started meanwhile marked it failed and deleted its files.
+    extractMock.mockResolvedValue({
+      kind: 'single',
+      result: {
+        frameCount: 5,
+        durationMs: 5000,
+        channels: [{ name: 'irm', type: 'irm', isSegmentationSource: true }],
+        width: 128,
+        height: 96,
+      },
+    });
+    prismaImageUpdateMany.mockImplementation(
+      async ({ where }: { where: { segmentationStatus?: string } }) => ({
+        count: where.segmentationStatus === 'pending_extraction' ? 0 : 1,
+      })
+    );
+    const phases: string[] = [];
+
+    await expect(
+      uploadVideoFromFile({
+        projectId: 'proj-1',
+        originalName: 'clip.tif',
+        mimeType: 'image/tiff',
+        tempFilePath: '/tmp/multer/clip.tif',
+        onProgress: e => phases.push(e.phase),
+      })
+    ).rejects.toThrow(/restarted during the upload/);
+
+    expect(phases).not.toContain('completed');
+    expect(phases.at(-1)).toBe('failed');
+    expect(prismaImageUpdate).toHaveBeenCalledWith({
+      where: { id: 'container-1' },
+      data: { segmentationStatus: 'extraction_failed' },
+    });
+    expect(
+      fsRmMock.mock.calls.some(c => String(c[0]).endsWith('/container-1'))
+    ).toBe(true);
+  });
+
   it('secondary-failure: rethrows original error even when status update also fails', async () => {
     extractMock.mockRejectedValue(new Error('ffmpeg crashed'));
     // Second prisma.image.update (the "mark as failed" one) fails too.
@@ -961,6 +1007,7 @@ describe('videoUploadService — sparse channels', () => {
     sharpMock.mockResolvedValue(undefined);
     prismaImageCreate.mockResolvedValue({ id: 'container-1' });
     prismaImageUpdate.mockResolvedValue({});
+    prismaImageUpdateMany.mockResolvedValue({ count: 1 });
     prismaImageCreateMany.mockResolvedValue({ count: 6 });
     prismaImageDeleteMany.mockResolvedValue({ count: 0 });
     prismaImageFindMany.mockResolvedValue(FRAME_ROWS);
@@ -968,7 +1015,7 @@ describe('videoUploadService — sparse channels', () => {
   });
 
   function persistedChannels() {
-    const call = prismaImageUpdate.mock.calls[0]?.[0] as {
+    const call = prismaImageUpdateMany.mock.calls[0]?.[0] as {
       data: { channels: Array<Record<string, unknown>> };
     };
     return call.data.channels;
@@ -1215,6 +1262,7 @@ describe('videoUploadService — flat-field references', () => {
     sharpMock.mockResolvedValue(undefined);
     prismaImageCreate.mockResolvedValue({ id: 'container-1' });
     prismaImageUpdate.mockResolvedValue({});
+    prismaImageUpdateMany.mockResolvedValue({ count: 1 });
     prismaImageCreateMany.mockResolvedValue({ count: 3 });
     prismaImageDeleteMany.mockResolvedValue({ count: 0 });
     prismaImageFindMany.mockResolvedValue([]);
@@ -1398,6 +1446,11 @@ describe('videoUploadService — flat-field references', () => {
     expect(rmOfSource).toBeGreaterThanOrEqual(0);
     expect(fsRmMock.mock.invocationCallOrder[rmOfSource]).toBeGreaterThan(
       buildFlatFieldMock.mock.invocationCallOrder[0]
+    );
+    // And before the first position is finished: nothing deletes files from the
+    // folder of a finished video if the server restarts in between.
+    expect(fsRmMock.mock.invocationCallOrder[rmOfSource]).toBeLessThan(
+      prismaImageCreateMany.mock.invocationCallOrder[0]
     );
   });
 });

@@ -587,6 +587,15 @@ async function extractSource(
 }
 
 /**
+ * Names of the channels being added at this moment, by video. A name is the
+ * file name, and the video's list learns it only after the frames have been
+ * aligned, minutes later: two people adding "DAPI" at once would write the same
+ * files, and the later one would replace the other's entry. One process serves
+ * the app, so its memory is enough.
+ */
+const namesBeingAdded = new Map<string, Set<string>>();
+
+/**
  * Core entry point. Assumes the caller has already verified project access.
  * Always removes ``tempFilePath`` and the temp extraction dir before returning
  * (success or throw).
@@ -613,6 +622,8 @@ export async function addChannelToFrames(
   // extraction writes would follow it. Created before the try/finally so the
   // cleanup below can never run against a directory this call did not make.
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'add-channel-'));
+  /** This call's part of `namesBeingAdded`: per video, one name per channel. */
+  const reservedNames = new Map<string, string[]>();
 
   try {
     // 1. Project must be a microtubule project.
@@ -731,15 +742,39 @@ export async function addChannelToFrames(
     const addedChannelNames = new Set<string>();
     let framesWritten = 0;
 
+    // All names at once, with no wait since the lists were read.
+    for (const { id, channels } of containers) {
+      const taken = namesBeingAdded.get(id) ?? new Set<string>();
+      namesBeingAdded.set(id, taken);
+      const used = new Set([
+        ...(Array.isArray(channels)
+          ? (channels as unknown as ChannelMeta[]).map(c => c.name)
+          : []),
+        ...taken,
+      ]);
+      const names = source.channelMeta.map((_, ci) => {
+        const name = uniqueName(
+          source.channelMeta.length > 1
+            ? `${baseSlug}_${ci + 1}`.slice(0, 64)
+            : baseSlug,
+          used
+        );
+        used.add(name);
+        taken.add(name);
+        return name;
+      });
+      reservedNames.set(id, names);
+    }
+
     for (const [containerId, frames] of byContainer) {
       const container = containerById.get(containerId);
-      if (!container) {
+      const names = reservedNames.get(containerId);
+      if (!container || !names) {
         continue;
       }
       const existing: ChannelMeta[] = Array.isArray(container.channels)
         ? (container.channels as unknown as ChannelMeta[])
         : [];
-      const usedNames = new Set(existing.map(c => c.name));
       const segSourceName = resolveSegmentationSource(existing) ?? null;
       if (align && !segSourceName) {
         throw new Error(
@@ -766,11 +801,7 @@ export async function addChannelToFrames(
       let sourceClaimed = existing.some(c => c.isSegmentationSource);
       source.channelMeta.forEach((srcMeta, ci) => {
         const multi = source.channelMeta.length > 1;
-        const finalName = uniqueName(
-          multi ? `${baseSlug}_${ci + 1}`.slice(0, 64) : baseSlug,
-          usedNames
-        );
-        usedNames.add(finalName);
+        const finalName = names[ci];
         const displayName = (
           multi
             ? `${displayBase} (${srcMeta.displayName ?? srcMeta.name})`
@@ -984,5 +1015,12 @@ export async function addChannelToFrames(
     await fs
       .rm(tempDir, { recursive: true, force: true })
       .catch(() => undefined);
+    for (const [id, names] of reservedNames) {
+      const taken = namesBeingAdded.get(id);
+      names.forEach(name => taken?.delete(name));
+      if (taken?.size === 0) {
+        namesBeingAdded.delete(id);
+      }
+    }
   }
 }

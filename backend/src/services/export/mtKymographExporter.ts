@@ -421,6 +421,33 @@ async function containersOfSelection(
   return picked;
 }
 
+/**
+ * What the export leaves out, told to the user when it ends: one line per
+ * reason, naming the videos, never one line per microtubule (the log has those).
+ */
+class LeftOut {
+  private readonly byReason = new Map<string, Map<string, number>>();
+
+  /** `count` is how many microtubules or saved sets; none for a whole video. */
+  add(reason: string, videoName: string, count = 0): void {
+    const videos = this.byReason.get(reason) ?? new Map<string, number>();
+    videos.set(videoName, (videos.get(videoName) ?? 0) + count);
+    this.byReason.set(reason, videos);
+  }
+
+  lines(): string[] {
+    return [...this.byReason].map(([reason, videos]) => {
+      const named = [...videos]
+        .slice(0, 3)
+        .map(([name, count]) => (count > 0 ? `${name} (${count})` : name));
+      const more = videos.size - named.length;
+      return `${reason}: ${named.join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
+    });
+  }
+}
+
+const SAVED_SETS_LEFT_OUT = 'Saved kymograph trajectories missing from the export';
+
 /** Key of a saved set among a video's sets: one per (MT, channel). */
 const setKey = (trackId: string, channel: string): string =>
   `${trackId}\u0000${channel}`;
@@ -437,13 +464,15 @@ const setKey = (trackId: string, channel: string): string =>
 function warnSetsWithoutTrack(
   videoName: string,
   sets: KymoSetRecord[],
-  index: TrackIndex
+  index: TrackIndex,
+  leftOut: LeftOut
 ): void {
   const current = new Set(index.tracks.map(t => t.trackId));
   const n = sets.filter(
     s => s.status !== 'orphaned' && !current.has(s.trackId)
   ).length;
   if (n > 0) {
+    leftOut.add(SAVED_SETS_LEFT_OUT, videoName, n);
     logger.warn(
       `Container ${videoName}: ${n} saved set(s) not exported, ` +
         `their microtubule is not in the current segmentation`,
@@ -540,7 +569,8 @@ export async function exportMicrotubuleKymographs(
    * it. Omitted in unit tests, which mock `buildKymographBatch` directly.
    */
   mlGate?: Semaphore
-): Promise<void> {
+): Promise<{ warnings: string[] }> {
+  const leftOut = new LeftOut();
   // Normalise the mode: the controller casts req.body without validation, so an
   // older cached FE bundle (or a direct API caller) may omit it. Default to the
   // prior behaviour (kymograph) rather than trusting the raw wire value.
@@ -560,15 +590,19 @@ export async function exportMicrotubuleKymographs(
   // mode, both sub-options off = no output. Profiles mode always writes plots +
   // CSV, so it has no such short-circuit.
   if (!options.enabled) {
-    return;
+    return { warnings: [] };
   }
   if (
     mode === 'kymograph' &&
     !options.includeVelocityMetrics &&
     !options.includeSegmentedImages
   ) {
-    return;
+    return { warnings: [] };
   }
+  const notMade =
+    mode === 'profiles'
+      ? 'Intensity profiles that could not be made'
+      : 'Kymographs that could not be made';
 
   try {
     const started = Date.now();
@@ -577,7 +611,7 @@ export async function exportMicrotubuleKymographs(
       select: { id: true, name: true, channels: true },
     });
     if (containers.length === 0) {
-      return;
+      return { warnings: [] };
     }
 
     const outDir = path.join(
@@ -616,18 +650,19 @@ export async function exportMicrotubuleKymographs(
     const groups: ContainerJobGroup[] = [];
     let trackedContainers = 0;
     for (const container of containers) {
+      if (selected && !selected.has(container.id)) {
+        continue;
+      }
       const channels = Array.isArray(container.channels)
         ? (container.channels as unknown as ChannelMeta[])
         : [];
       const sourceChannels = pickSourceChannels(channels);
       if (sourceChannels.length === 0) {
+        leftOut.add('Videos without a channel to sample', container.name);
         logger.warn(
           `Container ${container.id} has no usable channel; skipping kymographs`,
           CTX
         );
-        continue;
-      }
-      if (selected && !selected.has(container.id)) {
         continue;
       }
 
@@ -643,6 +678,10 @@ export async function exportMicrotubuleKymographs(
           ({ sets } = await loadReconciledSets(container.id, index));
         }
       } catch (err) {
+        leftOut.add(
+          'Videos whose microtubules could not be read',
+          container.name
+        );
         logger.warn(
           `Container ${container.name}: kymograph inputs could not be read ` +
             `(${(err as Error).message}); skipping kymographs`,
@@ -688,8 +727,16 @@ export async function exportMicrotubuleKymographs(
             lostToCap++;
           }
         }
-        warnSetsWithoutTrack(container.name, sets, index);
+        warnSetsWithoutTrack(container.name, sets, index, leftOut);
+        if (lostToCap > 0) {
+          leftOut.add(SAVED_SETS_LEFT_OUT, container.name, lostToCap);
+        }
         if (index.tracks.length > capped.length) {
+          leftOut.add(
+            `Only the first ${MAX_TRACKED_MT_PER_CONTAINER} microtubules of a video are exported`,
+            container.name,
+            index.tracks.length
+          );
           logger.warn(
             `Container ${container.name}: ${index.tracks.length} tracked ` +
               `microtubules, capping kymograph export at ${MAX_TRACKED_MT_PER_CONTAINER}` +
@@ -744,8 +791,12 @@ export async function exportMicrotubuleKymographs(
         if (mode === 'kymograph') {
           try {
             const { sets: kept } = await loadReconciledSets(container.id, index);
-            warnSetsWithoutTrack(container.name, kept, index);
+            warnSetsWithoutTrack(container.name, kept, index, leftOut);
           } catch (err) {
+            leftOut.add(
+              'Videos whose saved kymograph trajectories could not be read',
+              container.name
+            );
             logger.warn(
               `Container ${container.name}: saved kymograph sets could not be ` +
                 `read (${(err as Error).message}); any saved set of it is ` +
@@ -797,6 +848,11 @@ export async function exportMicrotubuleKymographs(
 
         const capped = polylines.slice(0, MAX_MT_PER_CONTAINER);
         if (polylines.length > capped.length) {
+          leftOut.add(
+            `Only the first ${MAX_MT_PER_CONTAINER} microtubules of an untracked video are exported`,
+            container.name,
+            polylines.length
+          );
           logger.warn(
             `Container ${container.name}: ${polylines.length} microtubules, ` +
               `capping kymograph export at ${MAX_MT_PER_CONTAINER}`,
@@ -892,6 +948,7 @@ export async function exportMicrotubuleKymographs(
         try {
           context = await loadKymographContainerContext(group.containerId);
         } catch (err) {
+          leftOut.add(notMade, group.videoName, group.jobCount);
           logger.warn(
             `Kymograph export skipped ${group.jobCount} job(s) for ` +
               `${group.videoName}: ${(err as Error).message}`,
@@ -938,6 +995,7 @@ export async function exportMicrotubuleKymographs(
                 // escape — a throwing `onProgress`, a disk write failure —
                 // contained to one microtubule instead of abandoning every
                 // later container AND the velocity workbook.
+                leftOut.add(notMade, chunk[i].videoName, 1);
                 logger.warn(
                   `Kymograph export failed for ${chunk[i].videoName}/` +
                     `${chunk[i].microtubule}/${chunk[i].sourceChannel}: ` +
@@ -1032,6 +1090,11 @@ export async function exportMicrotubuleKymographs(
             const profiles = result.profiles ?? [];
             const toWrite = Math.min(profiles.length, MAX_PROFILE_FRAMES_PER_MT);
             if (profiles.length > toWrite) {
+              leftOut.add(
+                `Only the first ${MAX_PROFILE_FRAMES_PER_MT} intensity profiles of a microtubule are exported`,
+                job.videoName,
+                1
+              );
               logger.warn(
                 `${job.videoName}/${job.microtubule}/${job.sourceChannel}: ` +
                   `${profiles.length} frame profiles, capping at ${MAX_PROFILE_FRAMES_PER_MT}`,
@@ -1051,6 +1114,7 @@ export async function exportMicrotubuleKymographs(
             }
           } catch (err) {
             // One bad microtubule/channel must not abort the whole export.
+            leftOut.add(notMade, job.videoName, 1);
             logger.warn(
               `Profile export failed for ${job.videoName}/${job.microtubule}/${job.sourceChannel}: ${(err as Error).message}`,
               CTX
@@ -1065,7 +1129,7 @@ export async function exportMicrotubuleKymographs(
         jobs: jobs.length,
         profiles: profileCount,
       });
-      return;
+      return { warnings: leftOut.lines() };
     }
 
     // --- Phase 2: build kymographs, one batched ML request per channel. ---
@@ -1177,6 +1241,11 @@ export async function exportMicrotubuleKymographs(
           // see it. Surface it explicitly so a missing/short
           // velocity_metrics.xlsx isn't mistaken for "no motility".
           if (result.velocityError) {
+            leftOut.add(
+              'Kymographs whose velocities could not be measured',
+              job.videoName,
+              1
+            );
             logger.warn(
               `Velocity detection failed for ${job.videoName}/${job.microtubule}/${job.sourceChannel}: ${result.velocityError}`,
               CTX
@@ -1251,6 +1320,7 @@ export async function exportMicrotubuleKymographs(
           }
         } catch (err) {
           // One bad microtubule/channel must not abort the whole export.
+          leftOut.add(notMade, job.videoName, 1);
           logger.warn(
             `Kymograph failed for ${job.videoName}/${job.microtubule}/${job.sourceChannel}: ${(err as Error).message}`,
             CTX
@@ -1262,6 +1332,7 @@ export async function exportMicrotubuleKymographs(
     // Once per video: the per-MT 'Kymograph failed' lines do not say that saved
     // edits are missing from the workbook.
     for (const { videoName, sets } of retracked.values()) {
+      leftOut.add(SAVED_SETS_LEFT_OUT, videoName, sets);
       logger.warn(
         `Container ${videoName}: ${sets} saved set(s) not exported, ` +
           `the video was re-tracked during the export`,
@@ -1346,6 +1417,7 @@ export async function exportMicrotubuleKymographs(
     } else {
       logger.info('Microtubule kymographs exported', CTX, payload);
     }
+    return { warnings: leftOut.lines() };
   } catch (err) {
     // Orchestration-level failure (DB / mkdir / final write): degrade to "no
     // kymograph output" rather than failing the whole export job.
@@ -1355,5 +1427,13 @@ export async function exportMicrotubuleKymographs(
       err as Error,
       CTX
     );
+    return {
+      warnings: [
+        ...leftOut.lines(),
+        mode === 'profiles'
+          ? 'The intensity profile export could not be completed; the rest of the export is unaffected.'
+          : 'The kymograph export could not be completed; the rest of the export is unaffected.',
+      ],
+    };
   }
 }

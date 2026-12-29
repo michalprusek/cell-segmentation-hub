@@ -987,7 +987,13 @@ export class ExportService {
               );
             },
             mlRequestGate
-          ).then(() => {
+          ).then(result => {
+            if (result.warnings.length) {
+              const job = this.exportJobs.get(jobId);
+              if (job) {
+                job.warnings = [...(job.warnings ?? []), ...result.warnings];
+              }
+            }
             progressStep++;
             this.updateJobProgress(
               jobId,

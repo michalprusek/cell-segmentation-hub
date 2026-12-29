@@ -145,6 +145,10 @@ vi.mock('../export/mtMetricsExporter', () => ({
   writeMTMetrics: vi.fn().mockResolvedValue(undefined),
 }));
 
+vi.mock('../export/mtKymographExporter', () => ({
+  exportMicrotubuleKymographs: vi.fn(),
+}));
+
 vi.mock('../export/exportDocs', () => ({
   generateReadme: vi.fn().mockReturnValue('readme'),
   generateMetricsGuide: vi.fn().mockReturnValue('guide'),
@@ -173,6 +177,7 @@ vi.mock('../../utils/batchProcessor', () => ({
 }));
 
 vi.mock('../../utils/concurrency', () => ({
+  Semaphore: class {},
   mapWithConcurrency: vi.fn(
     async (
       items: unknown[],
@@ -182,7 +187,8 @@ vi.mock('../../utils/concurrency', () => ({
   ),
 }));
 
-vi.mock('../../types/validation', () => ({
+vi.mock('../../types/validation', async importOriginal => ({
+  ...(await importOriginal<typeof import('../../types/validation')>()),
   isMicrotubuleProject: (t: string | undefined | null) => t === 'microtubules',
   coerceProjectType: vi.fn((t: string) => t ?? 'spheroid'),
 }));
@@ -192,6 +198,7 @@ vi.mock('../../types/validation', () => ({
 import { ExportService, type ExportJob } from '../exportService';
 import { MetricsCalculator } from '../metrics/metricsCalculator';
 import { FormatConverter } from '../export/formatConverter';
+import { exportMicrotubuleKymographs } from '../export/mtKymographExporter';
 import { VisualizationGenerator } from '../visualization/visualizationGenerator';
 import { prisma } from '../../db';
 import { logger } from '../../utils/logger';
@@ -963,6 +970,41 @@ describe('ExportService — sperm per-image scale (via startExportJob)', () => {
     );
     expect(args[4]).toBe('sperm');
     expect(args[7]).toBe(0.1725);
+    service.destroy();
+  });
+});
+
+describe('ExportService — kymographs (via startExportJob)', () => {
+  afterEach(() => {
+    resetSingleton();
+  });
+
+  it('hands what the kymograph export left out to the user', async () => {
+    vi.clearAllMocks();
+    mockHasProjectAccess.mockResolvedValue({ hasAccess: true });
+    const service = makeService();
+    const missing = 'Kymographs that could not be made: A (2)';
+    vi.mocked(exportMicrotubuleKymographs).mockResolvedValue({
+      warnings: [missing],
+    });
+    // Not `Once`: the title lookup in startExportJob takes the first call.
+    vi.mocked(prisma.project.findUnique).mockResolvedValue({
+      id: 'proj-1',
+      title: 'MT',
+      type: 'microtubules',
+      images: [],
+    } as never);
+
+    const id = await service.startExportJob('proj-1', 'user-1', {
+      mtKymographs: {
+        enabled: true,
+        includeVelocityMetrics: true,
+        includeSegmentedImages: true,
+      },
+    });
+    await vi.waitFor(() =>
+      expect(getJobs(service).get(id)?.warnings).toContain(missing)
+    );
     service.destroy();
   });
 });

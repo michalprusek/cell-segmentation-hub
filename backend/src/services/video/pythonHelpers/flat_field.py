@@ -29,7 +29,7 @@ Prime BSI sCMOS, 1500 x 1500, NA 1.49; scripts and numbers in the notes vault,
   Single-file estimates from TIRF were no better than no correction at all.
 * A signal-rich reference works: the solution image has 100-3000 ADU above the
   offset, its shape matches TIRF's (correlation 0.95-0.97) and it is stable
-  across sessions (1.3 %).
+  across sessions (three, offset subtracted: CV of the ratio 0.3-0.5 %).
 * Shape: a 2-D polynomial of degree 4 fits the true flat with R^2 0.96-0.998
   (a radial model with a free centre 0.90-0.98); on held-out wells the residual
   non-uniformity was 1.2-2.0 % (poly4), 1.4-2.2 % (radial), 3.8-5.8 % (none).
