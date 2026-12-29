@@ -114,9 +114,10 @@ describe('render job', () => {
     expect((await fs.readdir(chDir())).filter(n => n.endsWith('.tmp'))).toEqual([]);
   });
 
-  it('a channel only part of the video has is not rendered, and nothing is missing', async () => {
+  it('a channel only part of the video has is not rendered', async () => {
     rows[C] = rowOf(C, [CHANNELS[0], { ...CHANNELS[1], frameIds: [`${C}-f0`] }]);
-    expect(await svc.requestRender(C, 'GFP')).toEqual({ queued: false, missing: 0 });
+    // Three cards without a picture, and none will come: "No preview".
+    expect(await svc.requestRender(C, 'GFP')).toEqual({ queued: false, missing: 3 });
     await idle(svc);
     expect(mockBatch).not.toHaveBeenCalled();
   });

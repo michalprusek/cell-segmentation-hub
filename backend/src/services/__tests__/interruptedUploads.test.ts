@@ -34,9 +34,13 @@ beforeEach(() => {
   );
 });
 
+/** What the two reads find: the pending uploads, then the failed ones. */
+const rows = (pending: unknown[], failed: unknown[] = pending) =>
+  db.findMany.mockResolvedValueOnce(pending).mockResolvedValueOnce(failed);
+
 describe('endInterruptedUploads', () => {
-  it('touches nothing when no upload is pending', async () => {
-    db.findMany.mockResolvedValue([]);
+  it('touches nothing when no upload is pending or failed', async () => {
+    rows([], []);
     expect(await endInterruptedUploads()).toBe(0);
     expect(db.deleteMany).not.toHaveBeenCalled();
     expect(db.updateMany).not.toHaveBeenCalled();
@@ -44,7 +48,7 @@ describe('endInterruptedUploads', () => {
   });
 
   it('ends each pending container as a failed upload: no frames, no files', async () => {
-    db.findMany.mockResolvedValue([
+    rows([
       { id: 'v1', projectId: 'p1', name: 'a.nd2' },
       { id: 'v2', projectId: 'p2', name: 'b.nd2' },
     ]);
@@ -72,10 +76,8 @@ describe('endInterruptedUploads', () => {
   });
 
   it('leaves an upload alone that finished after the list was read', async () => {
-    db.findMany.mockResolvedValue([
-      { id: 'done', projectId: 'p1', name: 'a.nd2' },
-      { id: 'v2', projectId: 'p2', name: 'b.nd2' },
-    ]);
+    const v2 = { id: 'v2', projectId: 'p2', name: 'b.nd2' };
+    rows([{ id: 'done', projectId: 'p1', name: 'a.nd2' }, v2], [v2]);
     db.updateMany.mockResolvedValueOnce({ count: 0 });
     expect(await endInterruptedUploads()).toBe(1);
     expect(db.deleteMany.mock.calls.map(c => c[0])).toEqual([
@@ -84,8 +86,19 @@ describe('endInterruptedUploads', () => {
     expect(rm.mock.calls.map(c => c[0])).toEqual([dirOf('p2', 'v2')]);
   });
 
+  it('removes what an earlier start could not, of failed uploads only', async () => {
+    rows([], [{ id: 'old', projectId: 'p1' }]);
+    expect(await endInterruptedUploads()).toBe(0);
+    expect(db.findMany.mock.calls[1][0].where).toEqual({
+      isVideoContainer: true,
+      segmentationStatus: 'extraction_failed',
+    });
+    expect(rm.mock.calls.map(c => c[0])).toEqual([dirOf('p1', 'old')]);
+    expect(db.deleteMany).not.toHaveBeenCalled();
+  });
+
   it('a directory that cannot be removed is logged, and the upload has ended', async () => {
-    db.findMany.mockResolvedValue([{ id: 'v1', projectId: 'p1', name: 'a' }]);
+    rows([{ id: 'v1', projectId: 'p1', name: 'a' }]);
     rm.mockRejectedValue(new Error('EACCES'));
     expect(await endInterruptedUploads()).toBe(1);
     await vi.waitFor(() => expect(logger.error).toHaveBeenCalledTimes(1));

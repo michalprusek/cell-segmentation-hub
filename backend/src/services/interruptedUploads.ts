@@ -36,45 +36,46 @@ export async function endInterruptedUploads(): Promise<number> {
     },
     select: { id: true, projectId: true, name: true },
   });
-  if (pending.length === 0) {
-    return 0;
-  }
-  const ended: typeof pending = [];
-  for (const container of pending) {
-    // Taken and emptied in one step, and only while it is still pending: the
-    // files go only for a row this very update ended. Should another backend
-    // be finishing the upload after all, its finished video keeps them.
+  let ended = 0;
+  for (const { id, projectId, name } of pending) {
+    // Taken and emptied in one step, and only while it is still pending:
+    // should another backend be finishing the upload after all, its finished
+    // video keeps its frames and, below, its files.
     const taken = await prisma.$transaction(async tx => {
       const { count } = await tx.image.updateMany({
-        where: { id: container.id, segmentationStatus: 'pending_extraction' },
+        where: { id, segmentationStatus: 'pending_extraction' },
         data: { segmentationStatus: 'extraction_failed' },
       });
       if (count === 0) {
         return false;
       }
-      await tx.image.deleteMany({ where: { parentVideoId: container.id } });
+      await tx.image.deleteMany({ where: { parentVideoId: id } });
       return true;
     });
     if (taken) {
-      ended.push(container);
+      ended++;
+      logger.warn('Video upload was interrupted by a restart', LOG_CONTEXT, {
+        containerId: id,
+        projectId,
+        name,
+      });
     }
   }
-  for (const { id, projectId, name } of ended) {
-    logger.warn('Video upload was interrupted by a restart', LOG_CONTEXT, {
-      containerId: id,
-      projectId,
-      name,
-    });
-  }
-  // Not awaited: gigabytes of frames must not hold up the start. Nothing else
-  // writes under a failed container.
+  // Of every failed upload, not only of those just ended: one whose files could
+  // not be removed, or whose removal a restart cut off, gets another go. A
+  // failed container has no files of value and nothing writes under it.
+  const failed = await prisma.image.findMany({
+    where: { isVideoContainer: true, segmentationStatus: 'extraction_failed' },
+    select: { id: true, projectId: true },
+  });
+  // Not awaited: gigabytes of frames must not hold up the start.
   void Promise.all(
-    ended.map(({ id, projectId }) =>
+    failed.map(({ id, projectId }) =>
       fs
         .rm(videoContainerDir(projectId, id), { recursive: true, force: true })
         .catch(error =>
           logger.error(
-            'Files of an interrupted upload were not removed',
+            'Files of a failed upload were not removed',
             error as Error,
             LOG_CONTEXT,
             { containerId: id }
@@ -82,5 +83,5 @@ export async function endInterruptedUploads(): Promise<number> {
         )
     )
   );
-  return ended.length;
+  return ended;
 }

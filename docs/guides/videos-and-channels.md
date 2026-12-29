@@ -394,8 +394,9 @@ however few files there are (`otherLine`): a 561 solution does not describe
 the 488 illumination. When only one side knows its line (the movie says 488,
 the reference file says nothing, in its names or its metadata), the two cannot
 be checked against each other and the channel stays uncorrected, even when
-their emissions agree; naming the reference after its line, or a movie of one
-channel after its own, fixes it.
+their emissions agree; naming the reference after its line fixes it. The other
+way round, a movie of one channel that records neither a line nor a wavelength
+takes the line from its own file name.
 
 **IRM is never corrected**, and neither are channels added after upload or
 still images. A channel is IRM when its name says so, and also when its

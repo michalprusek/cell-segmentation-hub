@@ -221,6 +221,12 @@ export class KymographPreviewService {
   ): Promise<KymoPreviewRequestResult> {
     const row = await loadKymographContainerRow(containerId);
     const index = await getTrackIndex(containerId);
+    const missing = await this.missingOf(
+      this.currentPreviews(row, index, channel)
+    );
+    if (missing.length === 0) {
+      return { queued: false, missing: 0 };
+    }
     if (
       framesWithoutChannel(
         row.channels,
@@ -228,14 +234,9 @@ export class KymographPreviewService {
         index.frames.map(f => f.imageId)
       ) > 0
     ) {
-      // No kymograph can be drawn (`KymographChannelCoverageError`).
-      return { queued: false, missing: 0 };
-    }
-    const missing = await this.missingOf(
-      this.currentPreviews(row, index, channel)
-    );
-    if (missing.length === 0) {
-      return { queued: false, missing: 0 };
+      // No kymograph can be drawn (`KymographChannelCoverageError`): the cards
+      // say "No preview" instead of waiting for one.
+      return { queued: false, missing: missing.length };
     }
     // Backed-off tracks still count as missing; they only queue nothing.
     const renderable = missing.filter(

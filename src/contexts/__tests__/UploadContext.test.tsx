@@ -1023,6 +1023,55 @@ describe('UploadContext — cancelUpload', () => {
     });
   });
 
+  it('a chunk that failed before the cancel stays a failure, with its reason', async () => {
+    let settle!: (r: unknown) => void;
+    uploadImagesChunkedMock.mockReturnValueOnce(
+      new Promise(resolve => {
+        settle = resolve;
+      })
+    );
+    const files = Array.from(
+      { length: DEFAULT_CHUNKING_CONFIG.chunkSize * 3 },
+      (_, i) => makeFile(`i${i}.png`)
+    );
+    const third = (n: number) =>
+      files.slice(
+        n * DEFAULT_CHUNKING_CONFIG.chunkSize,
+        (n + 1) * DEFAULT_CHUNKING_CONFIG.chunkSize
+      );
+    const { result } = renderHook(() => useUpload(), { wrapper });
+    act(() => {
+      result.current.startUpload('proj-mixed-cancel', files);
+    });
+    await waitFor(() => expect(uploadImagesChunkedMock).toHaveBeenCalled());
+
+    act(() => result.current.cancelUpload());
+    await act(async () => {
+      settle({
+        success: [third(0).map(f => ({ id: f.name }))],
+        failed: [
+          {
+            chunkIndex: 2,
+            files: third(2),
+            error: Object.assign(new Error('canceled'), {
+              code: 'ERR_CANCELED',
+            }),
+          },
+          { chunkIndex: 1, files: third(1), error: new Error('disk full') },
+        ],
+      });
+    });
+    await waitForTerminal(() => result.current.sessions);
+
+    const n = DEFAULT_CHUNKING_CONFIG.chunkSize;
+    expect(said).toEqual([
+      expect.objectContaining({
+        message: counted(n, n, n),
+        description: 'disk full',
+      }),
+    ]);
+  });
+
   it('emits upload:cancel on the socket with the session projectId', async () => {
     let reject!: (e: Error) => void;
     uploadImagesMock.mockReturnValueOnce(

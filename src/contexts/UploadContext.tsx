@@ -546,6 +546,8 @@ export const UploadProvider: React.FC<{ children: React.ReactNode }> = ({
             }));
 
           let uploaded: number;
+          // Of the images not uploaded, those a chunk's own error left out.
+          let broken = 0;
           if (images.length > DEFAULT_CHUNKING_CONFIG.chunkSize) {
             logger.info(
               `[UploadContext] Starting chunked upload of ${images.length} files`
@@ -566,8 +568,10 @@ export const UploadProvider: React.FC<{ children: React.ReactNode }> = ({
               signal
             );
             uploaded = result.success.flat().length;
-            if (!signal?.aborted) {
-              tally.reason ??= result.failed[0]?.error?.message;
+            for (const chunk of result.failed) {
+              if (isCancellation(chunk.error)) continue;
+              broken += chunk.files.length;
+              tally.reason ??= chunk.error?.message;
             }
           } else {
             logger.info(
@@ -595,8 +599,9 @@ export const UploadProvider: React.FC<{ children: React.ReactNode }> = ({
           // it could not read; a cancelled chunk is reported as a failed one.
           tally.uploaded += uploaded;
           const rest = Math.max(0, images.length - uploaded);
-          if (signal?.aborted) tally.cancelled += rest;
-          else tally.failed += rest;
+          const failed = signal?.aborted ? Math.min(rest, broken) : rest;
+          tally.failed += failed;
+          tally.cancelled += rest - failed;
         };
 
         let threw = false;
