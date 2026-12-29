@@ -234,6 +234,28 @@ def test_tiff_reference_builds_the_true_profile_for_every_position(tmp_path):
     assert corner / centre < 0.8
 
 
+def test_dense_positions_do_not_darken_the_corners_of_the_others(tmp_path):
+    """A well of the 260619 plate (2026-12-29): three dense fields of five put
+    the level 16 counts over the camera's offset, and the correction lowered
+    the dim corner of the two dark ones from 111 to 107."""
+    f = true_f()
+    y, x = np.mgrid[0:H, 0:W]
+    patches = 60 + 40 * np.sin(x / 23.0) * np.cos(y / 17.0)  # does not follow F
+    dark = [make_container(tmp_path, f"dark{i}", {"TIRF_488": f}, frames=1, seed=i)
+            for i in range(2)]
+    dense = [make_container(tmp_path, f"dense{i}", {"TIRF_488": f + patches / 6.0},
+                            frames=1, seed=9 + i) for i in range(3)]
+    corner = np.s_[-H // 8:, -W // 8:]
+    raw = [_png(c, 0)[corner].astype(float).mean() for c in dark]
+    ref = write_tiff_reference(tmp_path / "upload.tmp", f)
+    [out] = build(dense + dark, [{"name": "TIRF_488"}],
+                  [{"path": str(ref), "name": "InSol 488.tif"}])["channels"]
+    assert out["applied"] is True, out
+    assert ff.profile_from_json(sidecar(dark[0])["channels"]["TIRF_488"]).level < D + 6.0
+    for c, before in zip(dark, raw):
+        assert _png(c, 0)[corner].astype(float).mean() > before
+
+
 def test_a_corner_microtubule_reads_like_a_centre_one_after_correction(tmp_path):
     """The point of the whole thing, on the profile the CLI wrote."""
     f = true_f()

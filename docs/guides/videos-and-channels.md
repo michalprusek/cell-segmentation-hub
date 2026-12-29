@@ -416,7 +416,9 @@ fitted once: a degree-4 polynomial
 surface F with mean 1 over the frame. The camera offset D is estimated from the
 movie's own frames of that channel (the darkest 0.1 % of their 4×4 block means;
 over single pixels the noise would put it about 12 counts low), never from the
-reference, whose darkest pixels are offset plus signal. The profile is stored in
+reference, whose darkest pixels are offset plus signal. Of several positions the
+one that reads lowest gives it: they share the camera, and a dense layer in some
+of them can only read higher. The profile is stored in
 `flat_field.json` next to the original (no such file when no channel was
 corrected); the reference file itself is not kept.
 A multi-position ND2 gets one profile for all its positions (one camera, one

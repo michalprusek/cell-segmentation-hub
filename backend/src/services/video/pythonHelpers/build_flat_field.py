@@ -1175,7 +1175,8 @@ def video_dtype(path: Optional[Path]) -> str:
 def movie_offset(containers: list[Path], channel: str, reference_dtype: str,
                  source_dtype: str,
                  ) -> tuple[float, int, tuple[int, int], Optional[np.ndarray], Optional[float]]:
-    """Camera offset of ``channel`` from its stored frames.
+    """Camera offset of ``channel`` from its stored frames, of the position
+    where it reads lowest (:meth:`flat_field.MovieSample.offset`).
 
     ``(D, planes, (h, w), movie, noise)``: ``movie`` is the same planes'
     block-mean median (:func:`flat_field.movie_image`), which tells how far the
@@ -1225,7 +1226,8 @@ def movie_offset(containers: list[Path], channel: str, reference_dtype: str,
         shape = (int(a.shape[0]), int(a.shape[1]))
         # Back to the sensor's pixels, where F is: a shifted background against
         # an unshifted F tilts the line the level is read from.
-        sample.add(shift_frame(a, -dy, -dx))
+        # <container>/frames/<TTTT>/<channel>.png
+        sample.add(shift_frame(a, -dy, -dx), group=p.parents[2])
         del a
     return sample.offset(), len(sample), shape, sample.movie(), sample.noise()  # type: ignore[return-value]
 

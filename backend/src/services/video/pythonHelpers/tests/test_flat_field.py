@@ -622,6 +622,27 @@ def test_movie_sample_keeps_block_means_not_planes():
     assert e.value.reason == "no_planes"
 
 
+def test_the_offset_is_read_in_the_field_where_it_is_lowest():
+    """One camera recorded them all, and a dense layer only lifts a floor."""
+    rng = np.random.default_rng(5)
+    field = lambda bg: OFFSET + bg + rng.normal(0, 2.0, (64, 96))  # noqa: E731
+    dark, dense = [field(3) for _ in range(3)], [field(60) for _ in range(4)]
+    sample = ff.MovieSample()
+    for p in dark:
+        sample.add(p, group="A")
+    for p in dense:
+        sample.add(p, group="B")
+    assert sample.offset() == pytest.approx(ff.estimate_offset(dark))
+    # Within a field the median still holds: one odd frame does not decide.
+    sample.add(field(-80), group="A")
+    assert sample.offset() == pytest.approx(ff.estimate_offset(dark), abs=2.0)
+    # Assays names no group: the median of all planes, as before.
+    plain = ff.MovieSample()
+    for p in dark + dense:
+        plain.add(p)
+    assert plain.offset() == pytest.approx(ff.estimate_offset(dark + dense))
+
+
 # --- a corrected picture ------------------------------------------------------
 
 
