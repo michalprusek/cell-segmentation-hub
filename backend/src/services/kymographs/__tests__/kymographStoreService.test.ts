@@ -272,6 +272,17 @@ afterEach(async () => {
 });
 
 describe('a job', () => {
+  it('stores nothing for a channel only part of the video has, and does not try again', async () => {
+    mockRow.mockResolvedValue({
+      ...ROW,
+      channels: [CHANNELS[0], { ...CHANNELS[1], frameIds: ['f0'] }],
+    });
+    svc.request(C, 'GFP');
+    await idle();
+    expect(mockBatch).not.toHaveBeenCalled();
+    expect(timers).toEqual([]);
+  });
+
   it('stores the picture and the trajectories of every microtubule, in ONE batch request', async () => {
     svc.request(C, 'GFP');
     await idle();

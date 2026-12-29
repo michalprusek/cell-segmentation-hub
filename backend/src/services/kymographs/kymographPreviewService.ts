@@ -57,6 +57,7 @@ import type {
 import { WebSocketService } from '../websocketService';
 import {
   buildKymographBatch,
+  framesWithoutChannel,
   ML_BATCH_MAX_OUTPUT_PIXELS,
   type KymographBatchOutcome,
 } from '../kymographService';
@@ -69,6 +70,7 @@ import { getTrackIndex, trackGeometryHash, type TrackIndex } from './trackIndex'
 import { toChannelDtos } from './kymographCatalog';
 import {
   KYMO_PREVIEW_VERSION_PATTERN,
+  hasStandIns,
   kymographPreviewAbsPath,
   kymographPreviewChannelDirKey,
   kymographPreviewDirKey,
@@ -219,6 +221,16 @@ export class KymographPreviewService {
   ): Promise<KymoPreviewRequestResult> {
     const row = await loadKymographContainerRow(containerId);
     const index = await getTrackIndex(containerId);
+    if (
+      framesWithoutChannel(
+        row.channels,
+        channel,
+        index.frames.map(f => f.imageId)
+      ) > 0
+    ) {
+      // No kymograph can be drawn (`KymographChannelCoverageError`).
+      return { queued: false, missing: 0 };
+    }
     const missing = await this.missingOf(
       this.currentPreviews(row, index, channel)
     );
@@ -337,6 +349,7 @@ export class KymographPreviewService {
       channel,
       colour,
       containerUpdatedAt: row.updatedAt,
+      standIns: hasStandIns(row.channels, channel),
     });
     const filePath = kymographPreviewAbsPath(
       kymographPreviewFileKey(row.projectId, row.id, channel, trackId, version)

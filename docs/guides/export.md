@@ -641,9 +641,12 @@ This matters for reproducibility:
   per-frame PNGs already; nothing is corrected again at export. The empty
   border that registration or drift correction leaves in a frame is not
   measured, neither in the bands and backgrounds nor in the channel totals. If
-  the server cannot read which channels of a video were corrected, or finds
-  stored frames of one missing, the export carries a warning and leaves those
-  intensities out instead of measuring the uncorrected original.
+  the server cannot read which channels of a video were corrected, the export
+  carries a warning and leaves the intensities out instead of measuring the
+  uncorrected original. The same holds for single pictures: when a corrected or
+  an added channel should have one on an exported frame and it is missing or
+  cannot be read, those rows are left out and the warning says on how many
+  frames.
 
 Kymograph sampling is arc-length-uniform with **bilinear** interpolation (since
 2026-09-01; before that it read the nearest pixel), and reads 0 outside the

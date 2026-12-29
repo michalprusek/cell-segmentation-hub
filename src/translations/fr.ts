@@ -1429,6 +1429,8 @@ export default {
     queued: 'En file',
     failed: 'Échoué',
     no_segmentation: 'Pas de segmentation',
+    uploading: 'Téléversement en cours',
+    uploadFailed: 'Échec du téléversement',
     disconnected: 'Déconnecté du serveur',
     error: 'Erreur du service ML',
     ready: 'Prêt pour la segmentation',
@@ -3974,6 +3976,8 @@ export default {
     page: {
       loading: 'Chargement des microtubules…',
       loadFailed: 'Impossible de charger les microtubules de cette vidéo.',
+      channelCoverage:
+        'Ce canal n’a pas d’image sur certaines trames de la vidéo ; il n’y a donc pas de kymographe pour lui.',
       trackGone:
         'Ce microtubule n’est plus dans la vidéo (elle a été suivie à nouveau).',
       saved: 'Trajectoires enregistrées',

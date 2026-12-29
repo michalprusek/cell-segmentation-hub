@@ -38,7 +38,10 @@ import type { VideoUploadProgressEvent } from '../../services/videoUploadService
 import { removeChannelFromFrames } from '../../services/removeChannelService';
 import { addChannelToFrames } from '../../services/addChannelService';
 import { isVideoFilename } from '../../services/video/videoExtractor';
-import { isSafeChannelName } from '../../services/video/types';
+import {
+  isSafeChannelName,
+  pinSourceIndices,
+} from '../../services/video/types';
 import { WebSocketService } from '../../services/websocketService';
 import { WebSocketEvent } from '../../types/websocket';
 
@@ -59,6 +62,7 @@ interface ChannelDTO {
   /** See `ChannelMeta` — written by add-channel / the extractor, never by a
    *  client. Listed in `SERVER_OWNED_CHANNEL_KEYS` and grafted back on update. */
   pngBacked?: boolean;
+  sourceIndex?: number;
   frameIds?: string[];
   staticSource?: boolean;
   staticShifts?: Record<string, [number, number]>;
@@ -70,7 +74,8 @@ interface ChannelDTO {
  *
  * Each records how the channel was BUILT — measured by the extractor
  * (`sparse*`, `proxyRangeMax`) or written by add-channel (`staticSource`,
- * `staticShifts`, `pngBacked`, `frameIds`) — so none can be reconstructed from
+ * `staticShifts`, `pngBacked`, `frameIds`) or the channel's place in the
+ * original file (`sourceIndex`) — so none can be reconstructed from
  * a request, and a caller built on a narrower type drops them without noticing.
  * Enumerating what the SERVER owns (rather than what the client may send) is
  * deliberate: a new ingest-owned field is protected by adding one line here,
@@ -78,6 +83,7 @@ interface ChannelDTO {
  */
 export const SERVER_OWNED_CHANNEL_KEYS = [
   'pngBacked',
+  'sourceIndex',
   'frameIds',
   'staticSource',
   'staticShifts',
@@ -947,8 +953,12 @@ export class VideoController {
       const storedChannels = Array.isArray(image.channels)
         ? (image.channels as unknown as ChannelDTO[])
         : [];
+      // Pinned to the original file first: the body decides the ORDER, and may
+      // leave a channel out, and neither moves a channel within the file.
       const storedByName = new Map(
-        storedChannels.filter(c => c?.name).map(c => [c.name, c] as const)
+        pinSourceIndices(storedChannels.filter(c => c?.name)).map(
+          c => [c.name, c] as const
+        )
       );
       // Set by the merge below when a channel carries a key this server will
       // not write. Collected rather than thrown so the answer is a 400 that

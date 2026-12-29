@@ -1404,6 +1404,8 @@ export default {
     queued: 'Ve frontě',
     failed: 'Chyba',
     no_segmentation: 'Bez segmentace',
+    uploading: 'Nahrává se',
+    uploadFailed: 'Nahrání se nezdařilo',
     disconnected: 'Odpojeno od serveru',
     error: 'Chyba ML služby',
     ready: 'Připraven k segmentaci',
@@ -3901,6 +3903,8 @@ export default {
     page: {
       loading: 'Načítám mikrotubuly…',
       loadFailed: 'Mikrotubuly tohoto videa se nepodařilo načíst.',
+      channelCoverage:
+        'Tento kanál nemá na některých snímcích videa obraz, proto pro něj kymograf není.',
       trackGone:
         'Tento mikrotubulus už ve videu není (video bylo znovu sledováno).',
       saved: 'Trajektorie uloženy',

@@ -61,7 +61,7 @@ let PNG600 = '', PNG100 = '', PNG40 = '';
 const png = async (w: number, hgt: number) =>
   (await sharp({ create: { width: w, height: hgt, channels: 3, background: '#808080' } }).png().toBuffer()).toString('base64');
 const answerAll = (b64: string) => async (inputs: Array<{ trackId?: string }>) => inputs.map(() => ({ result: { pngBase64: b64 } }));
-const version = (T: string, ch = 'GFP', c = C) => kymographPreviewVersion({ geometryHash: trackGeometryHash(indexes[c], T), channel: ch, colour: resolvePreviewColour(rows[c].channels, ch), containerUpdatedAt: rows[c].updatedAt });
+const version = (T: string, ch = 'GFP', c = C) => kymographPreviewVersion({ geometryHash: trackGeometryHash(indexes[c], T), channel: ch, colour: resolvePreviewColour(rows[c].channels, ch), containerUpdatedAt: rows[c].updatedAt, standIns: false });
 const file = (T: string, v: string, ch = 'GFP', c = C) => kymographPreviewAbsPath(kymographPreviewFileKey(P, c, ch, T, v));
 const chDir = (ch = 'GFP', c = C) => kymographPreviewAbsPath(kymographPreviewChannelDirKey(P, c, ch));
 const put = async (abs: string) => { await fs.mkdir(path.dirname(abs), { recursive: true }); await fs.writeFile(abs, 'x'); };
@@ -112,6 +112,13 @@ describe('render job', () => {
       expect(await sharp(file(T, version(T))).metadata()).toMatchObject({ format: 'png', width: 256, height: 128 });
     }
     expect((await fs.readdir(chDir())).filter(n => n.endsWith('.tmp'))).toEqual([]);
+  });
+
+  it('a channel only part of the video has is not rendered, and nothing is missing', async () => {
+    rows[C] = rowOf(C, [CHANNELS[0], { ...CHANNELS[1], frameIds: [`${C}-f0`] }]);
+    expect(await svc.requestRender(C, 'GFP')).toEqual({ queued: false, missing: 0 });
+    await idle(svc);
+    expect(mockBatch).not.toHaveBeenCalled();
   });
 
   it('writes each thumbnail to a dot tmp file beside it, then renames it into place', async () => {

@@ -11,8 +11,10 @@ import {
 import { ResponseHelper } from '../../utils/response';
 import {
   buildKymograph,
+  KymographChannelCoverageError,
   withWireTimeEdges,
 } from '../../services/kymographService';
+import { KYMO_ERROR_CODES } from '../../types/kymograph';
 import { checkContainerAccess } from '../../services/kymographs/kymographAccess';
 import { KymographRequestAbortedError } from '../../services/kymographs/kymographMlGate';
 import { getFilopodiaTrackOverview } from '../../services/tracking/filopodiaTrackOverview';
@@ -693,6 +695,14 @@ router.post(
         if (!res.headersSent) {
           res.status(499).end();
         }
+        return;
+      }
+      if (err instanceof KymographChannelCoverageError) {
+        ResponseHelper.error(
+          res,
+          { code: KYMO_ERROR_CODES.channelCoverage, message: err.message },
+          422
+        );
         return;
       }
       const message = (err as Error).message;

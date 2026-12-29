@@ -1439,6 +1439,8 @@ export default {
     queued: 'In Warteschlange',
     failed: 'Fehlgeschlagen',
     no_segmentation: 'Keine Segmentierung',
+    uploading: 'Wird hochgeladen',
+    uploadFailed: 'Upload fehlgeschlagen',
     disconnected: 'Vom Server getrennt',
     error: 'ML-Service-Fehler',
     ready: 'Bereit für Segmentierung',
@@ -3989,6 +3991,8 @@ export default {
     page: {
       loading: 'Mikrotubuli werden geladen…',
       loadFailed: 'Die Mikrotubuli dieses Videos konnten nicht geladen werden.',
+      channelCoverage:
+        'Dieser Kanal hat auf einigen Einzelbildern des Videos kein Bild, daher gibt es für ihn keinen Kymographen.',
       trackGone:
         'Dieser Mikrotubulus ist nicht mehr im Video (es wurde neu verfolgt).',
       saved: 'Trajektorien gespeichert',

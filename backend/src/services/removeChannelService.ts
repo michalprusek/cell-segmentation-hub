@@ -20,7 +20,7 @@ import { config } from '../utils/config';
 import { logger } from '../utils/logger';
 import { frameStorageKey } from './videoUploadService';
 import { isMicrotubuleProject } from '../types/validation';
-import type { ChannelMeta } from './video/types';
+import { pinSourceIndices, type ChannelMeta } from './video/types';
 
 export interface ChannelRemovalPlan {
   /** The container's channels JSON after the removal. */
@@ -127,7 +127,8 @@ export function applyChannelRemoval(
 
   if (remaining.length === 0) {
     return {
-      channels: channels.filter((_, i) => i !== index),
+      // The survivors move up in the array, not in the original file.
+      channels: pinSourceIndices(channels).filter((_, i) => i !== index),
       removedFrameIds,
       sparseDependentsDropped,
       fullyRemoved: true,

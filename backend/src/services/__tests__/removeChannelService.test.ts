@@ -76,6 +76,27 @@ describe('applyChannelRemoval', () => {
     expect(out.channels.map(c => c.name)).toEqual(['keep']);
   });
 
+  it('keeps the place in the original file of the channels behind a removed one', () => {
+    const list = [
+      ch({ name: 'extra' }),
+      ch({ name: 'TIRF_488' }),
+      ch({ name: 'added', pngBacked: true }),
+    ];
+    const once = applyChannelRemoval(list, FRAMES, ALL, 'extra').channels;
+    expect(once.map(c => [c.name, c.sourceIndex])).toEqual([
+      ['TIRF_488', 1],
+      ['added', undefined],
+    ]);
+    // And a second removal starts from there, not from the new positions.
+    const twice = applyChannelRemoval(
+      [ch({ name: 'gone', sourceIndex: 0 }), ch({ name: 'TIRF_640', sourceIndex: 2 })],
+      FRAMES,
+      ALL,
+      'gone'
+    ).channels;
+    expect(twice.map(c => [c.name, c.sourceIndex])).toEqual([['TIRF_640', 2]]);
+  });
+
   it('is a no-op for a channel the container does not have', () => {
     const before = [ch({ name: 'keep' })];
     const out = applyChannelRemoval(before, FRAMES, ALL, 'absent');

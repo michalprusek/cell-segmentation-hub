@@ -6,6 +6,7 @@ import {
   VideoAccessError,
 } from '../../services/segmentationService';
 import { ImageService } from '../../services/imageService';
+import { ApiError } from '../../middleware/error';
 import { logger } from '../../utils/logger';
 import { ResponseHelper } from '../../utils/response';
 import { prisma } from '../../db';
@@ -88,29 +89,20 @@ class SegmentationController {
         userId
       );
 
-      if (results) {
-        logger.debug(
-          'Controller: Segmentation results found',
-          'SegmentationController',
-          {
-            imageId,
-            polygonCount: results.polygons?.length || 0,
-            hasResults: !!results,
-          }
-        );
-        ResponseHelper.success(res, results, 'Výsledky segmentace načteny');
-      } else {
-        logger.debug(
-          'Controller: No segmentation results found',
-          'SegmentationController',
-          {
-            imageId,
-            userId,
-          }
-        );
-        ResponseHelper.notFound(res, 'Výsledky segmentace nenalezeny');
-      }
+      logger.debug(
+        'Controller: Segmentation results read',
+        'SegmentationController',
+        { imageId, polygonCount: results?.polygons.length ?? null }
+      );
+      // `data: null` for an image nobody has segmented yet. That is an answer,
+      // not an error: as a 404 it put a red line in the browser console for
+      // every such frame the editor opened.
+      ResponseHelper.success(res, results, 'Výsledky segmentace načteny');
     } catch (error) {
+      if (error instanceof ApiError && error.statusCode === 404) {
+        ResponseHelper.notFound(res, 'Výsledky segmentace nenalezeny');
+        return;
+      }
       logger.error(
         'Failed to get segmentation results',
         error instanceof Error ? error : undefined,

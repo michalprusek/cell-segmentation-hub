@@ -105,12 +105,19 @@ export interface ChannelMeta {
    *  data lives ONLY in the per-frame PNGs (``frames/<TTTT>/<name>.png``),
    *  not in the container's original ND2/TIFF volume. Consumers that sample
    *  the original volume by C-axis index (``mt_metrics.py``) must instead
-   *  read the per-frame PNG for these. Added channels are always appended to
-   *  the ``channels`` array so volume-backed channels keep array-index ==
-   *  C-axis-index. Absent/false = the original volume-backed default. Such
+   *  read the per-frame PNG for these. Absent/false = the original
+   *  volume-backed default; its index in the volume is `channelSourceIndex`,
+   *  never its place in this array. Such
    *  channels may be present on only SOME frames (coverage = the frames the
    *  user selected when adding), so a missing per-frame PNG is expected. */
   pngBacked?: boolean;
+  /** A volume-backed channel's C-axis index in the container's original file
+   *  (and in `registration.json`, which is indexed the same way). Written by
+   *  `pinSourceIndices` when the array is about to stop mirroring the file:
+   *  a channel removed from the whole video, or an edited order. Absent = the
+   *  channel's place in the array, which is what extraction writes. Read it
+   *  through `channelSourceIndex` only. */
+  sourceIndex?: number;
   /** For a PNG-backed channel that covers only SOME frames: the child frame
    *  Image ids that actually have this channel's PNG. Lets the editor skip
    *  requesting the channel for frames it doesn't cover (no 404 noise).
@@ -190,6 +197,48 @@ export interface ChannelMeta {
    *  container. Absent until a multi-channel frame of the container has been
    *  requested at least once. */
   proxyRangeMax?: number;
+}
+
+/** What `channelSourceIndex` reads of a stored channel (parsed JSON). */
+interface SourceIndexed {
+  name?: unknown;
+  pngBacked?: unknown;
+  sourceIndex?: unknown;
+}
+
+/**
+ * The C-axis index of channel `name` in the container's original file, or null
+ * for an added (PNG-backed) channel and one the container does not have.
+ *
+ * Use this, never the channel's place in the array: until 2026-12-29 the two
+ * were taken for the same thing, and removing the first channel of a video
+ * made every later one read its neighbour's pixels and shifts.
+ */
+export function channelSourceIndex(
+  channels: readonly SourceIndexed[],
+  name: string
+): number | null {
+  const position = channels.findIndex(c => c?.name === name);
+  const channel = channels[position];
+  if (!channel || channel.pngBacked === true) {
+    return null;
+  }
+  const stored = channel.sourceIndex;
+  return typeof stored === 'number' && Number.isInteger(stored) && stored >= 0
+    ? stored
+    : position;
+}
+
+/** The channels with every volume-backed one's `sourceIndex` written out, so
+ *  that they can be reordered or removed without losing their place in the
+ *  original file. */
+export function pinSourceIndices<T extends SourceIndexed & { name: string }>(
+  channels: readonly T[]
+): T[] {
+  return channels.map(c => {
+    const sourceIndex = channelSourceIndex(channels, c.name);
+    return sourceIndex === null ? c : { ...c, sourceIndex };
+  });
 }
 
 export interface ExtractionResult {

@@ -94,6 +94,15 @@ describe('frameShiftsFor', () => {
     ]);
   });
 
+  it('reads the entry of its own channel after the one before it was removed', async () => {
+    const left = [{ name: 'TIRF_488', sourceIndex: 1 }];
+    expect(await frameShiftsFor(key('0080', 'TIRF_488'), left)).toEqual([
+      [-6, -5],
+    ]);
+    const shiftsOf = await channelFrameShifts(container, left, 'TIRF_488');
+    expect(shiftsOf(80)).toEqual([[-6, -5]]);
+  });
+
   it('is null for an unshifted frame, a PNG-backed channel and a non-frame key', async () => {
     expect(await frameShiftsFor(key('0081', 'IRM'), channels)).toBeNull();
     expect(await frameShiftsFor(key('0080', 'added'), channels)).toBeNull();

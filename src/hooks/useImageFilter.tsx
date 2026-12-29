@@ -32,6 +32,23 @@ const saveSettings = (settings: FilterSettings) => {
   }
 };
 
+// Every status has a place: one without it gave NaN, and a comparator that
+// answers NaN leaves the whole list in an arbitrary order.
+const STATUS_ORDER: Partial<
+  Record<ProjectImage['segmentationStatus'], number>
+> = {
+  completed: 1,
+  segmented: 1,
+  processing: 2,
+  pending_extraction: 2,
+  queued: 3,
+  failed: 5,
+  extraction_failed: 5,
+};
+
+const statusOrder = (status: ProjectImage['segmentationStatus']): number =>
+  STATUS_ORDER[status] ?? 4;
+
 const getImageComparator = (settings?: FilterSettings) => {
   const { sortField, sortDirection } = settings || getStoredSettings();
 
@@ -60,14 +77,8 @@ const getImageComparator = (settings?: FilterSettings) => {
         comparison = a.updatedAt.getTime() - b.updatedAt.getTime();
         break;
       case 'segmentationStatus': {
-        const statusOrder = {
-          completed: 1,
-          processing: 2,
-          pending: 3,
-          failed: 4,
-        };
         comparison =
-          statusOrder[a.segmentationStatus] - statusOrder[b.segmentationStatus];
+          statusOrder(a.segmentationStatus) - statusOrder(b.segmentationStatus);
         break;
       }
     }

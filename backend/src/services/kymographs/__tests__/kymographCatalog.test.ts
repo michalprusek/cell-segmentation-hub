@@ -461,6 +461,7 @@ describe('getContainerTracks', () => {
       channel,
       colour,
       containerUpdatedAt: UPDATED,
+      standIns: false,
     });
   }
 

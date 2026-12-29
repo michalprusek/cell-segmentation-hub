@@ -6,6 +6,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { isDeepStrictEqual } from 'util';
 import { Agent as HttpAgent } from 'http';
 import { Agent as HttpsAgent } from 'https';
+import { ApiError } from '../middleware/error';
 import { logger } from '../utils/logger';
 import { computeNeuriteFrame } from './export/neuriteMetricsExporter';
 
@@ -2420,7 +2421,8 @@ export class SegmentationService {
   }
 
   /**
-   * Get segmentation results for an image
+   * Get segmentation results for an image: `null` when it has none. An image
+   * that does not exist, or that the user may not see, is a 404 `ApiError`.
    */
   async getSegmentationResults(
     imageId: string,
@@ -2438,7 +2440,7 @@ export class SegmentationService {
         imageId,
         userId,
       });
-      return null; // Return null instead of throwing error, controller will handle 404
+      throw ApiError.notFound('Image not found');
     }
 
     // Get segmentation data

@@ -16,7 +16,7 @@ import React, { ReactNode } from 'react';
 import { UploadProvider } from '@/contexts/UploadContext';
 import { useUpload } from '@/contexts/useUpload';
 import { DEFAULT_CHUNKING_CONFIG } from '@/lib/uploadUtils';
-import { toast } from 'sonner';
+import { uploadToasts, type UploadToast } from '@/lib/uploadEvents';
 
 // ─── hoisted mocks ────────────────────────────────────────────────────────────
 
@@ -48,15 +48,6 @@ vi.mock('@/contexts/useWebSocket', () => ({
 
 vi.mock('@/lib/logger', () => ({
   logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
-}));
-
-vi.mock('sonner', () => ({
-  toast: {
-    success: vi.fn(),
-    warning: vi.fn(),
-    error: vi.fn(),
-    info: vi.fn(),
-  },
 }));
 
 // axios.isCancel is only consulted on the video path; flag cancels with __cancel.
@@ -91,6 +82,23 @@ async function waitForTerminal(
   throw new Error('Session never reached terminal status');
 }
 
+/** What the provider had to say, in order. It cannot translate, so it emits
+ *  keys; `useUploadToasts` shows them. */
+let said: UploadToast[] = [];
+uploadToasts.subscribe(toast => {
+  said.push(toast);
+});
+const counted = (uploaded: number, failed = 0, cancelled = 0) =>
+  (
+    [
+      ['images.upload.op.countUploaded', uploaded],
+      ['images.upload.op.countFailed', failed],
+      ['images.upload.op.countCancelled', cancelled],
+    ] as const
+  )
+    .filter(([, count]) => count > 0)
+    .map(([key, count]) => ({ key, params: { count } }));
+
 /** Pull the handler the provider registered on the socket for `event`. */
 function getSocketHandler(
   event: string
@@ -110,6 +118,7 @@ beforeEach(() => {
   mockSocket.off.mockReset();
   mockSocket.emit.mockReset();
   vi.clearAllMocks();
+  said = [];
 });
 
 // ─── error boundaries ───────────────────────────────────────────────────────────
@@ -233,7 +242,7 @@ describe('UploadContext — startUpload (chunked image batch)', () => {
   const manyImages = (count = OVER_LIMIT): File[] =>
     Array.from({ length: count }, (_, i) => makeFile(`img${i}.png`));
 
-  it('routes large batches through uploadImagesChunked → completed + toast.success', async () => {
+  it('routes large batches through uploadImagesChunked → completed + a success toast', async () => {
     uploadImagesChunkedMock.mockResolvedValue({
       success: [
         Array.from({ length: OVER_LIMIT }, (_, i) => ({ id: `i${i}` })),
@@ -250,13 +259,19 @@ describe('UploadContext — startUpload (chunked image batch)', () => {
     expect(uploadImagesChunkedMock).toHaveBeenCalledTimes(1);
     expect(uploadImagesMock).not.toHaveBeenCalled();
     expect(session.status).toBe('completed');
-    expect(toast.success).toHaveBeenCalled();
+    expect(said).toEqual([{ level: 'success', message: counted(OVER_LIMIT) }]);
   });
 
-  it('shows toast.warning when some chunks partially fail', async () => {
+  it('warns when some chunks fail, with how many files and why', async () => {
     uploadImagesChunkedMock.mockResolvedValue({
       success: [[{ id: 'img1' }, { id: 'img2' }]],
-      failed: [{ chunk: 1, files: [makeFile('bad.png')], error: 'err' }],
+      failed: [
+        {
+          chunkIndex: 1,
+          files: [makeFile('bad.png')],
+          error: new Error('err'),
+        },
+      ],
     });
 
     const { result } = renderHook(() => useUpload(), { wrapper });
@@ -265,13 +280,26 @@ describe('UploadContext — startUpload (chunked image batch)', () => {
     });
     await waitForTerminal(() => result.current.sessions);
 
-    expect(toast.warning).toHaveBeenCalled();
+    // Every file without an image counts, also one no chunk names.
+    expect(said).toEqual([
+      {
+        level: 'warning',
+        message: counted(2, OVER_LIMIT - 2),
+        description: 'err',
+      },
+    ]);
   });
 
-  it('sets status=failed and toast.error when all chunks fail', async () => {
+  it('sets status=failed and says why when all chunks fail', async () => {
     uploadImagesChunkedMock.mockResolvedValue({
       success: [[]],
-      failed: [{ chunk: 0, files: manyImages(), error: 'total failure' }],
+      failed: [
+        {
+          chunkIndex: 0,
+          files: manyImages(),
+          error: new Error('total failure'),
+        },
+      ],
     });
 
     const { result } = renderHook(() => useUpload(), { wrapper });
@@ -281,7 +309,13 @@ describe('UploadContext — startUpload (chunked image batch)', () => {
     const session = await waitForTerminal(() => result.current.sessions);
 
     expect(session.status).toBe('failed');
-    expect(toast.error).toHaveBeenCalled();
+    expect(said).toEqual([
+      {
+        level: 'error',
+        message: [{ key: 'images.upload.failed' }],
+        description: 'total failure',
+      },
+    ]);
   });
 
   it('invokes the overallProgress callback that lifts session.overallProgress', async () => {
@@ -722,7 +756,7 @@ describe('UploadContext — video server-side progress', () => {
 });
 
 describe('UploadContext — startUpload (video outcomes)', () => {
-  it('all videos succeed → status=completed, toast.success', async () => {
+  it('all videos succeed → status=completed, a success toast', async () => {
     uploadVideoMock.mockResolvedValue({
       videoContainerId: 'c1',
       frameCount: 10,
@@ -739,7 +773,7 @@ describe('UploadContext — startUpload (video outcomes)', () => {
     const session = await waitForTerminal(() => result.current.sessions);
 
     expect(session.status).toBe('completed');
-    expect(toast.success).toHaveBeenCalled();
+    expect(said).toEqual([{ level: 'success', message: counted(2) }]);
   });
 
   it('success + cancel → completed, breaks the loop, and shows an info toast', async () => {
@@ -767,9 +801,7 @@ describe('UploadContext — startUpload (video outcomes)', () => {
     // never attempted and does not count as a failure.
     expect(session.status).toBe('completed');
     expect(uploadVideoMock).toHaveBeenCalledTimes(2);
-    expect(toast.info).toHaveBeenCalledWith(
-      expect.stringContaining('cancelled')
-    );
+    expect(said).toEqual([{ level: 'info', message: counted(1, 0, 2) }]);
   });
 
   it('all cancelled → status=cancelled, info toast', async () => {
@@ -784,10 +816,12 @@ describe('UploadContext — startUpload (video outcomes)', () => {
     const session = await waitForTerminal(() => result.current.sessions);
 
     expect(session.status).toBe('cancelled');
-    expect(toast.info).toHaveBeenCalled();
+    expect(said).toEqual([
+      { level: 'info', message: [{ key: 'images.upload.cancelled' }] },
+    ]);
   });
 
-  it('partial failure + success → completed, toast.warning', async () => {
+  it('partial failure + success → completed, a warning that says why', async () => {
     uploadVideoMock
       .mockResolvedValueOnce({
         videoContainerId: 'ok',
@@ -806,10 +840,16 @@ describe('UploadContext — startUpload (video outcomes)', () => {
     const session = await waitForTerminal(() => result.current.sessions);
 
     expect(session.status).toBe('completed');
-    expect(toast.warning).toHaveBeenCalled();
+    expect(said).toEqual([
+      {
+        level: 'warning',
+        message: counted(1, 1),
+        description: 'b.mp4: IO error',
+      },
+    ]);
   });
 
-  it('all fail → status=failed, toast.error', async () => {
+  it('all fail → status=failed, an error that says why', async () => {
     uploadVideoMock.mockRejectedValue(new Error('server down'));
 
     const { result } = renderHook(() => useUpload(), { wrapper });
@@ -819,7 +859,133 @@ describe('UploadContext — startUpload (video outcomes)', () => {
     const session = await waitForTerminal(() => result.current.sessions);
 
     expect(session.status).toBe('failed');
-    expect(toast.error).toHaveBeenCalled();
+    expect(said).toEqual([
+      {
+        level: 'error',
+        message: [{ key: 'images.upload.failed' }],
+        description: 'a.mp4: server down',
+      },
+    ]);
+  });
+});
+
+// ─── startUpload: videos and images in one batch ───────────────────────────────
+
+describe('UploadContext — startUpload (videos and images together)', () => {
+  const VIDEO_OK = { videoContainerId: 'c1', frameCount: 10, channels: [] };
+
+  it('a failed video is still reported after the images went through', async () => {
+    uploadVideoMock.mockRejectedValue(new Error('no frames'));
+    uploadImagesMock.mockResolvedValue([{ id: '1' }, { id: '2' }]);
+    const onComplete = vi.fn();
+    const { result } = renderHook(() => useUpload(), { wrapper });
+    await act(async () => {
+      result.current.startUpload(
+        'proj',
+        [makeVideo('a.nd2'), makeFile('b.png'), makeFile('c.png')],
+        undefined,
+        onComplete
+      );
+    });
+    const session = await waitForTerminal(() => result.current.sessions);
+
+    expect(session).toMatchObject({
+      status: 'completed',
+      successCount: 2,
+      failedCount: 1,
+      currentOperation: counted(2, 1),
+    });
+    expect(said).toEqual([
+      {
+        level: 'warning',
+        message: counted(2, 1),
+        description: 'a.nd2: no frames',
+      },
+    ]);
+    expect(onComplete).toHaveBeenCalledTimes(1);
+  });
+
+  it('uploaded videos are still counted, and the list refreshed, when the images fail', async () => {
+    uploadVideoMock.mockResolvedValue(VIDEO_OK);
+    uploadImagesMock.mockRejectedValue(new Error('Network failure'));
+    const onComplete = vi.fn();
+    const { result } = renderHook(() => useUpload(), { wrapper });
+    await act(async () => {
+      result.current.startUpload(
+        'proj',
+        [makeVideo('a.mp4'), makeFile('b.png')],
+        undefined,
+        onComplete
+      );
+    });
+    const session = await waitForTerminal(() => result.current.sessions);
+
+    expect(session).toMatchObject({
+      status: 'completed',
+      successCount: 1,
+      failedCount: 1,
+    });
+    expect(said.map(x => [x.level, x.description])).toEqual([
+      ['warning', 'Network failure'],
+    ]);
+    expect(onComplete).toHaveBeenCalledTimes(1);
+  });
+
+  it('cancelling a video cancels the images behind it too', async () => {
+    uploadVideoMock
+      .mockResolvedValueOnce(VIDEO_OK)
+      .mockRejectedValueOnce(
+        Object.assign(new Error('canceled'), { __cancel: true })
+      );
+    const { result } = renderHook(() => useUpload(), { wrapper });
+    await act(async () => {
+      result.current.startUpload('proj', [
+        makeVideo('a.mp4'),
+        makeVideo('b.mp4'),
+        makeFile('c.png'),
+      ]);
+    });
+    await waitForTerminal(() => result.current.sessions);
+
+    expect(uploadImagesMock).not.toHaveBeenCalled();
+    expect(said).toEqual([{ level: 'info', message: counted(1, 0, 2) }]);
+  });
+
+  it('counts an image the server left out as failed', async () => {
+    uploadImagesMock.mockResolvedValue([{ id: '1' }]);
+    const { result } = renderHook(() => useUpload(), { wrapper });
+    await act(async () => {
+      result.current.startUpload('proj', [
+        makeFile('a.png'),
+        makeFile('unreadable.png'),
+      ]);
+    });
+    const session = await waitForTerminal(() => result.current.sessions);
+    expect(session).toMatchObject({ successCount: 1, failedCount: 1 });
+    expect(said).toEqual([{ level: 'warning', message: counted(1, 1) }]);
+  });
+
+  it("the images' share of the bar starts where the videos' ends", async () => {
+    uploadVideoMock.mockResolvedValue(VIDEO_OK);
+    let progress!: (percent: number) => void;
+    uploadImagesMock.mockImplementation(
+      (_project: string, _files: File[], onProgress: typeof progress) => {
+        progress = onProgress;
+        return new Promise(() => {});
+      }
+    );
+    const { result } = renderHook(() => useUpload(), { wrapper });
+    await act(async () => {
+      result.current.startUpload('proj', [
+        makeVideo('a.mp4'),
+        makeFile('b.png'),
+      ]);
+    });
+    await waitFor(() => expect(uploadImagesMock).toHaveBeenCalled());
+    act(() => progress(0));
+    expect(result.current.activeSession!.overallProgress).toBe(50);
+    act(() => progress(50));
+    expect(result.current.activeSession!.overallProgress).toBe(75);
   });
 });
 
@@ -916,8 +1082,15 @@ describe('UploadContext — error handling', () => {
     });
 
     expect(result.current.sessions[sessionId].error).toBe('Network failure');
-    expect(result.current.sessions[sessionId].currentOperation).toEqual([
-      { key: 'images.upload.failed' },
+    expect(result.current.sessions[sessionId].currentOperation).toEqual(
+      counted(0, 1)
+    );
+    expect(said).toEqual([
+      {
+        level: 'error',
+        message: [{ key: 'images.upload.failed' }],
+        description: 'Network failure',
+      },
     ]);
     expect(onComplete).not.toHaveBeenCalled();
   });

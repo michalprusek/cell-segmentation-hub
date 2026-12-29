@@ -30,6 +30,8 @@
  *   - If a secondary "mark as failed" Prisma update itself fails, that error
  *     is logged at ``error`` level with the container ID so ops can find
  *     stuck-in-pending rows.
+ *   - An upload the process did not survive is ended the same way at the next
+ *     start (``interruptedUploads.ts``).
  */
 
 import * as fs from 'fs/promises';
@@ -208,7 +210,7 @@ function videoContainerStorageKey(
 /** Absolute filesystem path for the container directory — UPLOAD_DIR
  *  prepended to the storage key. Used for `mkdir`, `rm`, sharp/extract
  *  I/O. Stays in node `path` (OS separators) so Windows dev still works. */
-function videoContainerDir(projectId: string, containerId: string): string {
+export function videoContainerDir(projectId: string, containerId: string): string {
   return path.join(
     config.UPLOAD_DIR,
     'projects',

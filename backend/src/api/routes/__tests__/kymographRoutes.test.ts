@@ -84,7 +84,10 @@ import type {
   KymoRenderResponse,
   KymoTrajectory,
 } from '../../../types/kymograph';
-import { KymographTrackNotFoundError } from '../../../services/kymographService';
+import {
+  KymographChannelCoverageError,
+  KymographTrackNotFoundError,
+} from '../../../services/kymographService';
 import { KymographRequestAbortedError } from '../../../services/kymographs/kymographMlGate';
 import {
   checkContainerAccess,
@@ -871,6 +874,15 @@ describe('POST render', () => {
     expect(res.body).toMatchObject({
       success: false,
       code: 'KYMOGRAPH_TRACK_NOT_FOUND',
+    });
+  });
+
+  it('a channel only part of the video has is a 422 KYMOGRAPH_CHANNEL_COVERAGE', async () => {
+    render.mockRejectedValue(new KymographChannelCoverageError('GFP', 2, 5));
+    const res = await request(app).post(renderUrl()).send(body).expect(422);
+    expect(res.body).toMatchObject({
+      success: false,
+      code: 'KYMOGRAPH_CHANNEL_COVERAGE',
     });
   });
 

@@ -42,6 +42,7 @@ import { logger } from '../utils/logger';
 import { cacheService, CacheService } from './cacheService';
 import { isSafeChannelName } from './video/types';
 import { channelFrameShifts } from './video/frameShifts';
+import { standInFrame } from '../utils/channelPath';
 import { readFlatFieldLabels } from './video/containerSidecars';
 import {
   contextFramePolylines,
@@ -245,8 +246,11 @@ const CACHE_NAMESPACE = 'kymograph';
  *
  *  8 (2026-12-18): every frame of a registered or drift-corrected container
  *  sends its `frame_shifts`, and the ML no longer samples their zero border.
- *  A schema 7 entry of such a container read it as dark pixels. */
-const CACHE_SCHEMA_VERSION = 8;
+ *  A schema 7 entry of such a container read it as dark pixels.
+ *
+ *  9 (2026-12-29): a row on a gap of a sparse channel samples the frame that
+ *  stands in for it. A schema 8 entry has the gap's constant fill there. */
+const CACHE_SCHEMA_VERSION = 9;
 
 /** 30 minutes.
  *
@@ -599,6 +603,44 @@ export class KymographTrackNotFoundError extends Error {
   }
 }
 
+/** The channel has no picture on some of the frames this kymograph needs (it
+ *  was added to, or left on, only part of the video). A kymograph has a row for
+ *  every frame, so there is nothing to draw on those rows. */
+export class KymographChannelCoverageError extends Error {
+  constructor(channel: string, missing: number, total: number) {
+    super(
+      `Channel ${channel} is missing on ${missing} of ${total} frames; a ` +
+        'kymograph needs it on every one'
+    );
+    this.name = 'KymographChannelCoverageError';
+  }
+}
+
+/** The stored channel entry `name` of a container's `channels` JSON. */
+function storedChannel(
+  channels: unknown,
+  name: string
+): { frameIds?: unknown; sparseFill?: Record<string, number> | null } | undefined {
+  return Array.isArray(channels)
+    ? channels.find((c: { name?: unknown } | null) => c?.name === name)
+    : undefined;
+}
+
+/** How many of the frames (Image ids) the channel does not cover
+ *  (`ChannelMeta.frameIds`; absent = it covers the whole video). */
+export function framesWithoutChannel(
+  channels: unknown,
+  name: string,
+  frameIds: readonly string[]
+): number {
+  const covered = storedChannel(channels, name)?.frameIds;
+  if (!Array.isArray(covered)) {
+    return 0;
+  }
+  const ids = new Set(covered);
+  return frameIds.filter(id => !ids.has(id)).length;
+}
+
 const TRACK_MODE_FRAME_FILTER_ERROR =
   'frameFilter is not supported in track mode';
 
@@ -612,6 +654,22 @@ function containerDirPath(projectId: string, videoContainerId: string): string {
     projectId,
     'images',
     videoContainerId
+  );
+}
+
+/** The PNG a channel shows on a frame: `framePngPath` of the frame that stands
+ *  in for a gap of a sparse channel. What is sampled, and what a stored answer
+ *  is stamped with, must be this file: the gap's own PNG is a constant fill. */
+export function shownFramePngPath(
+  container: { id: string; projectId: string; channels?: unknown },
+  frameIndex: number,
+  channelName: string
+): string {
+  return framePngPath(
+    container.projectId,
+    container.id,
+    standInFrame(storedChannel(container.channels, channelName), frameIndex),
+    channelName
   );
 }
 
@@ -987,6 +1045,19 @@ async function planKymograph(
       (!frameFilterSet || frameFilterSet.has(f.frameIndex))
   );
 
+  const uncovered = framesWithoutChannel(
+    container.channels,
+    sourceChannel,
+    selectedFrames.map(f => f.id)
+  );
+  if (uncovered > 0) {
+    throw new KymographChannelCoverageError(
+      sourceChannel,
+      uncovered,
+      selectedFrames.length
+    );
+  }
+
   return { container, seedMeta, selectedFrames, frameFilterSet };
 }
 
@@ -1119,20 +1190,18 @@ async function buildMlBody(
     container.channels,
     sourceChannel
   );
+  const channelMeta = storedChannel(container.channels, sourceChannel);
   const framePayload = (
     frame: number,
     points: Array<{ x: number; y: number }>
   ): MlKymographBody['frames'][number] => {
-    const shifts = shiftsOf(frame);
+    // The shifts of the frame the picture is of, not of the row: a gap of a
+    // sparse channel shows another frame.
+    const shifts = shiftsOf(standInFrame(channelMeta, frame));
     return {
       frame,
       polyline_rc: points.map(pt => [pt.y, pt.x]),
-      image_path: framePngPath(
-        container.projectId,
-        videoContainerId,
-        frame,
-        sourceChannel
-      ),
+      image_path: shownFramePngPath(container, frame, sourceChannel),
       ...(shifts ? { frame_shifts: shifts } : {}),
     };
   };

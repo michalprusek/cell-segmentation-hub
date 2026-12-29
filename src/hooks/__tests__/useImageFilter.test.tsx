@@ -234,6 +234,44 @@ describe('useImageFilter', () => {
     });
   });
 
+  it('gives every status a place, so the order does not depend on the input', () => {
+    const statuses = [
+      'extraction_failed',
+      'no_segmentation',
+      'completed',
+      'queued',
+      'processing',
+    ] as const;
+    const order = (list: readonly (typeof statuses)[number][]) => {
+      const { result, unmount } = renderHook(() =>
+        useImageFilter(
+          list.map((status, i) =>
+            makeImage({
+              id: `s-${i}`,
+              name: status,
+              segmentationStatus: status,
+              updatedAt: new Date('2024-06-05T00:00:00Z'),
+            })
+          )
+        )
+      );
+      act(() => result.current.handleSort('name'));
+      act(() => result.current.handleSort('segmentationStatus'));
+      const sorted = result.current.filteredImages.map(i => i.name);
+      unmount();
+      return sorted;
+    };
+    const expected = [
+      'completed',
+      'processing',
+      'queued',
+      'no_segmentation',
+      'extraction_failed',
+    ];
+    expect(order(statuses)).toEqual(expected);
+    expect(order([...statuses].reverse())).toEqual(expected);
+  });
+
   describe('combined search and sort', () => {
     it('applies both search term and sort field simultaneously', () => {
       // Add two more images that match the same prefix but have different status

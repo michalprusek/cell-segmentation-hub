@@ -20,6 +20,7 @@ import * as fs from 'fs/promises';
 import { config } from '../../utils/config';
 import { logger } from '../../utils/logger';
 import { readRegistrationOffsetsIn } from './containerSidecars';
+import { channelSourceIndex } from './types';
 
 export type FrameShift = [number, number];
 
@@ -108,6 +109,12 @@ export function storedFrameShifts(
   return steps.length > 0 ? steps : null;
 }
 
+/** The container's `channels` JSON as the array it should be. */
+const channelList = (
+  channels: unknown
+): Array<{ name?: unknown; pngBacked?: unknown; sourceIndex?: unknown }> =>
+  Array.isArray(channels) ? channels : [];
+
 /**
  * The steps of every stored frame of ONE channel of a container, from one
  * read of its two sidecars: `frame -> steps` (null for an unshifted frame).
@@ -120,12 +127,10 @@ export async function channelFrameShifts(
   containerChannels: unknown,
   channelName: string
 ): Promise<(frame: number) => FrameShift[] | null> {
-  const channels = Array.isArray(containerChannels)
-    ? (containerChannels as Array<{ name?: unknown; pngBacked?: unknown }>)
-    : [];
-  const cIndex = channels.findIndex(c => c?.name === channelName);
+  const channels = channelList(containerChannels);
+  const cIndex = channelSourceIndex(channels, channelName);
   const dir = containerDirInsideUploads(containerDir);
-  if (!dir || cIndex < 0 || channels[cIndex]?.pngBacked === true) {
+  if (!dir || cIndex === null) {
     return (): null => null;
   }
   const [offsets, drift] = await Promise.all([
@@ -189,8 +194,8 @@ export function confirmShiftsApplied(
  * `frame_shifts` for the stored frame at `storageKey` (the file the ML is
  * sent), or null when it has none: not a video frame, a PNG-backed channel,
  * or a container with
- * neither sidecar. The channel's C-axis index is its index in the container's
- * `channels`, the rule `kymographService` and the MT export use.
+ * neither sidecar. `registration.json` is indexed as the original file is:
+ * `channelSourceIndex`, the rule the kymograph and the MT export use too.
  *
  * A PNG-backed channel (added after upload) is NOT unshifted: "Add channel"
  * aligns each of its frames onto the segmentation source with an integer
@@ -209,13 +214,11 @@ export async function frameShiftsFor(
     return null;
   }
   const [, containerKey, frameDir, channelName] = match;
-  const channels = Array.isArray(containerChannels)
-    ? (containerChannels as Array<{ name?: unknown; pngBacked?: unknown }>)
-    : [];
-  const cIndex = channels.findIndex(c => c?.name === channelName);
-  if (cIndex >= 0 && channels[cIndex]?.pngBacked === true) {
+  const channels = channelList(containerChannels);
+  if (channels.find(c => c?.name === channelName)?.pngBacked === true) {
     return null;
   }
+  const cIndex = channelSourceIndex(channels, channelName);
   const dir = containerDirInsideUploads(containerKey);
   if (!dir) {
     logger.warn(
@@ -230,6 +233,6 @@ export async function frameShiftsFor(
     readRegistrationOffsetsIn(dir),
     readDriftAppliedIn(dir),
   ]);
-  const composed = cIndex >= 0 ? offsets?.[frame]?.[cIndex] : undefined;
+  const composed = cIndex !== null ? offsets?.[frame]?.[cIndex] : undefined;
   return storedFrameShifts(composed, drift?.[frame]);
 }

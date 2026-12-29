@@ -59,6 +59,7 @@ import { logger } from '../../utils/logger';
 import {
   DEFAULT_INTENSITY_WIDTH,
   buildKymographBatch,
+  framesWithoutChannel,
   kymographFlatFieldProfile,
   type KymographBatchOutcome,
   type KymographServiceInput,
@@ -322,6 +323,16 @@ export class KymographStoreService {
     }
     // Index and frame stamp first, the pixels after: see the module comment.
     const index = await getTrackIndex(containerId);
+    if (
+      framesWithoutChannel(
+        row.channels,
+        channel,
+        index.frames.map(f => f.imageId)
+      ) > 0
+    ) {
+      // No kymograph can be drawn (`KymographChannelCoverageError`).
+      return 'done';
+    }
     const frameStamp = await channelFrameStamp(row, index.frames, channel, {
       fresh: true,
     });

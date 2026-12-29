@@ -5,6 +5,7 @@ import { format } from 'date-fns';
 import { cn } from '@/lib/utils';
 import { ProjectImage } from '@/types';
 import { Badge } from '@/components/ui/badge';
+import { imageStatusKey } from '@/lib/imageStatus';
 import { getImageFallbackUrls } from '@/lib/tiffUtils';
 import { useRetryImage } from '@/hooks/shared/useRetry';
 import {
@@ -33,19 +34,21 @@ interface ImageCardProps {
 
 // Helper function to get status display information
 const getStatusInfo = (status: string, t: (key: string) => string) => {
+  const label = t(imageStatusKey(status));
   switch (status) {
     case 'segmented':
     case 'completed':
       return {
-        label: t('status.segmented'),
+        label,
         icon: CheckCircle,
         className:
           'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-100',
         animate: false,
       };
     case 'processing':
+    case 'pending_extraction':
       return {
-        label: t('status.processing'),
+        label,
         icon: Loader2,
         className:
           'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-100',
@@ -53,15 +56,16 @@ const getStatusInfo = (status: string, t: (key: string) => string) => {
       };
     case 'queued':
       return {
-        label: t('status.queued'),
+        label,
         icon: Clock,
         className:
           'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-100',
         animate: false,
       };
     case 'failed':
+    case 'extraction_failed':
       return {
-        label: t('status.failed'),
+        label,
         icon: XCircle,
         className: 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-100',
         animate: false,
@@ -70,7 +74,7 @@ const getStatusInfo = (status: string, t: (key: string) => string) => {
     case 'no_segmentation':
     default:
       return {
-        label: t('status.no_segmentation'),
+        label,
         icon: Circle,
         className:
           'bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-100',

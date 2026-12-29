@@ -33,12 +33,18 @@ const PREVIEW_COLOUR_PATTERN = /^#[0-9A-Fa-f]{6}$/;
  * The name of a preview's current content. The container's `updatedAt` is in
  * it as well as the geometry: a channel, colour or registration change
  * rewrites the frames' pixels without moving any polyline.
+ *
+ * `standIns`: a sparse channel's gaps are drawn from the frames that stand in
+ * for them since 2026-12-29; before, they were drawn from the constant fill in
+ * the gaps' own files. The mark retires those thumbnails and leaves every
+ * other channel's in place.
  */
 export function kymographPreviewVersion(inputs: {
   geometryHash: string;
   channel: string;
   colour: string | null;
   containerUpdatedAt: Date;
+  standIns: boolean;
 }): string {
   const text = [
     KYMO_PREVIEW_RENDERER_VERSION,
@@ -46,6 +52,7 @@ export function kymographPreviewVersion(inputs: {
     inputs.channel,
     inputs.colour ?? 'viridis',
     inputs.containerUpdatedAt.getTime(),
+    ...(inputs.standIns ? ['stand-ins'] : []),
   ].join('|');
   return createHash('sha1').update(text).digest('hex').slice(0, 16);
 }
@@ -113,20 +120,32 @@ export function kymographPreviewAbsPath(key: string): string {
   return path.resolve(config.UPLOAD_DIR || './uploads', key);
 }
 
+const channelEntry = (channels: unknown, channel: string): unknown =>
+  Array.isArray(channels)
+    ? channels.find(
+        (c: unknown) =>
+          typeof c === 'object' &&
+          c !== null &&
+          (c as { name?: unknown }).name === channel
+      )
+    : undefined;
+
+/** Whether some frames of the channel show another frame's picture. */
+export function hasStandIns(channels: unknown, channel: string): boolean {
+  const entry = channelEntry(channels, channel) as
+    | { sparseFill?: Record<string, unknown> | null }
+    | undefined;
+  return Object.keys(entry?.sparseFill ?? {}).length > 0;
+}
+
 /** The channel's display colour when it is `#RRGGBB`, else null (viridis). */
 export function resolvePreviewColour(
   channels: unknown,
   channel: string
 ): string | null {
-  if (!Array.isArray(channels)) {
-    return null;
-  }
-  const entry = channels.find(
-    (c: unknown) =>
-      typeof c === 'object' &&
-      c !== null &&
-      (c as { name?: unknown }).name === channel
-  ) as { displayColor?: unknown } | undefined;
+  const entry = channelEntry(channels, channel) as
+    | { displayColor?: unknown }
+    | undefined;
   const colour = entry?.displayColor;
   return typeof colour === 'string' && PREVIEW_COLOUR_PATTERN.test(colour)
     ? colour

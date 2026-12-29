@@ -363,6 +363,31 @@ describe('VideoController security regressions (round-2 GAP-2 + GAP-3)', () => {
       });
     });
 
+    it('records where a channel sits in the file before the client reorders the list', async () => {
+      storedContainer([
+        { name: 'IRM', type: 'irm', isSegmentationSource: true },
+        { name: 'TIRF_488', type: 'fluorescent', isSegmentationSource: false },
+      ]);
+      const res = await request(buildApp())
+        .patch('/images/video-1/channels')
+        .send({
+          channels: [
+            {
+              name: 'TIRF_488',
+              type: 'fluorescent',
+              isSegmentationSource: false,
+              sourceIndex: 0,
+            },
+            { name: 'IRM', type: 'irm', isSegmentationSource: true },
+          ],
+        });
+      expect(res.status).toBe(200);
+      expect(persisted().map(c => [c.name, c.sourceIndex])).toEqual([
+        ['TIRF_488', 1],
+        ['IRM', 0],
+      ]);
+    });
+
     it('refuses an explicit attempt to clear them', async () => {
       // Not hypothetical malice: a stale client cache round-tripping an old
       // copy of the row looks exactly like this.

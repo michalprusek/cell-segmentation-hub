@@ -32,7 +32,11 @@ import { prisma } from '../../db/prismaClient';
 import { getLabels as getMtTypeLabels } from '../mtTypeLabelService';
 import { config } from '../../utils/config';
 import { logger } from '../../utils/logger';
-import { isSafeChannelName, type ChannelType } from '../video/types';
+import {
+  channelSourceIndex,
+  isSafeChannelName,
+  type ChannelType,
+} from '../video/types';
 import {
   readFlatFieldLabels,
   readRegistrationOffsets,
@@ -352,6 +356,8 @@ interface VideoChannelMeta {
    *  pixels live only in the per-frame PNGs, not the original volume, so they
    *  are sampled via ``png_channels`` rather than a C-axis index. */
   pngBacked?: boolean;
+  /** See `ChannelMeta.sourceIndex`. */
+  sourceIndex?: number;
   /** The frames that still have the channel, once the user removed it from
    *  some (`removeChannelService`); an added channel's partial coverage.
    *  Absent = every frame. */
@@ -486,11 +492,6 @@ interface MLMTMetricsResponse {
   frames_processed: number;
   frame_height: number;
   frame_width: number;
-  /** Channel -> how many of its stored frames gave nothing, and so no rows. Of
-   *  a corrected channel every frame of the video without one counts, of an
-   *  added one only a file that cannot be read. Optional: an older ML does not
-   *  answer it. */
-  missing_frames?: Record<string, number>;
 }
 
 // ----------------------------------------------------------------------------
@@ -579,8 +580,11 @@ function resolveChannelIndices(
   const skipped: string[] = [];
   for (const sel of selected) {
     const channel = findChannel(containerChannels, sel);
-    if (channel) {
-      indices.push(containerChannels.indexOf(channel));
+    const index = channel
+      ? channelSourceIndex(containerChannels, channel.name)
+      : null;
+    if (channel && index !== null) {
+      indices.push(index);
       // Use the canonical machine name so the CSV column stays consistent
       // across renames / re-uploads with edited displayNames.
       names.push(channel.name);
@@ -836,9 +840,7 @@ export async function computeMTMetrics(
     // Partition into volume-backed (sampled from the original ND2/TIFF by
     // C-axis index) and PNG-backed (added post-upload; sampled from per-frame
     // PNGs). A selected name may reference a channel by machine name OR
-    // displayName — resolve both. PNG-backed channels are always appended to
-    // the channels array, so volume channels keep array-index == C-axis-index
-    // and resolveChannelIndices stays correct after this split.
+    // displayName — resolve both.
     const isPngChannel = (sel: string): boolean =>
       !!findChannel(containerChannels, sel)?.pngBacked;
     const volumeSelected = selectedChannelNames.filter(sel => !isPngChannel(sel));
@@ -1078,21 +1080,27 @@ export async function computeMTMetrics(
       throw err;
     }
 
-    // `frameIds` is the coverage left after the user removed the channel from
-    // some frames: that many of a corrected channel are expected to be gone.
-    // Without it, none.
-    const frameCount = container.frameCount ?? 0;
-    for (const [channel, n] of Object.entries(
-      mlResponse.missing_frames ?? {}
-    )) {
-      const kept = corrected.includes(channel)
-        ? containerChannels.find(c => c.name === channel)?.frameIds
-        : undefined;
-      const lost = n - (kept ? Math.max(0, frameCount - kept.length) : 0);
+    // The ML answers a row per polyline for every channel it can read, so an
+    // exported frame the channel covers and that came back without one is a
+    // stored frame that is gone or unreadable. Counted here, not taken from
+    // `missing_frames`: the ML knows neither the coverage of an added channel
+    // (it leaves an absent file out without a word) nor the frames the user
+    // deleted (it counts them as lost).
+    const measured = new Set(
+      mlResponse.rows.map(r => `${r.channel}\u0000${r.image_id}`)
+    );
+    for (const channel of [...corrected, ...pngChannelNames]) {
+      const covered = containerChannels.find(c => c.name === channel)?.frameIds;
+      const lost = framesPayload.filter(
+        f =>
+          (!covered || covered.includes(f.image_id)) &&
+          !measured.has(`${channel}\u0000${f.image_id}`)
+      ).length;
       if (lost > 0) {
         skipped.push(
-          `Video ${container.name ?? videoId}: ${lost} stored frame(s) of channel ${channel} ` +
-            'are missing or cannot be read — they have no intensity rows.'
+          `Video ${container.name ?? videoId}: the picture of channel ${channel} is missing or ` +
+            `cannot be read on ${lost} of the exported frames — they have no ` +
+            'intensity rows for it.'
         );
       }
     }

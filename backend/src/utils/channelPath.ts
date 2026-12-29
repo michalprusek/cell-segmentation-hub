@@ -35,6 +35,22 @@ export interface FrameChannelMeta {
 }
 
 /**
+ * The frame whose picture channel `channel` shows on `frameIndex`: the frame
+ * itself, or on a gap of a sparse channel the one that stands in for it.
+ */
+export function standInFrame(
+  channel: Pick<FrameChannelMeta, 'sparseFill'> | undefined,
+  frameIndex: number
+): number {
+  const anchor: unknown = channel?.sparseFill?.[String(frameIndex)];
+  // `Number.isInteger`, not a coercion: a corrupt `null` entry must not turn
+  // into a redirect to frame 0.
+  return typeof anchor === 'number' && Number.isInteger(anchor) && anchor >= 0
+    ? anchor
+    : frameIndex;
+}
+
+/**
  * Storage key of one channel's image for one video frame, following a sparse
  * channel to the frame that stands in for a gap.
  *
@@ -60,13 +76,7 @@ export function frameChannelPath(
   // The directory number IS the frame index (`frames/<NNNN>/`), which is also
   // what `sparseFill` is keyed by.
   const digits = match[2] ?? '';
-  const anchor = channel.sparseFill?.[String(Number(digits))];
-  // `Number.isInteger`, not a coercion: a corrupt `null` entry must not turn
-  // into a redirect to frame 0.
-  const index =
-    typeof anchor === 'number' && Number.isInteger(anchor) && anchor >= 0
-      ? anchor
-      : Number(digits);
+  const index = standInFrame(channel, Number(digits));
   const padded = String(index).padStart(digits.length, '0');
   return framePath.replace(
     framePattern,

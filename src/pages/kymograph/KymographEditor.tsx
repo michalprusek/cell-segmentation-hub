@@ -1240,6 +1240,12 @@ export default function KymographEditor() {
   const needsReview = isLoaded && currentSet?.status === 'needs_review';
 
   const imageError = render.image.error;
+  /** What went wrong, in the user's language where the server names it. */
+  const renderErrorText = (error: Error): string =>
+    (error as { response?: { data?: { code?: string } } }).response?.data
+      ?.code === KYMO_ERROR_CODES.channelCoverage
+      ? String(t('kymographEditor.page.channelCoverage'))
+      : error.message;
   const viewerStatus: 'loading' | 'error' | 'ready' = imageError
     ? 'error'
     : render.image.data && shown
@@ -1278,7 +1284,7 @@ export default function KymographEditor() {
   const paintWindow = display.window;
   const trajectoriesError =
     !isLoaded && render.trajectories.error
-      ? render.trajectories.error.message
+      ? renderErrorText(render.trajectories.error)
       : null;
 
   // The tool the kymograph answers to, as the overlay works it out: Select
@@ -1346,7 +1352,7 @@ export default function KymographEditor() {
         }
         controlsRef={viewerControls}
         status={viewerStatus}
-        errorMessage={imageError?.message}
+        errorMessage={imageError ? renderErrorText(imageError) : undefined}
         panOnLeftDrag={
           readOnly || !trajectoriesVisible || editor.state.tool === 'select'
         }

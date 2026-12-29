@@ -14,6 +14,7 @@ export const KYMO_ERROR_CODES = {
   setOrphaned: 'KYMOGRAPH_SET_ORPHANED',
   trackNotFound: 'KYMOGRAPH_TRACK_NOT_FOUND',
   trajectoryInvalid: 'KYMOGRAPH_TRAJECTORY_INVALID',
+  channelCoverage: 'KYMOGRAPH_CHANNEL_COVERAGE',
 } as const;
 /** Socket event names used by backend/src/types/websocket.ts and src/services/webSocketManager.ts. */
 export const KYMO_SOCKET_EVENTS = {

@@ -14,6 +14,10 @@ vi.mock('@/hooks/useWebSocketToasts', () => ({
   useWebSocketToasts: vi.fn(),
 }));
 
+vi.mock('@/hooks/useUploadToasts', () => ({
+  useUploadToasts: vi.fn(),
+}));
+
 vi.mock('sonner');
 
 describe('ToastEventProvider', () => {
@@ -72,6 +76,17 @@ describe('ToastEventProvider', () => {
     );
 
     expect(useWebSocketToasts).toHaveBeenCalledTimes(1);
+  });
+
+  it('calls useUploadToasts hook', async () => {
+    const { useUploadToasts } = await import('@/hooks/useUploadToasts');
+    vi.mocked(useUploadToasts).mockClear();
+    render(
+      <ToastEventProvider>
+        <div>Test</div>
+      </ToastEventProvider>
+    );
+    expect(useUploadToasts).toHaveBeenCalledTimes(1);
   });
 
   it('calls both hooks when rendered', async () => {

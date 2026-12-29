@@ -71,9 +71,9 @@ import {
   DEFAULT_INTENSITY_WIDTH,
   MIN_NET_VELOCITY_UM_S,
   everyTrackHasTimeEdge,
-  framePngPath,
   isDefaultDetectionFloor,
   isDefaultLineSampling,
+  shownFramePngPath,
   type KymographServiceResult,
   type KymographTrack,
 } from '../kymographService';
@@ -113,6 +113,8 @@ const LOG_CONTEXT = 'KymographStore';
 export interface KymoStoreContainer {
   id: string;
   projectId: string;
+  /** For the frames a sparse channel's gaps show (`shownFramePngPath`). */
+  channels?: unknown;
   pixelSizeUm: number | null;
   frameIntervalMs: number | null;
   /** The recorded clock: a stored answer's µm/s and durations are computed on
@@ -143,7 +145,7 @@ const FRAME_STAMP_CACHE_MAX = 512;
 const frameStamps = new Map<string, { stamp: string; until: number }>();
 
 async function statFrames(
-  container: Pick<KymoStoreContainer, 'id' | 'projectId'>,
+  container: Pick<KymoStoreContainer, 'id' | 'projectId' | 'channels'>,
   frames: TrackIndex['frames'],
   safeChannel: string
 ): Promise<string> {
@@ -151,12 +153,7 @@ async function statFrames(
     frames.map(async ({ frameIndex }) => {
       try {
         const st = await fs.stat(
-          framePngPath(
-            container.projectId,
-            container.id,
-            frameIndex,
-            safeChannel
-          ),
+          shownFramePngPath(container, frameIndex, safeChannel),
           { bigint: true }
         );
         return `${frameIndex}:${st.size}:${st.mtimeNs}`;
@@ -172,13 +169,14 @@ async function statFrames(
 }
 
 /**
- * A stamp of the channel's frame PNGs: size and mtime (ns) of the file of
- * every frame of the index, `-` for one that is missing. One stat per frame,
+ * A stamp of the channel's frame PNGs: size and mtime (ns) of the file every
+ * frame of the index shows (a gap of a sparse channel shows another frame's),
+ * `-` for one that is missing. One stat per frame,
  * kept for `FRAME_STAMP_TTL_MS`; `fresh` stats again whatever is kept (and
  * keeps the new stamp), for a caller about to write a file named after it.
  */
 export async function channelFrameStamp(
-  container: Pick<KymoStoreContainer, 'id' | 'projectId'>,
+  container: Pick<KymoStoreContainer, 'id' | 'projectId' | 'channels'>,
   frames: TrackIndex['frames'],
   channel: string,
   options: { fresh?: boolean } = {}

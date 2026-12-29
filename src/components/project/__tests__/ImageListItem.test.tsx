@@ -266,6 +266,8 @@ describe('ImageListItem — status badge', () => {
     ['queued', 'Queued'],
     ['processing', 'Processing'],
     ['completed', 'Segmented'],
+    ['pending_extraction', 'Uploading'],
+    ['extraction_failed', 'Upload failed'],
   ])('%s reads as "%s"', (status, label) => {
     render(
       <ImageListItem

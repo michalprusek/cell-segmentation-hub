@@ -49,8 +49,10 @@ Each container carries a channel list. A channel has:
 | `displayColor`         | Overlay tint.                                                                 |
 | `isSegmentationSource` | **At most one channel per container.** The channel the model reads.           |
 
-The channel's **position in the list is its C-axis index**; added channels are
-always appended so that stays true.
+A channel's place in the original file (its C-axis index) is its position in the
+list as long as nothing was removed from it. Removing a channel, or saving the
+channel list, writes the place of the others down as `sourceIndex`, which counts
+from then on. An added channel has none: the original does not hold it.
 
 ### How channel names are derived
 
