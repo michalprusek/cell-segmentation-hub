@@ -14,6 +14,7 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import ffmpegPath from 'ffmpeg-static';
 import { logger } from '../../utils/logger';
+import { helperFailureText } from './helperFailure';
 import {
   ChannelMeta,
   ExtractionResult,
@@ -138,7 +139,9 @@ export async function extractWithFfmpeg(
     child.on('error', reject);
     child.on('close', code => {
       if (code !== 0) {
-        return reject(new Error(`ffmpeg exited ${code}: ${ffmpegStderr.slice(-500)}`));
+        return reject(
+          new Error(`ffmpeg exited ${code}: ${helperFailureText(ffmpegStderr)}`)
+        );
       }
       resolve();
     });
@@ -166,7 +169,7 @@ export async function extractWithFfmpeg(
     // frames at -vsync 0, or disk pressure on the temp dir. The stderr
     // tail usually carries the real signal.
     throw new Error(
-      `ffmpeg produced no frames (rc=0). stderr tail: ${ffmpegStderr.slice(-500) || '(empty)'}`
+      `ffmpeg produced no frames (rc=0). stderr tail: ${helperFailureText(ffmpegStderr) || '(empty)'}`
     );
   }
 
