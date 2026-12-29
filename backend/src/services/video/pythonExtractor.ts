@@ -13,6 +13,7 @@ import { spawn } from 'child_process';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
 import { logger } from '../../utils/logger';
+import { helperFailureText } from './helperFailure';
 import { pythonHelperEnv } from './pythonHelperEnv';
 import { validFrameTimesMs } from './frameClock';
 import {
@@ -130,6 +131,13 @@ async function runHelper<T = PythonResult>(
       child.stdin.end(stdin);
     }
     child.on('close', (code, signal) => {
+      if ((signal || code !== 0) && stderr.trim()) {
+        logger.error(
+          `python helper ${scriptName} failed, its stderr: ${stderr.slice(-4000)}`,
+          undefined,
+          'VideoExtractor'
+        );
+      }
       // A helper KILLED by a signal reports code === null, and the reason
       // lives entirely in `signal`. Dropping it printed "exited null:" with an
       // empty stderr tail — SIGKILL gives the process no chance to write
@@ -150,7 +158,7 @@ async function runHelper<T = PythonResult>(
             : '';
         const killed: HelperExitError = new Error(
           `python helper ${scriptName} was killed by ${signal}${oomHint}` +
-            (stderr.trim() ? ` Last stderr: ${stderr.slice(-500)}` : '')
+            (stderr.trim() ? ` Last stderr: ${helperFailureText(stderr)}` : '')
         );
         killed.signal = signal;
         return reject(killed);
@@ -161,7 +169,7 @@ async function runHelper<T = PythonResult>(
         // that failed AFTER modifying data, and parsing that back out of a
         // string would be a decision made on prose.
         const err: HelperExitError = new Error(
-          `python helper ${scriptName} exited ${code}: ${stderr.slice(-500)}`
+          `python helper ${scriptName} exited ${code}: ${helperFailureText(stderr)}`
         );
         err.exitCode = code ?? undefined;
         return reject(err);

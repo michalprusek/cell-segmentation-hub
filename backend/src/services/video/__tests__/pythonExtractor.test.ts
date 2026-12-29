@@ -538,6 +538,33 @@ describe('pythonExtractor', () => {
       );
     });
 
+    it('names the exception to the user and leaves the traceback to the log', async () => {
+      const fake = makeFakeChild();
+      setupSpawn(fake);
+      const trace =
+        'Traceback (most recent call last):\n' +
+        '  File "/usr/lib/python3.14/site-packages/nd2/_nd2file.py", line 9, in version\n' +
+        '    self._version = get_version(self._fh)\n' +
+        'ValueError: Corrupt ND2 file header chunk: ' +
+        '/app/uploads/projects/p1/images/c1/original.nd2\n';
+
+      process.nextTick(() => {
+        fake.stderr.emit('data', trace);
+        fake.child.emit('close', 1);
+      });
+
+      const err = await extractNd2('/file.nd2', '/dest').catch(e => e);
+      expect(err.message).toBe(
+        'python helper extract_nd2.py exited 1: ' +
+          'ValueError: Corrupt ND2 file header chunk: original.nd2'
+      );
+      expect(vi.mocked(logger.error)).toHaveBeenCalledWith(
+        expect.stringContaining('in version'),
+        undefined,
+        'VideoExtractor'
+      );
+    });
+
     it('names the SIGNAL when the helper is killed, not a null exit code', async () => {
       // The production failure this pins: a 27-minute ND2 upload died with
       // "python helper extract_nd2.py exited null:" and an empty stderr tail.
