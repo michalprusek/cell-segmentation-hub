@@ -189,6 +189,15 @@ function buildUnauthApp(handler: express.RequestHandler, paramName?: string) {
 
 // ── Tests ──────────────────────────────────────────────────────────────────
 
+/** Who the project lookup lets in: its owner, and an ACCEPTED share. */
+const expectAcceptedSharesOnly = () => {
+  const { where } = vi.mocked(prisma.project.findFirst).mock.calls[0][0] as any;
+  expect(where.OR[1].shares.some.OR).toEqual([
+    { sharedWithId: USER_ID, status: 'accepted' },
+    { email: 'u@t.com', status: 'accepted' },
+  ]);
+};
+
 describe('QueueController — behavioral', () => {
   beforeEach(() => {
     // Reset only the mock fn call records (not implementations)
@@ -537,6 +546,7 @@ describe('QueueController — behavioral', () => {
         .send({ imageIds: [IMAGE_ID], projectId: PROJECT_ID })
         .expect(404);
       expect(res.body.success).toBe(false);
+      expectAcceptedSharesOnly();
     });
 
     it('returns 200 with queued count and entries on success', async () => {
@@ -610,6 +620,7 @@ describe('QueueController — behavioral', () => {
       const app = buildApp(queueController.getQueueStats, 'projectId');
       const res = await request(app).get(`/${PROJECT_ID}`).expect(404);
       expect(res.body.success).toBe(false);
+      expectAcceptedSharesOnly();
     });
 
     it('returns 200 with stats on success', async () => {
@@ -655,6 +666,7 @@ describe('QueueController — behavioral', () => {
       const app = buildApp(queueController.getQueueItems, 'projectId');
       const res = await request(app).get(`/${PROJECT_ID}`).expect(404);
       expect(res.body.success).toBe(false);
+      expectAcceptedSharesOnly();
     });
 
     it('returns 200 with items list', async () => {

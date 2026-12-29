@@ -3989,6 +3989,8 @@ export default {
     page: {
       loading: 'Mikrotubuli werden geladen…',
       loadFailed: 'Die Mikrotubuli dieses Videos konnten nicht geladen werden.',
+      channelCoverage:
+        'Dieser Kanal hat auf einigen Einzelbildern des Videos kein Bild, daher gibt es für ihn keinen Kymographen.',
       trackGone:
         'Dieser Mikrotubulus ist nicht mehr im Video (es wurde neu verfolgt).',
       saved: 'Trajektorien gespeichert',

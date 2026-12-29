@@ -134,11 +134,20 @@ Usage:
      "channels":   [{"name": "TIRF_488", "displayName": "TIRF 488",
                      "wavelengthNm": 525}, ...],
      "references": [{"path": "/abs/tmp/file", "name": "InSol 488.nd2"}, ...],
-     "video":      "/abs/container/dir/original.nd2"}      (optional)
+     "video":      "/abs/container/dir/original.nd2",      (optional)
+     "videoName":  "film 488.tif"}     (optional: a movie of one channel only)
 
 ``video`` is the uploaded movie, read for its pixel type (a movie that is not
 raw uint8/uint16 counts is refused, see :func:`video_dtype`), its acquisition
 time and how each channel was recorded (:class:`Setup`).
+
+``videoName`` is the movie's own file name, for a movie of ONE channel: a stack
+saved by Fiji names its channel ``Channel 1`` and records no laser line, so
+beside a reference that has one (``InSol 488.tif``) it was always
+``noReference``. As for a reference of one channel, the file's name gives the
+line then (:func:`_file_token`); a movie that names its channel's line or stores
+an excitation or an emission is not read by its file name, and neither is one
+whose references know no line either (rule 3 pairs those).
 
 A reference stands for the movie pixel by pixel. Where both files record it
 (ND2), one of another camera, magnification or readout, or of a part of the
@@ -168,6 +177,7 @@ are corrected and some are not, a signal, or an answer that never arrived.
 """
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import re
@@ -204,9 +214,13 @@ LASER_LINES_NM = frozenset({405, 445, 457, 458, 473, 476, 488, 491, 514, 515, 53
                             730, 750, 785, 808})
 #: A three-digit number in a channel name (``mt_pipeline.layout._WAVELENGTH``).
 _WAVELENGTH = re.compile(r"(?<!\d)(\d{3})(?!\d)")
-#: A three-digit number standing on its own in a FILE name: not glued to a
-#: letter in front, where a plasmid or sample code stands (``pll445``).
-_FILE_WAVELENGTH = re.compile(r"(?<![A-Za-z\d])(\d{3})(?!\d)")
+#: A three-digit number standing on its own in a FILE name, or before ``nm``:
+#: not glued to a letter in front, where a plasmid or sample code stands
+#: (``pll445``), nor behind, and not a time, a power or a dilution
+#: (``488ms``, ``405 mW``, ``514x``).
+_FILE_WAVELENGTH = re.compile(
+    r"(?<![A-Za-z\d])(\d{3})(?:nm)?(?![A-Za-z\d])(?![\s_\-]*(?:msec|ms|mw|x)(?![A-Za-z]))",
+    re.IGNORECASE)
 #: A name that says it is a solution image: Assays' solution role
 #: (``mt_pipeline.layout._ROLE_PATTERNS``), matched on the lower-cased name.
 SOLUTION_NAME = re.compile(r"(?<![a-z])in[\s_\-]*sol|(?<![a-z])solution")
@@ -240,7 +254,8 @@ EXIT_REWRITE_FAILED = 4
 #: timepoints. Each is block-averaged on arrival, so 64 fields of 2048 x 2048
 #: hold ~64 MB per channel.
 MAX_REFERENCE_PLANES = 64
-#: Movie planes the offset is estimated from, spread over frames and positions.
+#: Movie planes the offset is estimated from: at least one of every position
+#: (:func:`_offset_order`), so more when an upload has more positions.
 MAX_OFFSET_PLANES = 64
 #: A reference this large is not a solution image someone picked on purpose. A
 #: TIFF is decoded whole (``extract_tiff_stack._load_and_resolve``), so this is
@@ -838,9 +853,8 @@ def video_channels(path: Optional[Path]) -> dict[str, dict]:
 
     ``{"excitationNm", "light", "config", "setup"}``, each None (or "") when not
     recorded. Named as the extractor named the container's channels
-    (``extract_nd2._build_channel_meta``). A name two channels share says
-    nothing and is left out; so is every channel when the file cannot be read
-    (the channel then has no stored line and no light path, never a guessed
+    (``extract_nd2._build_channel_meta``). Empty when the file cannot be read
+    (a channel then has no stored line and no light path, never a guessed
     one)."""
     if path is None or path.suffix.lower() != ".nd2" or not path.is_file():
         return {}
@@ -858,8 +872,7 @@ def video_channels(path: Optional[Path]) -> dict[str, dict]:
     except Exception:  # noqa: BLE001 - a missing hint, never a failure
         return {}
     return {name: {"excitationNm": ex, "light": light, "config": config, "setup": setup}
-            for name, ex, (light, config), setup in zip(names, excitations, paths, setups)
-            if names.count(name) == 1}
+            for name, ex, (light, config), setup in zip(names, excitations, paths, setups)}
 
 
 def video_acquired_at(path: Optional[Path]) -> Optional[str]:
@@ -899,8 +912,11 @@ def _describe(line: Optional[float], emission: Optional[float]) -> str:
 
 
 def channel_lines(channel: dict) -> tuple[Optional[float], Optional[float]]:
-    """``(the line its name gives, the excitation its movie stores)`` of a channel to correct."""
-    named = _token(channel.get("displayName") or channel["name"]) or _token(channel["name"])
+    """``(the line its name gives, the excitation its movie stores)`` of a channel
+    to correct; the name is its own, else the movie file's (``fileLine``, set by
+    :func:`build`)."""
+    named = (_token(channel.get("displayName") or channel["name"])
+             or _token(channel["name"]) or channel.get("fileLine"))
     return (float(named) if named is not None else None,
             _positive(channel.get("excitationNm")))
 
@@ -1023,7 +1039,11 @@ def match_reference(channel: dict, candidates: list[RefChannel],
                 # way: a reference of the movie's own job can hold two channels
                 # of one line (TIRF 488 and New), and only the configuration the
                 # movie's channel took says which one.
-                same = [c for c in hits if _same_setting(channel, c)]
+                # Not when the file has that channel twice: the extractor then
+                # numbers the names, and a number is a place in the file.
+                same = [c for c in hits if any(
+                    _same_setting(channel, s) and (s.label, s.config) == (c.label, c.config)
+                    for s in hits)]
                 hits = same if len(same) == 1 else hits
         if len(hits) == 1:
             return hits[0], "", ""
@@ -1122,6 +1142,21 @@ def _stored_frames(container: Path, channel: str) -> list[tuple[Path, int, int]]
     return out
 
 
+def _offset_order(positions: list[list]) -> list:
+    """Every frame of ``positions``, in the order the offset is read from them:
+    one of each position in turn, each position's own spread over its length
+    first. The darkest position decides (:meth:`flat_field.MovieSample.offset`),
+    so none may be missed because the others are longer, or because a channel
+    exposed every other frame has its gaps on every frame picked."""
+    share = -(-MAX_OFFSET_PLANES // max(1, len(positions)))
+    order = []
+    for frames in positions:
+        first = _spread(frames, share)
+        taken = set(first)
+        order.append(first + [f for f in frames if f not in taken])
+    return [f for turn in itertools.zip_longest(*order) for f in turn if f is not None]
+
+
 RAW_DTYPES = ("uint8", "uint16")
 
 
@@ -1163,7 +1198,8 @@ def video_dtype(path: Optional[Path]) -> str:
 def movie_offset(containers: list[Path], channel: str, reference_dtype: str,
                  source_dtype: str,
                  ) -> tuple[float, int, tuple[int, int], Optional[np.ndarray], Optional[float]]:
-    """Camera offset of ``channel`` from its stored frames.
+    """Camera offset of ``channel`` from its stored frames, of the position
+    where it reads lowest (:meth:`flat_field.MovieSample.offset`).
 
     ``(D, planes, (h, w), movie, noise)``: ``movie`` is the same planes'
     block-mean median (:func:`flat_field.movie_image`), which tells how far the
@@ -1187,17 +1223,12 @@ def movie_offset(containers: list[Path], channel: str, reference_dtype: str,
     if (source_dtype == "uint8") != (reference_dtype == "uint8"):
         raise ValueError(f"the movie holds {source_dtype} counts and the reference "
                          f"{reference_dtype}; they are not one camera setting")
-    stored = [f for c in containers for f in _stored_frames(c, channel)]
-    if not stored:
+    positions = [f for f in (_stored_frames(c, channel) for c in containers) if f]
+    if not positions:
         raise flat_field.FlatFieldError("no_planes", f"no stored frame of {channel}")
-    sample = flat_field.MovieSample(MAX_OFFSET_PLANES)
+    sample = flat_field.MovieSample(max(MAX_OFFSET_PLANES, len(positions)))
     shape: Optional[tuple[int, int]] = None
-    first = _spread(stored, MAX_OFFSET_PLANES)
-    # The rest is read only while planes are missing: a channel exposed every
-    # other frame can have its gaps on every one of the spread-out frames.
-    taken = set(first)
-    rest = [f for f in stored if f not in taken]
-    for p, dy, dx in first + rest:
+    for p, dy, dx in _offset_order(positions):
         if sample.full:
             break
         with Image.open(p) as im:
@@ -1213,7 +1244,8 @@ def movie_offset(containers: list[Path], channel: str, reference_dtype: str,
         shape = (int(a.shape[0]), int(a.shape[1]))
         # Back to the sensor's pixels, where F is: a shifted background against
         # an unshifted F tilts the line the level is read from.
-        sample.add(shift_frame(a, -dy, -dx))
+        # <container>/frames/<TTTT>/<channel>.png
+        sample.add(shift_frame(a, -dy, -dx), group=p.parents[2])
         del a
     return sample.offset(), len(sample), shape, sample.movie(), sample.noise()  # type: ignore[return-value]
 
@@ -1267,7 +1299,8 @@ def correct_frames(containers: list[Path],
 
 def build(containers: list[Path], channels: list[dict],
           references: list[dict], video: Optional[Path] = None,
-          on_progress: Optional[Callable[[int, int], None]] = None) -> dict:
+          on_progress: Optional[Callable[[int, int], None]] = None,
+          video_name: Optional[str] = None) -> dict:
     """Read the references, match, fit, correct the frames, write the sidecars.
 
     Returns the report. Raises :class:`RewriteFailed` once frames may have
@@ -1299,6 +1332,10 @@ def build(containers: list[Path], channels: list[dict],
     channels = [{**ch, **{k: v for k, v in recorded.get(ch["name"], {}).items()
                           if v not in (None, "") and ch.get(k) in (None, "")}}
                 for ch in channels]
+    if video_name and len(channels) == 1 and any(_known(c.lines) for c in candidates):
+        _name, line, emission = channel_line(channels[0])
+        if line is None and emission is None:
+            channels[0]["fileLine"] = _file_token(Path(video_name).stem)
     # A channel on the IRM light path is never corrected, so it does not make
     # a lone reference the one-to-one match of the other channel.
     n_channels = sum(1 for ch in channels if ch.get("light") != "irm")
@@ -1403,6 +1440,7 @@ def main(argv: list[str]) -> int:
         channels = [c for c in spec["channels"] if isinstance(c, dict) and c.get("name")]
         references = [r for r in spec["references"] if isinstance(r, dict) and r.get("path")]
         video = Path(str(spec["video"])) if spec.get("video") else None
+        video_name = str(spec["videoName"]) if spec.get("videoName") else None
     except (ValueError, KeyError, TypeError) as exc:
         print(f"build_flat_field.py: malformed spec: {exc}", file=sys.stderr)
         return 2
@@ -1419,7 +1457,7 @@ def main(argv: list[str]) -> int:
             print(f"PROGRESS {done / total:.4f} {done} {total}", flush=True)
 
     try:
-        report = build(containers, channels, references, video, progress)
+        report = build(containers, channels, references, video, progress, video_name)
     except RewriteFailed as exc:
         print(f"flat-field: REWRITE FAILED PART-WAY ({exc}). Some frames are "
               "corrected and some are not; this container must not be kept.",

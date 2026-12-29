@@ -484,6 +484,18 @@ const startServer = async (): Promise<void> => {
     }, TRACKING_SWEEP_MS);
     trackingSweep.unref?.();
 
+    // Uploads that died with the previous process. Before the server listens,
+    // while no upload can be this process's own, and outside the critical
+    // start-up: whatever goes wrong here only leaves their cards pending.
+    try {
+      const { endInterruptedUploads } = await import(
+        './services/interruptedUploads'
+      );
+      await endInterruptedUploads();
+    } catch (error) {
+      logger.error('Interrupted uploads not ended:', error as Error);
+    }
+
     // Start HTTP server
     server.listen(config.PORT, config.HOST, () => {
       logger.info(`🚀 Server running on http://${config.HOST}:${config.PORT}`);

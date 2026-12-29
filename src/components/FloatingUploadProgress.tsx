@@ -16,6 +16,7 @@ import { Progress } from '@/components/ui/progress';
 import { Button } from '@/components/ui/button';
 import { useUpload } from '@/contexts/useUpload';
 import { useLanguage } from '@/contexts/useLanguage';
+import { uploadOperationText } from '@/lib/uploadUtils';
 
 const FloatingUploadProgress: React.FC = () => {
   const { activeSession, sessions, cancelUpload, clearSession } = useUpload();
@@ -97,13 +98,7 @@ const FloatingUploadProgress: React.FC = () => {
   // can translate anything. Parts are joined with ", " because the video
   // summary omits its zero counts; the filename is appended untranslated.
   const operationText = useMemo(
-    () =>
-      (displaySession?.currentOperation ?? [])
-        .map(op => {
-          const text = op.key ? t(op.key, op.params) : (op.text ?? '');
-          return op.file ? `${text} — ${op.file}` : text;
-        })
-        .join(', '),
+    () => uploadOperationText(displaySession?.currentOperation ?? [], t),
     [displaySession?.currentOperation, t]
   );
 

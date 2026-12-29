@@ -35,6 +35,42 @@ export interface FrameChannelMeta {
 }
 
 /**
+ * The frame whose picture channel `channel` shows on `frameIndex`: the frame
+ * itself, or on a gap of a sparse channel the one that stands in for it.
+ */
+export function standInFrame(
+  channel: Pick<FrameChannelMeta, 'sparseFill'> | undefined,
+  frameIndex: number
+): number {
+  const anchor: unknown = channel?.sparseFill?.[String(frameIndex)];
+  // `Number.isInteger`, not a coercion: a corrupt `null` entry must not turn
+  // into a redirect to frame 0.
+  return typeof anchor === 'number' && Number.isInteger(anchor) && anchor >= 0
+    ? anchor
+    : frameIndex;
+}
+
+/**
+ * Every gap of every sparse channel, with the frame whose picture it shows:
+ * `[gap, from]`. That frame may belong to no image any more: deleting it takes
+ * its row, never its picture while a gap still shows it
+ * (`imageService.deleteImageFiles`, the storage GC).
+ */
+export function sparseGaps(channels: unknown): [gap: number, from: number][] {
+  return (
+    Array.isArray(channels) ? (channels as (FrameChannelMeta | null)[]) : []
+  ).flatMap(channel =>
+    Object.keys(channel?.sparseFill ?? {})
+      .map(Number)
+      .map((gap): [number, number] => [
+        gap,
+        standInFrame(channel ?? undefined, gap),
+      ])
+      .filter(([gap, from]) => from !== gap)
+  );
+}
+
+/**
  * Storage key of one channel's image for one video frame, following a sparse
  * channel to the frame that stands in for a gap.
  *
@@ -59,17 +95,28 @@ export function frameChannelPath(
   }
   // The directory number IS the frame index (`frames/<NNNN>/`), which is also
   // what `sparseFill` is keyed by.
-  const digits = match[2] ?? '';
-  const anchor = channel.sparseFill?.[String(Number(digits))];
-  // `Number.isInteger`, not a coercion: a corrupt `null` entry must not turn
-  // into a redirect to frame 0.
-  const index =
-    typeof anchor === 'number' && Number.isInteger(anchor) && anchor >= 0
-      ? anchor
-      : Number(digits);
-  const padded = String(index).padStart(digits.length, '0');
+  const index = standInFrame(channel, Number(match[2]));
+  const padded = String(index).padStart(4, '0');
   return framePath.replace(
     framePattern,
     `$1${padded}$3${channel.name}$5`
   );
+}
+
+/**
+ * Storage key of the picture to read for `framePath`: channel `channel` when
+ * one is named, else the frame's own. Like `resolveChannelPath`, and on a gap
+ * of a sparse channel the picture that stands in for it (`frameChannelPath`).
+ */
+export function framePicturePath(
+  framePath: string,
+  channel: string | null | undefined,
+  channels: unknown
+): string {
+  const named = resolveChannelPath(framePath, channel);
+  const name = channel || named.replace(/^.*\//, '').replace(/\.[^.]*$/, '');
+  const meta = Array.isArray(channels)
+    ? (channels as (FrameChannelMeta | null)[]).find(c => c?.name === name)
+    : undefined;
+  return (meta && frameChannelPath(named, meta)) || named;
 }

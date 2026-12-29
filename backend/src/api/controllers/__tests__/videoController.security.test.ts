@@ -56,13 +56,16 @@ vi.mock('fs/promises', () => ({
   rm: vi.fn(),
 }));
 
-vi.mock('../../../db/prismaClient', () => ({
-  prisma: {
+vi.mock('../../../db/prismaClient', () => {
+  const prisma = {
     image: { findUnique: prismaImageFindUnique, update: prismaImageUpdate },
     user: { findUnique: prismaUserFindUnique },
     project: { findFirst: prismaProjectFindFirst },
-  },
-}));
+    $queryRaw: async () => [],
+    $transaction: (work: (tx: unknown) => unknown) => work(prisma),
+  };
+  return { prisma };
+});
 
 vi.mock('../../../utils/config', () => ({
   config: { UPLOAD_DIR: '/tmp/test-uploads' },
@@ -258,8 +261,25 @@ describe('VideoController security regressions (round-2 GAP-2 + GAP-3)', () => {
       expect(prismaImageUpdate).not.toHaveBeenCalled();
     });
 
-    it('accepts a single source channel + persists', async () => {
+    it('rejects a channel listed twice', async () => {
       prismaImageFindUnique.mockResolvedValue(VALID_CONTAINER_ROW);
+      const res = await request(buildApp())
+        .patch('/images/video-1/channels')
+        .send({
+          channels: [
+            { name: 'IRM', type: 'irm', isSegmentationSource: true },
+            { name: 'IRM', type: 'irm', isSegmentationSource: false },
+          ],
+        });
+      expect(res.status).toBe(400);
+      expect(prismaImageUpdate).not.toHaveBeenCalled();
+    });
+
+    it('accepts a single source channel + persists', async () => {
+      prismaImageFindUnique.mockResolvedValue({
+        ...VALID_CONTAINER_ROW,
+        channels: [...VALID_CONTAINER_ROW.channels, { name: 'GFP' }],
+      });
       prismaImageUpdate.mockResolvedValue({});
 
       const res = await request(buildApp())
@@ -363,6 +383,31 @@ describe('VideoController security regressions (round-2 GAP-2 + GAP-3)', () => {
       });
     });
 
+    it('records where a channel sits in the file before the client reorders the list', async () => {
+      storedContainer([
+        { name: 'IRM', type: 'irm', isSegmentationSource: true },
+        { name: 'TIRF_488', type: 'fluorescent', isSegmentationSource: false },
+      ]);
+      const res = await request(buildApp())
+        .patch('/images/video-1/channels')
+        .send({
+          channels: [
+            {
+              name: 'TIRF_488',
+              type: 'fluorescent',
+              isSegmentationSource: false,
+              sourceIndex: 0,
+            },
+            { name: 'IRM', type: 'irm', isSegmentationSource: true },
+          ],
+        });
+      expect(res.status).toBe(200);
+      expect(persisted().map(c => [c.name, c.sourceIndex])).toEqual([
+        ['TIRF_488', 1],
+        ['IRM', 0],
+      ]);
+    });
+
     it('refuses an explicit attempt to clear them', async () => {
       // Not hypothetical malice: a stale client cache round-tripping an old
       // copy of the row looks exactly like this.
@@ -442,32 +487,11 @@ describe('VideoController security regressions (round-2 GAP-2 + GAP-3)', () => {
       expect(sparse.isSegmentationSource).toBe(false);
     });
 
-    it('passes a genuinely new channel through untouched', async () => {
-      storedContainer();
-
-      const res = await request(buildApp())
-        .patch('/images/video-1/channels')
-        .send({
-          channels: [
-            ...NARROW_BODY,
-            { name: 'GFP', type: 'fluorescent', isSegmentationSource: false },
-          ],
-        });
-
-      expect(res.status).toBe(200);
-      expect(persisted()[2]).toEqual({
-        name: 'GFP',
-        type: 'fluorescent',
-        isSegmentationSource: false,
-      });
-    });
-
-    it('strips the forged keys off a channel the stored row has never heard of', async () => {
-      // The assert direction has to hold for a name that is NOT in the stored
-      // row too, or the hole is trivial to walk through: invent a channel (or
-      // rename an existing one, which misses the lookup the same way), claim
-      // `staticSource`, and `collapseStaticChannelFrames` will drop 298 frames
-      // of real acquisition from the queue on that claim alone.
+    it('takes no channel the stored row has never heard of, whatever it claims', async () => {
+      // Channels are added by add-channel, which writes their pictures too. A
+      // name out of nowhere (or a renamed channel, which misses the lookup the
+      // same way) has none, and claiming `staticSource` with it would make
+      // `collapseStaticChannelFrames` drop 298 frames of real acquisition.
       storedContainer();
 
       const res = await request(buildApp())
@@ -480,22 +504,39 @@ describe('VideoController security regressions (round-2 GAP-2 + GAP-3)', () => {
               type: 'irm',
               isSegmentationSource: false,
               staticSource: true,
-              staticShifts: { f0: [0, 0] },
-              sparseSource: true,
-              sparseFill: { '1': 0 },
-              frameIds: ['forged'],
-              pngBacked: true,
-              proxyRangeMax: 1,
             },
           ],
         });
 
-      expect(res.status).toBe(200);
-      expect(persisted()[2]).toEqual({
-        name: 'IRM_2',
-        type: 'irm',
-        isSegmentationSource: false,
-      });
+      expect(res.status).toBe(409);
+      expect(res.body.error).toMatch(/reload/);
+      expect(prismaImageUpdate).not.toHaveBeenCalled();
+    });
+
+    it('takes no list without a channel the stored row has', async () => {
+      // A page opened before the channel was added, renaming another one.
+      storedContainer();
+
+      const res = await request(buildApp())
+        .patch('/images/video-1/channels')
+        .send({ channels: [NARROW_BODY[0]] });
+
+      expect(res.status).toBe(409);
+      expect(prismaImageUpdate).not.toHaveBeenCalled();
+    });
+
+    it('does not write over a list that changed under the request', async () => {
+      storedContainer();
+      prismaImageFindUnique
+        .mockResolvedValueOnce({ ...VALID_CONTAINER_ROW, channels: STORED })
+        .mockResolvedValue({ channels: [STORED[0]] });
+
+      const res = await request(buildApp())
+        .patch('/images/video-1/channels')
+        .send({ channels: NARROW_BODY });
+
+      expect(res.status).toBe(409);
+      expect(prismaImageUpdate).not.toHaveBeenCalled();
     });
   });
 

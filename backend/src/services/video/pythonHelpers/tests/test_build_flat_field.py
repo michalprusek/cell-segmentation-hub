@@ -234,6 +234,54 @@ def test_tiff_reference_builds_the_true_profile_for_every_position(tmp_path):
     assert corner / centre < 0.8
 
 
+def test_dense_positions_do_not_darken_the_corners_of_the_others(tmp_path):
+    """A well of the 260619 plate (2026-12-29): three dense fields of five put
+    the level 16 counts over the camera's offset, and the correction lowered
+    the dim corner of the two dark ones from 111 to 107."""
+    f = true_f()
+    y, x = np.mgrid[0:H, 0:W]
+    patches = 60 + 40 * np.sin(x / 23.0) * np.cos(y / 17.0)  # does not follow F
+    dark = [make_container(tmp_path, f"dark{i}", {"TIRF_488": f}, frames=1, seed=i)
+            for i in range(2)]
+    dense = [make_container(tmp_path, f"dense{i}", {"TIRF_488": f + patches / 6.0},
+                            frames=1, seed=9 + i) for i in range(3)]
+    corner = np.s_[-H // 8:, -W // 8:]
+    raw = [_png(c, 0)[corner].astype(float).mean() for c in dark]
+    ref = write_tiff_reference(tmp_path / "upload.tmp", f)
+    [out] = build(dense + dark, [{"name": "TIRF_488"}],
+                  [{"path": str(ref), "name": "InSol 488.tif"}])["channels"]
+    assert out["applied"] is True, out
+    assert ff.profile_from_json(sidecar(dark[0])["channels"]["TIRF_488"]).level < D + 6.0
+    for c, before in zip(dark, raw):
+        assert _png(c, 0)[corner].astype(float).mean() > before
+
+
+def test_no_position_is_missed_when_the_offset_is_read():
+    """Frames of two positions, spread over both as one list, all fell on the
+    gaps of the second when the channel was exposed every other frame; of 65
+    positions of one frame, one was never read."""
+    two = [[f"{p}{t}" for t in range(252)] for p in "ab"]
+    order = bff._offset_order(two)
+    assert sorted(order) == sorted(two[0] + two[1])
+    assert [f[0] for f in order[:6]] == list("ababab")
+    exposed = [f for f in order if int(f[1:]) % 2 == 0][:bff.MAX_OFFSET_PLANES]
+    assert min(sum(f[0] == p for f in exposed) for p in "ab") >= 16
+    many = [[(p, 0)] for p in range(65)]
+    assert bff._offset_order(many) == [(p, 0) for p in range(65)]
+
+
+def test_the_offset_is_read_in_the_last_of_many_positions(tmp_path):
+    f = true_f()
+    y, x = np.mgrid[0:H, 0:W]
+    layer = f + (60 + 40 * np.sin(x / 23.0) * np.cos(y / 17.0)) / 6.0
+    dense = [make_container(tmp_path, f"dense{i:02d}", {"TIRF_488": layer}, frames=1, seed=i)
+             for i in range(bff.MAX_OFFSET_PLANES)]
+    dark = make_container(tmp_path, "dark", {"TIRF_488": f}, frames=1, seed=99)
+    level, planes, *_ = bff.movie_offset(dense + [dark], "TIRF_488", "uint16", "uint16")
+    assert planes == len(dense) + 1
+    assert level < D + 6.0
+
+
 def test_a_corner_microtubule_reads_like_a_centre_one_after_correction(tmp_path):
     """The point of the whole thing, on the profile the CLI wrote."""
     f = true_f()
@@ -271,10 +319,11 @@ def _mt(y: int, x0: int, x1: int) -> np.ndarray:
 MT_CORNER, MT_CENTRE = _mt(76, 72, 102), _mt(H // 2, 40, 80)
 
 
-def lit_container(root: Path, shift=SHIFT, frames: int = 6) -> Path:
+def lit_container(root: Path, shift=SHIFT, frames: int = 6, drift=None) -> Path:
     """TIRF_488 under ``true_f`` with two equally bright microtubules, shifted
-    by ``shift`` like a registered frame, beside an IRM channel. The last TIRF
-    frame was never acquired (a constant plane)."""
+    by ``shift`` like a registered frame, beside an IRM channel; ``drift`` is
+    the part of ``shift`` that corrected the stage. The last TIRF frame was
+    never acquired (a constant plane)."""
     from channel_registration import shift_frame, write_registration_sidecar
 
     dy, dx = shift
@@ -292,6 +341,9 @@ def lit_container(root: Path, shift=SHIFT, frames: int = 6) -> Path:
     if shift != (0, 0):
         write_registration_sidecar(c, ["IRM", "TIRF_488"],
                                    {t: [[0, 0], list(shift)] for t in range(frames)})
+    if drift:
+        (c / "drift.json").write_text(json.dumps(
+            {"applied": {str(t): list(drift) for t in range(frames)}}))
     return c
 
 
@@ -320,9 +372,10 @@ def _over_background(img: np.ndarray, mt: np.ndarray) -> float:
     return float(img[mt].mean() - np.median(img[ring & ~(MT_CORNER | MT_CENTRE)]))
 
 
-@pytest.mark.parametrize("shift", [(0, 0), SHIFT])
-def test_the_stored_frames_become_the_picture_an_even_light_gives(tmp_path, shift):
-    c = lit_container(tmp_path, shift)
+@pytest.mark.parametrize("shift,drift", [((0, 0), None), (SHIFT, None), (SHIFT, SHIFT)],
+                         ids=["not moved", "registered", "drift"])
+def test_the_stored_frames_become_the_picture_an_even_light_gives(tmp_path, shift, drift):
+    c = lit_container(tmp_path, shift, drift=drift)
     ref = write_tiff_reference(tmp_path / "r.tif", true_f())
     before, irm = [_png(c, t) for t in range(6)], _digests(c, "IRM")
     report = build([c], [{"name": "TIRF_488"}], [{"path": str(ref), "name": "InSol 488.tif"}])
@@ -512,6 +565,46 @@ def test_matching(channel, refs, expect):
     assert ref is not None and ref.label == expect
 
 
+@pytest.mark.parametrize("channel,video_name,ref_name,expect", [
+    # A stack saved by Fiji says nothing of its light; its file name does.
+    ({}, "film_488_long.tif", "InSol 488.tif", None),
+    ({}, "film_561.tif", "InSol 488.tif", "otherLine"),
+    ({}, "film_488nm.tif", "InSol 488.tif", None),
+    # A time, a power, a dilution, a sample code.
+    ({}, "film_488ms.tif", "InSol 488.tif", "noReference"),
+    ({}, "film 488 mW.tif", "InSol 488.tif", "noReference"),
+    ({}, "film_488x.tif", "InSol 488.tif", "noReference"),
+    ({}, "film_488B.tif", "InSol 488.tif", "noReference"),
+    ({}, "film.tif", "InSol 488.tif", "noReference"),
+    ({}, None, "InSol 488.tif", "noReference"),
+    # What the movie records is not overruled by a file name.
+    ({"displayName": "TIRF 561"}, "film_488.tif", "InSol 488.tif", "otherLine"),
+    ({"wavelengthNm": 525}, "film_488.tif", "InSol 488.tif", "noReference"),
+    # Neither side knew a line: still the one reference of the one channel.
+    ({}, "film_488.tif", "InSol.tif", None),
+])
+def test_the_file_name_of_a_movie_with_one_channel_gives_its_line(
+        tmp_path, channel, video_name, ref_name, expect):
+    f = true_f()
+    c = make_container(tmp_path, "c", {"Channel_1": f})
+    ref = write_tiff_reference(tmp_path / "upload.tmp", f)
+    report = bff.build([c], [{"name": "Channel_1", **channel}],
+                       [{"path": str(ref), "name": ref_name}], raw_movie(tmp_path),
+                       video_name=video_name)
+    [out] = report["channels"]
+    assert (out["applied"], out.get("reason") or None) == (expect is None, expect), out
+
+
+def test_the_file_name_says_nothing_about_one_of_two_channels(tmp_path):
+    f = true_f()
+    c = make_container(tmp_path, "c", {"Channel_1": f, "Channel_2": f})
+    ref = write_tiff_reference(tmp_path / "upload.tmp", f)
+    report = bff.build([c], [{"name": "Channel_1"}, {"name": "Channel_2"}],
+                       [{"path": str(ref), "name": "InSol 488.tif"}], raw_movie(tmp_path),
+                       video_name="film_488.tif")
+    assert [o["reason"] for o in report["channels"]] == ["noReference"] * 2
+
+
 def test_two_references_for_one_line_are_ambiguous_not_guessed():
     refs = [_ref("488 InSol", file="a.nd2"), _ref("488 InSol", file="b.nd2")]
     ref, reason, message = bff.match_reference({"name": "TIRF_488"}, refs, 1)
@@ -622,6 +715,14 @@ def test_of_several_of_the_line_the_same_channel_in_the_same_configuration_is_ta
     unrecorded = [_ref("TIRF 488", excitation=488.0), _ref("New", excitation=488.0)]
     ref, reason, _ = bff.match_reference(_ch("New", 488.0, "laser", "TIRF 488 AD"),
                                          unrecorded, 1)
+    assert ref is None and reason == "ambiguous"
+    # Nor is a place in the file: of two channels of one name and configuration,
+    # which the extractor numbers, neither is the movie's first.
+    twins = [_ref("TIRF 488", excitation=488.0, config="TIRF 488") for _ in range(2)]
+    for i, twin in enumerate(twins, start=1):
+        twin.name = f"TIRF_488_{i}"
+    first = {**_ch("TIRF 488", 488.0, "laser", "TIRF 488"), "name": "TIRF_488_1"}
+    ref, reason, _ = bff.match_reference(first, twins, 2)
     assert ref is None and reason == "ambiguous"
     # ``Channel_1`` is where a channel sits, not what it is: no tie-break.
     placeholders = [_ref("Channel 1", excitation=488.0, config="TIRF 488"),
@@ -1536,7 +1637,7 @@ STEPS = {
 }
 
 
-@pytest.mark.parametrize("offset,recorded", [(3.0, True), (109.0, False)])
+@pytest.mark.parametrize("offset,recorded", [(3.0, True), (20.0, False), (109.0, False)])
 @pytest.mark.parametrize("registration,drift,lost", STEPS.values(), ids=STEPS)
 def test_a_black_edge_no_shift_left_is_measured_if_the_camera_can_read_0(
         tmp_path, monkeypatch, registration, drift, lost, offset, recorded):

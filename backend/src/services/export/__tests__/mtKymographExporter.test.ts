@@ -573,7 +573,9 @@ describe('exportMicrotubuleKymographs fan-out', () => {
       )
     );
 
-    await exportMicrotubuleKymographs('proj', outDir, OPTS);
+    expect(await exportMicrotubuleKymographs('proj', outDir, OPTS)).toEqual({
+      warnings: ['Kymographs that could not be made: A (1)'],
+    });
 
     type ExcelJsDefault = typeof import('exceljs');
     const ExcelJS = (
@@ -621,9 +623,11 @@ describe('exportMicrotubuleKymographs fan-out', () => {
     });
     const progress: Array<[number, number]> = [];
 
-    await exportMicrotubuleKymographs('proj', outDir, OPTS, null, (d, t) =>
-      progress.push([d, t])
-    );
+    expect(
+      await exportMicrotubuleKymographs('proj', outDir, OPTS, null, (d, t) =>
+        progress.push([d, t])
+      )
+    ).toEqual({ warnings: ['Kymographs that could not be made: A (2)'] });
 
     type ExcelJsDefault = typeof import('exceljs');
     const ExcelJS = (
@@ -703,9 +707,11 @@ describe('exportMicrotubuleKymographs fan-out', () => {
     });
     const progress: Array<[number, number]> = [];
 
-    await exportMicrotubuleKymographs('proj', outDir, OPTS, null, (d, t) =>
-      progress.push([d, t])
-    );
+    expect(
+      await exportMicrotubuleKymographs('proj', outDir, OPTS, null, (d, t) =>
+        progress.push([d, t])
+      )
+    ).toEqual({ warnings: ['Kymographs that could not be made: A (2)'] });
 
     // vidA contributed no ML calls...
     expect(dispatchedInputs().map(i => i.polylineId)).toEqual(['q1']);
@@ -715,6 +721,66 @@ describe('exportMicrotubuleKymographs fan-out', () => {
       [2, 3],
       [3, 3],
     ]);
+  });
+
+  it('tells the user what is missing: a line per reason, three videos at most', async () => {
+    const video = (name: string, channels: FakeContainer['channels']) => ({
+      id: `vid${name}`,
+      name,
+      channels,
+      frameCount: 2,
+      polylineIds: ['p1', 'p2'],
+    });
+    const g = [{ name: 'g', type: 'fluorescent' }];
+    mockDb([...'ABCDE'].map(n => video(n, g)).concat(video('F', []), video('G', g)));
+    mockBatch.mockImplementation(async (inputs: FakeInput[]) =>
+      inputs.map(i =>
+        i.videoContainerId === 'vidG'
+          ? { result: { ...(kymoResult(0, 1) as object), velocityError: 'boom' } }
+          : { error: new Error('no') }
+      )
+    );
+    expect(await exportMicrotubuleKymographs('proj', outDir, OPTS)).toEqual({
+      warnings: [
+        'Videos without a channel to sample: F',
+        'Kymographs that could not be made: A (2), B (2), C (2) and 2 more',
+        'Kymographs whose velocities could not be measured: G (2)',
+      ],
+    });
+    // Of a video nobody selected there is nothing to say.
+    expect(
+      await exportMicrotubuleKymographs('proj', outDir, OPTS, ['vidA-f0'])
+    ).toEqual({ warnings: ['Kymographs that could not be made: A (2)'] });
+    expect(
+      await exportMicrotubuleKymographs('proj', outDir, {
+        ...OPTS,
+        mode: 'profiles',
+      }, ['vidA-f0'])
+    ).toEqual({ warnings: ['Intensity profiles that could not be made: A (2)'] });
+  });
+
+  it('says that it failed as a whole, and nothing when all went well', async () => {
+    mockDb([
+      {
+        id: 'vidA',
+        name: 'A',
+        channels: [{ name: 'g', type: 'fluorescent' }],
+        frameCount: 2,
+        polylineIds: ['p1'],
+      },
+    ]);
+    mockBatch.mockImplementation(async (inputs: FakeInput[]) =>
+      inputs.map(() => ({ result: kymoResult(1, 1) }))
+    );
+    expect(await exportMicrotubuleKymographs('proj', outDir, OPTS)).toEqual({
+      warnings: [],
+    });
+    mockFindMany.mockRejectedValue(new Error('db gone'));
+    expect(await exportMicrotubuleKymographs('proj', outDir, OPTS)).toEqual({
+      warnings: [
+        'The kymograph export could not be completed; the rest of the export is unaffected.',
+      ],
+    });
   });
 
   it('keeps the CSV in profiles mode and bounds a batch by rendered images', async () => {
@@ -1363,7 +1429,12 @@ describe('exportMicrotubuleKymographs fan-out', () => {
         Array.from({ length: 301 }, (_, i) => `T${i + 1}`)
       );
 
-      await exportMicrotubuleKymographs('proj', outDir, OPTS);
+      expect(await exportMicrotubuleKymographs('proj', outDir, OPTS)).toEqual({
+        warnings: [
+          'Saved kymograph trajectories missing from the export: A (1)',
+          'Only the first 300 microtubules of a video are exported: A (301)',
+        ],
+      });
 
       expect(said().filter(m => m.includes('capping kymograph export at 300'))).toEqual([
         'Container A: 301 tracked microtubules, capping kymograph export at 300 (1 saved set(s) not exported)',
@@ -1444,9 +1515,16 @@ describe('exportMicrotubuleKymographs fan-out', () => {
       );
       const progress: Array<[number, number]> = [];
 
-      await exportMicrotubuleKymographs('proj', outDir, OPTS, null, (d, t) =>
-        progress.push([d, t])
-      );
+      expect(
+        await exportMicrotubuleKymographs('proj', outDir, OPTS, null, (d, t) =>
+          progress.push([d, t])
+        )
+      ).toEqual({
+        warnings: [
+          'Kymographs that could not be made: A (4)',
+          'Saved kymograph trajectories missing from the export: A (2)',
+        ],
+      });
 
       // t1 and t3: t0 is gone but held no set, t2 held one but failed for
       // another reason.
@@ -1532,7 +1610,11 @@ describe('exportMicrotubuleKymographs fan-out', () => {
       // The sets cannot be read: one warning, and the untracked export runs.
       vi.clearAllMocks();
       mockReconciled.mockRejectedValueOnce(new Error('db gone'));
-      await exportMicrotubuleKymographs('proj', outDir, OPTS);
+      expect(await exportMicrotubuleKymographs('proj', outDir, OPTS)).toEqual({
+        warnings: [
+          'Videos whose saved kymograph trajectories could not be read: A',
+        ],
+      });
       expect(said().filter(m => m.includes('Container A') && m.includes('db gone'))).toHaveLength(1);
       expect(dispatchedInputs().map(i => i.polylineId)).toEqual(['p1']);
     });

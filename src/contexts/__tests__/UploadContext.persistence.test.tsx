@@ -6,6 +6,8 @@ import {
   UPLOAD_SESSIONS_STORAGE_KEY,
 } from '@/contexts/UploadContext';
 import { useUpload } from '@/contexts/useUpload';
+import apiClient from '@/lib/api';
+import { authEventEmitter } from '@/lib/authEvents';
 
 vi.mock('@/lib/api', () => ({
   default: {
@@ -13,10 +15,6 @@ vi.mock('@/lib/api', () => ({
     uploadImagesChunked: vi.fn(),
     uploadVideo: vi.fn(),
   },
-}));
-
-vi.mock('@/lib/authEvents', () => ({
-  authEventEmitter: { emit: vi.fn(), on: vi.fn(), off: vi.fn() },
 }));
 
 vi.mock('@/lib/tokenRefresh', () => ({
@@ -83,6 +81,59 @@ describe('UploadContext — persistence across page refresh', () => {
       configurable: true,
     });
     vi.clearAllMocks();
+  });
+
+  it('forgets them when the person signs out, here and in the storage', () => {
+    window.localStorage.setItem(
+      UPLOAD_SESSIONS_STORAGE_KEY,
+      JSON.stringify({
+        upload_1: {
+          id: 'upload_1',
+          projectId: 'proj_a',
+          status: 'failed',
+          currentOperation: [
+            { key: 'images.upload.op.failed', file: 'patient.nd2' },
+          ],
+          startedAt: Date.now() - 60_000,
+        },
+      })
+    );
+    const { result, unmount } = renderHook(() => useUpload(), { wrapper });
+    expect(Object.keys(result.current.sessions)).toEqual(['upload_1']);
+
+    act(() => authEventEmitter.emit({ type: 'signed_out' }));
+
+    expect(result.current.sessions).toEqual({});
+    expect(backing.get(UPLOAD_SESSIONS_STORAGE_KEY)).toBe('{}');
+    unmount();
+  });
+
+  it('forgets one still running at the sign-out as soon as it ends', async () => {
+    let finish!: (uploaded: unknown[]) => void;
+    vi.mocked(apiClient.uploadImages).mockReturnValueOnce(
+      new Promise(resolve => {
+        finish = resolve as typeof finish;
+      })
+    );
+    const { result, unmount } = renderHook(() => useUpload(), { wrapper });
+    act(() => {
+      result.current.startUpload('proj_a', [new File(['x'], 'patient.png')]);
+    });
+
+    act(() => authEventEmitter.emit({ type: 'signed_out' }));
+    // Still on its way: the card is how to stop it.
+    expect(Object.keys(result.current.sessions)).toHaveLength(1);
+    const midway = backing.get(UPLOAD_SESSIONS_STORAGE_KEY)!;
+
+    await act(async () => finish([{ id: 'i1' }]));
+    expect(result.current.sessions).toEqual({});
+    expect(backing.get(UPLOAD_SESSIONS_STORAGE_KEY)).toBe('{}');
+    unmount();
+
+    // The page closed meanwhile instead: the next one does not bring it back.
+    backing.set(UPLOAD_SESSIONS_STORAGE_KEY, midway);
+    const next = renderHook(() => useUpload(), { wrapper });
+    expect(next.result.current.sessions).toEqual({});
   });
 
   it('restores persisted sessions on mount', () => {

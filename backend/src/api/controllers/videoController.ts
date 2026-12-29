@@ -16,6 +16,7 @@
 
 import * as fs from 'fs/promises';
 import * as path from 'path';
+import { isDeepStrictEqual } from 'util';
 import { Request, Response } from 'express';
 import { prisma } from '../../db/prismaClient';
 import {
@@ -37,8 +38,13 @@ import { ApiError } from '../../middleware/error';
 import type { VideoUploadProgressEvent } from '../../services/videoUploadService';
 import { removeChannelFromFrames } from '../../services/removeChannelService';
 import { addChannelToFrames } from '../../services/addChannelService';
+import { lockChannels, writeChannels } from '../../services/channelList';
+import { framePictures } from '../../services/framePictures';
 import { isVideoFilename } from '../../services/video/videoExtractor';
-import { isSafeChannelName } from '../../services/video/types';
+import {
+  isSafeChannelName,
+  pinSourceIndices,
+} from '../../services/video/types';
 import { WebSocketService } from '../../services/websocketService';
 import { WebSocketEvent } from '../../types/websocket';
 
@@ -59,6 +65,7 @@ interface ChannelDTO {
   /** See `ChannelMeta` — written by add-channel / the extractor, never by a
    *  client. Listed in `SERVER_OWNED_CHANNEL_KEYS` and grafted back on update. */
   pngBacked?: boolean;
+  sourceIndex?: number;
   frameIds?: string[];
   staticSource?: boolean;
   staticShifts?: Record<string, [number, number]>;
@@ -70,7 +77,8 @@ interface ChannelDTO {
  *
  * Each records how the channel was BUILT — measured by the extractor
  * (`sparse*`, `proxyRangeMax`) or written by add-channel (`staticSource`,
- * `staticShifts`, `pngBacked`, `frameIds`) — so none can be reconstructed from
+ * `staticShifts`, `pngBacked`, `frameIds`) or the channel's place in the
+ * original file (`sourceIndex`) — so none can be reconstructed from
  * a request, and a caller built on a narrower type drops them without noticing.
  * Enumerating what the SERVER owns (rather than what the client may send) is
  * deliberate: a new ingest-owned field is protected by adding one line here,
@@ -78,6 +86,7 @@ interface ChannelDTO {
  */
 export const SERVER_OWNED_CHANNEL_KEYS = [
   'pngBacked',
+  'sourceIndex',
   'frameIds',
   'staticSource',
   'staticShifts',
@@ -86,6 +95,34 @@ export const SERVER_OWNED_CHANNEL_KEYS = [
   'sparseFillFrameIds',
   'proxyRangeMax',
 ] as const;
+
+/**
+ * The channels as the frame list sends them: a sparse gap names the frame it
+ * reads from only while that frame is still in the video. The editor asks for
+ * the pictures by that id; without one it asks for the gap's own, and the
+ * frame-data route finds the picture by its number.
+ */
+function withLiveStandIns(
+  channels: unknown,
+  frames: readonly { id: string }[]
+): unknown {
+  if (!Array.isArray(channels)) {
+    return channels;
+  }
+  const live = new Set(frames.map(f => f.id));
+  return (channels as (ChannelDTO | null)[]).map(c =>
+    c?.sparseFillFrameIds
+      ? {
+          ...c,
+          sparseFillFrameIds: Object.fromEntries(
+            Object.entries(c.sparseFillFrameIds).filter(([, from]) =>
+              live.has(from)
+            )
+          ),
+        }
+      : c
+  );
+}
 
 const SERVER_OWNED_CHANNEL_KEY_SET: ReadonlySet<string> = new Set(
   SERVER_OWNED_CHANNEL_KEYS
@@ -184,6 +221,9 @@ async function assertProjectAccess(
   }
   return userId;
 }
+
+const CHANNELS_HAVE_CHANGED =
+  'The channels of this video have changed; reload the page';
 
 /** Common image row loader used by the video / frame controllers.
  *  Returns null on bad id / missing row after writing the response. */
@@ -746,8 +786,10 @@ export class VideoController {
         // ``originalPath`` is the full storage key relative to UPLOAD_DIR
         // (e.g. ``projects/<pid>/images/<cid>/original.nd2`` for a video
         // container, or ``<userId>/<projectId>/originals/...`` for a
-        // standalone upload). Joining directly preserves both shapes.
-        absPath = path.join(config.UPLOAD_DIR, image.originalPath);
+        // standalone upload). Joining directly preserves both shapes. A frame's
+        // is its own picture, or on a gap the one that stands in for it.
+        const pictureOf = await framePictures([image]);
+        absPath = path.join(config.UPLOAD_DIR, pictureOf(image));
       }
 
       // Defence in depth: ensure the resolved path is still under the
@@ -853,7 +895,11 @@ export class VideoController {
         orderBy: { frameIndex: 'asc' },
         select: { id: true, frameIndex: true, segmentationStatus: true },
       });
-      ResponseHelper.success(res, { ...container, frames });
+      ResponseHelper.success(res, {
+        ...container,
+        channels: withLiveStandIns(container.channels, frames),
+        frames,
+      });
     } catch (err) {
       logger.error(
         `Frame list fetch failed: ${(err as Error).message}`,
@@ -947,9 +993,27 @@ export class VideoController {
       const storedChannels = Array.isArray(image.channels)
         ? (image.channels as unknown as ChannelDTO[])
         : [];
+      // Pinned to the original file first: the body decides the ORDER, which
+      // does not move a channel within the file.
       const storedByName = new Map(
-        storedChannels.filter(c => c?.name).map(c => [c.name, c] as const)
+        pinSourceIndices(storedChannels.filter(c => c?.name)).map(
+          c => [c.name, c] as const
+        )
       );
+      // Other names than the row's come from a page opened before a channel was
+      // added or removed: written back, the added one would be lost, and the
+      // removed one would point at another channel's plane.
+      if (new Set(channels.map(c => c.name)).size !== channels.length) {
+        ResponseHelper.error(res, 'Each channel may be listed once', 400);
+        return;
+      }
+      if (
+        channels.length !== storedByName.size ||
+        channels.some(c => !storedByName.has(c.name))
+      ) {
+        ResponseHelper.error(res, CHANNELS_HAVE_CHANGED, 409);
+        return;
+      }
       // Set by the merge below when a channel carries a key this server will
       // not write. Collected rather than thrown so the answer is a 400 that
       // names the problem, instead of a key vanishing on its way to the DB.
@@ -957,12 +1021,9 @@ export class VideoController {
       const merged = channels.map(c => {
         // Drop the server-owned keys the body carried, then re-add exactly what
         // the stored row has — so a value the row does not have does not
-        // survive, whatever the body claimed. The strip runs for EVERY channel,
-        // including one whose name is not in the stored row: exempting those
-        // would leave the assert direction wide open, since a body can invent a
-        // channel (or rename an existing one) and `findStaticChannel` would then
-        // believe a `staticSource: true` nothing measured and drop 298 frames of
-        // real acquisition out of the segmentation queue.
+        // survive, whatever the body claimed. Otherwise `findStaticChannel`
+        // would believe a `staticSource: true` nothing measured and drop 298
+        // frames of real acquisition out of the segmentation queue.
         const out: Record<string, unknown> = {};
         for (const [k, v] of Object.entries(c)) {
           // The key check sits HERE, on the line that turns a caller's string
@@ -1006,10 +1067,19 @@ export class VideoController {
         return;
       }
 
-      await prisma.image.update({
-        where: { id: imageId },
-        data: { channels: merged as unknown as object },
+      // Only over the list this was merged with.
+      const written = await prisma.$transaction(async tx => {
+        const now = await lockChannels(tx, image.id);
+        if (!isDeepStrictEqual(now, storedChannels)) {
+          return false;
+        }
+        await writeChannels(tx, image.id, merged);
+        return true;
       });
+      if (!written) {
+        ResponseHelper.error(res, CHANNELS_HAVE_CHANGED, 409);
+        return;
+      }
 
       ResponseHelper.success(res, { imageId, channels: merged });
     } catch (err) {

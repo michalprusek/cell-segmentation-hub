@@ -168,9 +168,9 @@ describe('SegmentationService — channels to merge', () => {
   it('ignores the list for a model that reads one channel', async () => {
     // The controllers refuse this; the service must still not act on it.
     await run('neurite_soma', ['Channel_2', 'Channel_3']);
-    expect(findContainer).not.toHaveBeenCalled();
+    // Its own channel only, and frame 1 is a gap of it that shows frame 0.
     expect(getBuffer.mock.calls.map(call => call[0])).toEqual([
-      FRAME.originalPath,
+      'projects/p/images/video-1/frames/0000/Channel_1.png',
     ]);
     expect(parts('extra_channels')).toBe(0);
   });

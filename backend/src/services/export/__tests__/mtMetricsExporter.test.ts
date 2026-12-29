@@ -1535,45 +1535,41 @@ describe('computeMTMetrics — channels corrected for uneven illumination', () =
     ]);
   });
 
-  it.each([
-    [5, []],
-    // Five of six frames were taken out by the user; the sixth is lost.
-    [6, [expect.stringMatching(/movie\.nd2: 1 stored frame\(s\) of channel TIRF_640/)]],
-  ])(
-    'says when stored frames are gone, not when the user removed the channel from them (%i of 6)',
-    async (missing, extra) => {
-      correct('TIRF_488', 'TIRF_640');
-      const { skipped } = await run([], {
-        over: {
-          frameCount: 6,
-          channels: container.channels.map(c =>
-            c.name === 'TIRF_640' ? { ...c, frameIds: ['frame-0'] } : c
-          ),
-        },
-        answer: { missing_frames: { TIRF_488: 3, TIRF_640: missing } },
-      });
-      expect(skipped).toEqual([
-        expect.stringMatching(/movie\.nd2: 3 stored frame\(s\) of channel TIRF_488/),
-        ...extra,
-      ]);
-    }
-  );
+  it('measures the right channel of the file after the one before it was removed', async () => {
+    const { body } = await run(['TIRF_640'], {
+      over: {
+        channels: [
+          { name: 'TIRF_488', type: 'fluorescent', sourceIndex: 1 },
+          { name: 'TIRF_640', type: 'fluorescent', sourceIndex: 2 },
+        ],
+      },
+    });
+    expect(body.channel_names).toEqual(['TIRF_488', 'TIRF_640']);
+    expect(body.channel_indices).toEqual([1, 2]);
+  });
 
-  it('reports every unreadable file of an added channel, whatever its coverage', async () => {
-    // Added to one frame of six: the five it was never added to are not counted
-    // by the ML, so they excuse nothing.
-    const { skipped } = await run([], {
+  it('says when an exported frame a stored channel covers came back without a row', async () => {
+    correct('TIRF_488');
+    // Rows for the corrected channel, none for the added one.
+    const { skipped } = await run(['IRM', 'TIRF_640', 'TIRF_488']);
+    expect(skipped).toEqual([
+      expect.stringMatching(/movie\.nd2: .*added_561 .* on 1 of the exported frames/),
+    ]);
+  });
+
+  it('says nothing of frames that never had the channel, nor of ones the user deleted', async () => {
+    correct('TIRF_488');
+    const { skipped } = await run(['IRM', 'TIRF_640', 'TIRF_488'], {
       over: {
         frameCount: 6,
         channels: container.channels.map(c =>
-          c.pngBacked ? { ...c, frameIds: ['frame-0'] } : c
+          c.pngBacked ? { ...c, frameIds: ['another-frame'] } : c
         ),
       },
-      answer: { missing_frames: { added_561: 1 } },
+      // What the ML counts over the whole file: five frames deleted since.
+      answer: { missing_frames: { TIRF_488: 5 } },
     });
-    expect(skipped).toEqual([
-      expect.stringMatching(/movie\.nd2: 1 stored frame\(s\) of channel added_561/),
-    ]);
+    expect(skipped).toEqual([]);
   });
 
   it('gives a long movie time to read its stored frames, however few are exported', async () => {

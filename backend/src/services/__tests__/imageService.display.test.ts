@@ -330,6 +330,30 @@ describe('ImageService — getBrowserCompatibleImage video container', () => {
     expect(result.buffer).toBeDefined();
   });
 
+  it('on a gap of a sparse source channel serves the frame that stands in for it', async () => {
+    const service = makeService();
+    prismaMock.image.findFirst.mockResolvedValueOnce(
+      makeImage({ id: 'frame-7', parentVideoId: 'container-1', frameIndex: 7 })
+    );
+    prismaMock.image.findUnique.mockResolvedValueOnce(
+      makeImage({
+        id: 'container-1',
+        isVideoContainer: true,
+        channels: [
+          { name: 'GFP' },
+          { name: 'IRM', isSegmentationSource: true, sparseFill: { '7': 5 } },
+        ],
+      })
+    );
+    mockReadFile.mockResolvedValueOnce(Buffer.from('frame-png-data'));
+
+    await service.getBrowserCompatibleImage('frame-7', 'user-1');
+
+    expect(String(mockReadFile.mock.calls[0][0])).toMatch(
+      /container-1\/frames\/0005\/IRM\.png$/
+    );
+  });
+
   it('falls through to the original buffer when getVideoFrameForDisplay returns null', async () => {
     const service = makeService();
     prismaMock.image.findFirst.mockResolvedValueOnce(

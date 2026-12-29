@@ -298,6 +298,20 @@ function resetMockImpls(): void {
   });
 
   mockResolveImageDimensions.mockReturnValue({ width: 100, height: 100 });
+  vi.mocked(prisma.image.findMany).mockResolvedValue([]);
+}
+
+/** Frame 5 of a video whose IRM was recorded on frame 4 and not on 5: its own
+ *  file holds the constant fill the acquisition software wrote. */
+function gapFrame(): Record<string, unknown> {
+  vi.mocked(prisma.image.findMany).mockResolvedValueOnce([
+    { id: 'v1', channels: [{ name: 'IRM', sparseFill: { '5': 4 } }] },
+  ] as never);
+  return makeImage({
+    parentVideoId: 'v1',
+    frameIndex: 5,
+    originalPath: 'projects/p/images/v1/frames/0005/IRM.png',
+  });
 }
 
 /** Reset the MT-exporter mocks to a known clean default (avoids once-leakage). */
@@ -692,6 +706,13 @@ describe('ExportService — copyOriginalImagesWithProgress', () => {
     expect(vi.mocked(fs.copyFile)).not.toHaveBeenCalled();
   });
 
+  it('copies the picture a gap shows, not the fill in its own file', async () => {
+    await callCopy([gapFrame()]);
+    expect(String(vi.mocked(fs.copyFile).mock.calls[0][0])).toMatch(
+      /frames\/0004\/IRM\.png$/
+    );
+  });
+
   it('swallows a copyFile failure without throwing', async () => {
     vi.mocked(fs.copyFile).mockRejectedValueOnce(new Error('ENOENT'));
     await expect(callCopy([makeImage()])).resolves.toBeUndefined();
@@ -713,6 +734,20 @@ describe('ExportService — copyOriginalImagesWithProgress', () => {
 // ═══════════════════════════════════════════════════════════════════════════
 // generateMetrics — project-type dispatch
 // ═══════════════════════════════════════════════════════════════════════════
+
+describe('ExportService — generateNeuriteMetrics on a gap', () => {
+  it('gives the soma classifier the picture the gap shows', async () => {
+    vi.mocked(computeNeuriteMetrics).mockClear();
+    await (
+      new ExportService() as unknown as {
+        generateNeuriteMetrics(...args: unknown[]): Promise<void>;
+      }
+    ).generateNeuriteMetrics([gapFrame()], '/tmp/neurite', ['csv'], undefined);
+    expect(
+      vi.mocked(computeNeuriteMetrics).mock.calls[0][0][0].originalPath
+    ).toBe('projects/p/images/v1/frames/0004/IRM.png');
+  });
+});
 
 describe('ExportService — generateNeuriteMetrics without an options object', () => {
   it('runs and defaults the classifier ON when neuriteMetrics is absent', async () => {
@@ -1403,6 +1438,13 @@ describe('ExportService — generateVisualizations', () => {
   afterEach(() => {
     service.destroy();
     resetSingleton();
+  });
+
+  it('draws over the picture a gap shows', async () => {
+    await callGenerateViz(service, [gapFrame()]);
+    expect(mockVizGenerate.mock.calls[0][0]).toMatch(
+      /frames\/0004\/IRM\.png$/
+    );
   });
 
   it('skips an image with no segmentation', async () => {

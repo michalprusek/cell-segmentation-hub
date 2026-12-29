@@ -1769,7 +1769,8 @@ class ApiClient {
         const result = await this.uploadImages(
           projectId,
           validFiles,
-          onProgress
+          onProgress,
+          signal
         );
         return {
           success: [result],

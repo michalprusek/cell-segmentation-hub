@@ -153,13 +153,12 @@ describe('Segmentation Routes', () => {
     });
 
     it('should accept valid UUID imageId and proceed to controller', async () => {
-      // Controller will call getSegmentationResults — mock returns 404 (no results)
+      // The (mocked) service answers nothing: the image has no segmentation
       const response = await request(app)
         .get(`/api/segmentation/images/${validImageId}/results`)
-        .expect(404);
+        .expect(200);
 
-      // 404 means auth and validation passed, controller ran, service returned null
-      expect(response.body.success).toBe(false);
+      expect(response.body.success).toBe(true);
     });
 
     it('should pass auth middleware before reaching controller', async () => {

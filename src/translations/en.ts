@@ -3955,6 +3955,8 @@ export default {
     page: {
       loading: 'Loading microtubules…',
       loadFailed: "Could not load this video's microtubules.",
+      channelCoverage:
+        'This channel has no picture on some of the video’s frames, so there is no kymograph for it.',
       trackGone:
         'That microtubule is no longer in the video (it was re-tracked).',
       saved: 'Trajectories saved',

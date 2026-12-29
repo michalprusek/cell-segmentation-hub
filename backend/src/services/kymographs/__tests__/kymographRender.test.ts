@@ -1398,3 +1398,30 @@ describe('the kymograph store', () => {
     );
   });
 });
+
+describe('a channel without a picture on every frame', () => {
+  it('is refused even when an earlier answer is stored', async () => {
+    build.mockResolvedValue(
+      result({ rawPngBase64: 'RAW', rawRange: [101.25, 4000.5] })
+    );
+    await render({ channel: 'GFP', mode: 'image' });
+    const stored = build.mock.calls.length;
+
+    // The channel was then removed from frame 3.
+    const partial: KymoContainerRow = {
+      ...CONTAINER,
+      channels: [{ name: 'GFP', frameIds: ['i0', 'i1'] }, { name: 'IRM' }],
+    };
+    await expect(
+      renderKymographTrack(
+        {
+          container: partial,
+          trackId: 'T',
+          request: { channel: 'GFP', mode: 'image' },
+        },
+        OPTIONS
+      )
+    ).rejects.toMatchObject({ name: 'KymographChannelCoverageError' });
+    expect(build).toHaveBeenCalledTimes(stored);
+  });
+});

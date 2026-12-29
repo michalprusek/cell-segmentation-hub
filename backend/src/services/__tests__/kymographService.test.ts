@@ -84,6 +84,7 @@ import {
   buildKymographBatch,
   everyTrackHasTimeEdge,
   FLAT_FIELD_UNREADABLE,
+  KymographChannelCoverageError,
   kymographFlatFieldProfile,
   KymographTrackNotFoundError,
   loadKymographContainerContext,
@@ -894,6 +895,46 @@ describe('buildKymograph', () => {
         Record<string, unknown>
       >;
       expect(added.every(f => !('frame_shifts' in f))).toBe(true);
+    });
+
+    it('a row on a gap of a sparse channel samples the frame that stands in for it, with its shifts', async () => {
+      mockPrisma.image.findUnique.mockResolvedValue(
+        makeContainer({
+          projectId: 'proj-42',
+          channels: [
+            { name: 'IRM', type: 'irm' },
+            { name: 'TIRF_488', type: 'fluorescent', sparseFill: { '1': 0 } },
+          ],
+        })
+      );
+      await request('TIRF_488', false);
+      const frames = mockAxios.post.mock.calls[0][1].frames as Array<
+        Record<string, unknown>
+      >;
+      // Both rows are there; frame 1's own PNG is a constant fill.
+      expect(frames.map(f => f.frame)).toEqual([0, 1]);
+      expect(frames.map(f => f.image_path)).toEqual([
+        path.join(containerDir, 'frames', '0000', 'TIRF_488.png'),
+        path.join(containerDir, 'frames', '0000', 'TIRF_488.png'),
+      ]);
+      expect(frames[1].frame_shifts).toEqual(frames[0].frame_shifts);
+      expect(frames[1].frame_shifts).toEqual([[2, -3]]);
+    });
+
+    it('a channel only part of the video has gives no kymograph, not one with holes', async () => {
+      mockPrisma.image.findUnique.mockResolvedValue(
+        makeContainer({
+          projectId: 'proj-42',
+          channels: [
+            { name: 'IRM', type: 'irm' },
+            { name: 'added_561', pngBacked: true, frameIds: ['frame-0'] },
+          ],
+        })
+      );
+      await expect(request('added_561', false)).rejects.toThrow(
+        KymographChannelCoverageError
+      );
+      expect(mockAxios.post).not.toHaveBeenCalled();
     });
 
     // An ML older than the field refuses it (`extra='forbid'`) with a 422

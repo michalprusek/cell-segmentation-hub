@@ -26,6 +26,7 @@ import sharp from 'sharp';
 import { prisma } from '../db/prismaClient';
 import { config } from '../utils/config';
 import { logger } from '../utils/logger';
+import { standInFrame } from '../utils/channelPath';
 import {
   ChannelMeta,
   isSafeChannelName,
@@ -35,6 +36,7 @@ import { isMicrotubuleProject } from '../types/validation';
 import { detectVideoKind, extractVideoSafe } from './video/videoExtractor';
 import { alignChannelFrames, ChannelAlignJob } from './video/pythonExtractor';
 import { frameStorageKey } from './videoUploadService';
+import { lockChannels, writeChannels } from './channelList';
 import { isIrmChannel, resolveSegmentationSource } from './video/types';
 
 const MAX_DISPLAY_NAME_LEN = 128;
@@ -497,6 +499,33 @@ function frameChannelAbs(
  * plus the list of its channels. For a plain image (png/jpg) this is a single
  * grayscale frame; for a video/stack/ND2 it delegates to the shared extractor.
  */
+/**
+ * What the extractor found of a channel recorded every N-th frame, said of the
+ * frames it is added to: source frame `i` becomes `frames[i]`. Without it the
+ * frames in between would show the constant fill the source holds there.
+ */
+function sparseOn(
+  source: ChannelMeta,
+  frames: readonly { id: string; frameIndex: number }[]
+): Pick<ChannelMeta, 'sparseSource' | 'sparseFill' | 'sparseFillFrameIds'> {
+  if (source.sparseSource !== true || !source.sparseFill) {
+    return {};
+  }
+  const pairs = Object.entries(source.sparseFill).flatMap(([gap, from]) => {
+    const [to, shown] = [frames[Number(gap)], frames[from]];
+    return to && shown ? [[to, shown] as const] : [];
+  });
+  return {
+    sparseSource: true,
+    sparseFill: Object.fromEntries(
+      pairs.map(([to, shown]) => [String(to.frameIndex), shown.frameIndex])
+    ),
+    sparseFillFrameIds: Object.fromEntries(
+      pairs.map(([to, shown]) => [to.id, shown.id])
+    ),
+  };
+}
+
 async function extractSource(
   originalName: string,
   tempFilePath: string,
@@ -558,6 +587,15 @@ async function extractSource(
 }
 
 /**
+ * Names of the channels being added at this moment, by video. A name is the
+ * file name, and the video's list learns it only after the frames have been
+ * aligned, minutes later: two people adding "DAPI" at once would write the same
+ * files, and the later one would replace the other's entry. One process serves
+ * the app, so its memory is enough.
+ */
+const namesBeingAdded = new Map<string, Set<string>>();
+
+/**
  * Core entry point. Assumes the caller has already verified project access.
  * Always removes ``tempFilePath`` and the temp extraction dir before returning
  * (success or throw).
@@ -584,6 +622,8 @@ export async function addChannelToFrames(
   // extraction writes would follow it. Created before the try/finally so the
   // cleanup below can never run against a directory this call did not make.
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'add-channel-'));
+  /** This call's part of `namesBeingAdded`: per video, one name per channel. */
+  const reservedNames = new Map<string, string[]>();
 
   try {
     // 1. Project must be a microtubule project.
@@ -702,15 +742,39 @@ export async function addChannelToFrames(
     const addedChannelNames = new Set<string>();
     let framesWritten = 0;
 
+    // All names at once, with no wait since the lists were read.
+    for (const { id, channels } of containers) {
+      const taken = namesBeingAdded.get(id) ?? new Set<string>();
+      namesBeingAdded.set(id, taken);
+      const used = new Set([
+        ...(Array.isArray(channels)
+          ? (channels as unknown as ChannelMeta[]).map(c => c.name)
+          : []),
+        ...taken,
+      ]);
+      const names = source.channelMeta.map((_, ci) => {
+        const name = uniqueName(
+          source.channelMeta.length > 1
+            ? `${baseSlug}_${ci + 1}`.slice(0, 64)
+            : baseSlug,
+          used
+        );
+        used.add(name);
+        taken.add(name);
+        return name;
+      });
+      reservedNames.set(id, names);
+    }
+
     for (const [containerId, frames] of byContainer) {
       const container = containerById.get(containerId);
-      if (!container) {
+      const names = reservedNames.get(containerId);
+      if (!container || !names) {
         continue;
       }
       const existing: ChannelMeta[] = Array.isArray(container.channels)
         ? (container.channels as unknown as ChannelMeta[])
         : [];
-      const usedNames = new Set(existing.map(c => c.name));
       const segSourceName = resolveSegmentationSource(existing) ?? null;
       if (align && !segSourceName) {
         throw new Error(
@@ -737,11 +801,7 @@ export async function addChannelToFrames(
       let sourceClaimed = existing.some(c => c.isSegmentationSource);
       source.channelMeta.forEach((srcMeta, ci) => {
         const multi = source.channelMeta.length > 1;
-        const finalName = uniqueName(
-          multi ? `${baseSlug}_${ci + 1}`.slice(0, 64) : baseSlug,
-          usedNames
-        );
-        usedNames.add(finalName);
+        const finalName = names[ci];
         const displayName = (
           multi
             ? `${displayBase} (${srcMeta.displayName ?? srcMeta.name})`
@@ -786,6 +846,7 @@ export async function addChannelToFrames(
           // indistinguishable without comparing pixels.
           ...(source.frameCount === 1 ? { staticSource: true } : {}),
           ...(coverageIds ? { frameIds: coverageIds } : {}),
+          ...sparseOn(srcMeta, frames),
           wavelengthNm: srcMeta.wavelengthNm,
           displayColor:
             srcMeta.displayColor ??
@@ -825,7 +886,10 @@ export async function addChannelToFrames(
               reference: frameChannelAbs(
                 storageProjectId,
                 containerId,
-                target.frameIndex,
+                standInFrame(
+                  existing.find(c => c.name === segSourceName),
+                  target.frameIndex
+                ),
                 segSourceName
               ),
               out: outAbs,
@@ -916,21 +980,20 @@ export async function addChannelToFrames(
       }
     }
 
-    // 9. Append new channels to each container's channels JSON (transaction).
-    await prisma.$transaction(
-      [...newChannelsByContainer.entries()].map(([containerId, added]) => {
-        const container = containerById.get(containerId);
-        const existing: ChannelMeta[] = Array.isArray(container?.channels)
-          ? (container!.channels as unknown as ChannelMeta[])
-          : [];
-        return prisma.image.update({
-          where: { id: containerId },
-          data: {
-            channels: [...existing, ...added] as unknown as object,
-          },
-        });
-      })
-    );
+    // 9. Append new channels to each container's channels JSON (transaction),
+    //    as it is now: the user may have changed it while the frames aligned.
+    //    One order of videos, so that two of these cannot deadlock.
+    await prisma.$transaction(async tx => {
+      for (const containerId of [...newChannelsByContainer.keys()].sort()) {
+        const added = newChannelsByContainer.get(containerId) ?? [];
+        const now = await lockChannels(tx, containerId);
+        await writeChannels(tx, containerId, [
+          // One name is one set of files, and these were written last.
+          ...now.filter(c => !added.some(a => a.name === c.name)),
+          ...added,
+        ]);
+      }
+    });
 
     logger.info('Channel added to selected frames', 'AddChannelService', {
       projectId,
@@ -952,5 +1015,12 @@ export async function addChannelToFrames(
     await fs
       .rm(tempDir, { recursive: true, force: true })
       .catch(() => undefined);
+    for (const [id, names] of reservedNames) {
+      const taken = namesBeingAdded.get(id);
+      names.forEach(name => taken?.delete(name));
+      if (taken?.size === 0) {
+        namesBeingAdded.delete(id);
+      }
+    }
   }
 }

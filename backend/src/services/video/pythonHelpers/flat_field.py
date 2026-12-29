@@ -29,7 +29,7 @@ Prime BSI sCMOS, 1500 x 1500, NA 1.49; scripts and numbers in the notes vault,
   Single-file estimates from TIRF were no better than no correction at all.
 * A signal-rich reference works: the solution image has 100-3000 ADU above the
   offset, its shape matches TIRF's (correlation 0.95-0.97) and it is stable
-  across sessions (1.3 %).
+  across sessions (three, offset subtracted: CV of the ratio 0.3-0.5 %).
 * Shape: a 2-D polynomial of degree 4 fits the true flat with R^2 0.96-0.998
   (a radial model with a free centre 0.90-0.98); on held-out wells the residual
   non-uniformity was 1.2-2.0 % (poly4), 1.4-2.2 % (radial), 3.8-5.8 % (none).
@@ -563,15 +563,20 @@ class MovieSample:
     (:func:`movie_block`, 1/16 of the plane) and their noise
     (:func:`block_noise`), and is not kept: 64 planes of 2048 x 2048 would be
     ~1 GB held at once (review of PR #717, finding 6). At most ``limit``
-    planes count; :meth:`add` says False once full or for a plane that cannot
+    planes count, and the block means of the first :attr:`MEDIAN_PLANES` of them
+    are kept; :meth:`add` says False once full or for a plane that cannot
     say anything (constant, or smaller than one block).
     """
+
+    #: Enough for :meth:`movie`; an upload can have 1536 positions.
+    MEDIAN_PLANES = 64
 
     def __init__(self, limit: int = 64):
         self.limit = int(limit)
         self._floors: list[float] = []
+        self._groups: list[Any] = []
         self._blocks: list[np.ndarray] = []
-        self._noise: list[float] = []
+        self._noise: list[Optional[float]] = []
 
     def __len__(self) -> int:
         return len(self._floors)
@@ -580,7 +585,8 @@ class MovieSample:
     def full(self) -> bool:
         return len(self._floors) >= self.limit
 
-    def add(self, plane: np.ndarray) -> bool:
+    def add(self, plane: np.ndarray, group: Any = None) -> bool:
+        """``group``: the field of view the plane shows, see :meth:`offset`."""
         if self.full:
             return False
         a = np.asarray(plane)
@@ -591,25 +597,47 @@ class MovieSample:
         if b is None or floor is None:
             return False
         self._floors.append(floor)
-        self._blocks.append(b)
-        noise = block_noise(b)
-        if noise is not None:
-            self._noise.append(noise)
+        self._groups.append(group)
+        if len(self._blocks) < self.MEDIAN_PLANES:
+            self._blocks.append(b)
+        self._noise.append(block_noise(b))
         return True
 
+    def _darkest(self) -> list[int]:
+        """The planes of the group :meth:`offset` is read in."""
+        by_group: dict[Any, list[int]] = {}
+        for i, group in enumerate(self._groups):
+            by_group.setdefault(group, []).append(i)
+        return min(by_group.values(), default=[],
+                   key=lambda planes: float(np.median([self._floors[i] for i in planes])))
+
     def offset(self) -> float:
-        """The camera offset: the median of the planes' floors (as :func:`estimate_offset`)."""
+        """The camera offset: the median of the planes' floors (as
+        :func:`estimate_offset`), of the group where it is lowest.
+
+        One camera recorded every group, and the background in a field can only
+        lift its floor, so the darkest field is the nearest to the offset. The
+        median within it keeps one odd frame from deciding. Over all fields the
+        median put the level 16 counts above the camera's 106 where three of a
+        well's five fields held a dense layer, and the correction then DARKENED
+        the dim corner of the other two (2026-12-29). On that plate (180 wells of
+        five fields, 130 accepted by either) the darkest field is over a count
+        nearer in 89 and nowhere over a count further off; the error it leaves at the worst point of a
+        corrected picture is 0.8 counts (median; 7.4 at the 95th percentile)
+        against 2.0 (13.9)."""
         if not self._floors:
             raise FlatFieldError("no_planes", "no non-constant plane to estimate the camera offset from")
-        return float(np.median(self._floors))
+        return float(np.median([self._floors[i] for i in self._darkest()]))
 
     def movie(self) -> Optional[np.ndarray]:
-        """:func:`movie_median` of the planes' block means, or None."""
+        """:func:`movie_median` of the kept block means, or None."""
         return movie_median(self._blocks)
 
     def noise(self) -> Optional[float]:
-        """The median of the planes' :func:`block_noise`, or None."""
-        return float(np.median(self._noise)) if self._noise else None
+        """The median :func:`block_noise` of the planes the offset is read from,
+        or None: how far below the camera's offset it can sit is up to them."""
+        noise = [n for n in (self._noise[i] for i in self._darkest()) if n is not None]
+        return float(np.median(noise)) if noise else None
 
 
 def estimate_offset(planes: Iterable[np.ndarray],

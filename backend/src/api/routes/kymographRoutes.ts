@@ -27,7 +27,10 @@ import {
 import { ResponseHelper } from '../../utils/response';
 import { logger } from '../../utils/logger';
 import { abortSignalFor } from '../../utils/requestAbort';
-import { KymographTrackNotFoundError } from '../../services/kymographService';
+import {
+  KymographChannelCoverageError,
+  KymographTrackNotFoundError,
+} from '../../services/kymographService';
 import { KymographRequestAbortedError } from '../../services/kymographs/kymographMlGate';
 import {
   checkContainerAccess,
@@ -147,6 +150,14 @@ function sendKymographError(res: Response, err: unknown): void {
       res,
       { code: KYMO_ERROR_CODES.trackNotFound, message: err.message },
       404
+    );
+    return;
+  }
+  if (err instanceof KymographChannelCoverageError) {
+    ResponseHelper.error(
+      res,
+      { code: KYMO_ERROR_CODES.channelCoverage, message: err.message },
+      422
     );
     return;
   }

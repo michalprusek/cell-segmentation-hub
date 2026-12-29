@@ -69,6 +69,7 @@ let row: {
   thumbnailPath: string | null;
   mimeType: string;
   width: number;
+  parentVideo: { channels: unknown } | null;
   segmentation: { id: string; updatedAt: Date; polygons: string } | null;
 };
 
@@ -90,6 +91,7 @@ beforeEach(async () => {
     thumbnailPath: null,
     mimeType: 'image/png',
     width: 64,
+    parentVideo: null,
     segmentation: {
       id: 'seg-1',
       updatedAt: new Date('2026-10-24T10:00:00.000Z'),
@@ -121,6 +123,26 @@ describe('PreviewService.ensurePreview', () => {
     expect(first?.filePath).toBe(path.join(previewDir(), `${first?.version}.jpg`));
     expect(second).toEqual(first);
     expect((await sharp(first!.filePath).metadata()).format).toBe('jpeg');
+  });
+
+  it('draws a gap of a sparse channel from the frame that stands in for it', async () => {
+    const at = (frame: string) => `projects/${PROJECT}/images/v/frames/${frame}/IRM.png`;
+    for (const [frame, level] of [['0004', 200], ['0005', 0]] as const) {
+      const file = path.join(root, at(frame));
+      await fs.mkdir(path.dirname(file), { recursive: true });
+      const background = { r: level, g: level, b: level };
+      await sharp({ create: { width: 64, height: 48, channels: 3, background } })
+        .png()
+        .toFile(file);
+    }
+    row.originalPath = at('0005');
+    row.parentVideo = { channels: [{ name: 'IRM', sparseFill: { '5': 4 } }] };
+    row.segmentation = null;
+
+    const preview = await new PreviewService().ensurePreview(IMAGE);
+
+    const { channels } = await sharp(preview!.filePath).stats();
+    expect(channels[0].mean).toBeGreaterThan(150);
   });
 
   it('renders ONE file however many requests arrive at once', async () => {

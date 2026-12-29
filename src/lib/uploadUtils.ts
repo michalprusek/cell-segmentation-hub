@@ -160,6 +160,20 @@ export interface UploadOperation {
  *  would need eight of them per language. Usually it holds exactly one entry. */
 export type UploadOperationText = UploadOperation[];
 
+/** A status line in the user's language: the parts joined with ", ", each
+ *  with its file name, untranslated, after an em dash. */
+export function uploadOperationText(
+  operation: UploadOperationText,
+  t: (key: string, params?: Record<string, string | number>) => unknown
+): string {
+  return operation
+    .map(op => {
+      const text = op.key ? String(t(op.key, op.params)) : (op.text ?? '');
+      return op.file ? `${text} — ${op.file}` : text;
+    })
+    .join(', ');
+}
+
 /** A line the upload card keeps showing after the upload finished, for
  *  something the user should know about the result rather than the progress
  *  (today: which channels the flat-field correction applies to, and which it

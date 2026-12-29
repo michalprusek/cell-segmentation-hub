@@ -65,6 +65,7 @@ import {
   computeNeuriteMetrics,
   writeNeuriteMetrics,
 } from './export/neuriteMetricsExporter';
+import { framePictures } from './framePictures';
 import { computeNeuriteIntensity } from './export/neuriteIntensityExporter';
 import { writeFilopodiaMetrics } from './export/filopodiaMetricsExporter';
 import {
@@ -986,7 +987,13 @@ export class ExportService {
               );
             },
             mlRequestGate
-          ).then(() => {
+          ).then(result => {
+            if (result.warnings.length) {
+              const job = this.exportJobs.get(jobId);
+              if (job) {
+                job.warnings = [...(job.warnings ?? []), ...result.warnings];
+              }
+            }
             progressStep++;
             this.updateJobProgress(
               jobId,
@@ -1299,6 +1306,7 @@ export class ExportService {
       Math.max(8, Math.floor(images.length / 5))
     );
 
+    const pictureOf = await framePictures(images);
     const copyImage = async (
       image: ImageWithSegmentation
     ): Promise<'copied' | 'skipped'> => {
@@ -1311,7 +1319,7 @@ export class ExportService {
         return 'skipped';
       }
 
-      const candidateSourcePath = path.join(uploadDir, image.originalPath);
+      const candidateSourcePath = path.join(uploadDir, pictureOf(image));
       const resolvedSourcePath = path.resolve(candidateSourcePath);
 
       // Security check: ensure resolved path starts with upload directory
@@ -1418,6 +1426,7 @@ export class ExportService {
       Math.max(4, Math.floor(images.length / 10))
     );
 
+    const pictureOf = await framePictures(images);
     const processImage = async (
       image: ImageWithSegmentation
     ): Promise<'processed' | 'skipped'> => {
@@ -1491,7 +1500,7 @@ export class ExportService {
         // Construct full path to the image
         const uploadDir = process.env.UPLOAD_DIR || './uploads';
         const fullImagePath = path.resolve(
-          path.join(uploadDir, image.originalPath)
+          path.join(uploadDir, pictureOf(image))
         );
 
         const result = await this.visualizationGenerator.generateVisualization(
@@ -2190,6 +2199,7 @@ export class ExportService {
     jobId?: string
   ): Promise<void> {
     try {
+      const pictureOf = await framePictures(images);
       const result = await computeNeuriteMetrics(
         images.map(img => ({
           id: img.id,
@@ -2202,7 +2212,7 @@ export class ExportService {
           // than guessing — every staging threshold is in micrometres, so a
           // guess yields confident wrong stages, not approximate ones.
           pixelSizeUm: img.pixelSizeUm ?? pixelToMicrometerScale ?? null,
-          originalPath: img.originalPath,
+          originalPath: pictureOf(img),
           segmentation: img.segmentation,
         })),
         // Classifier ON by default. Off, a neurite ending in the cell's OWN

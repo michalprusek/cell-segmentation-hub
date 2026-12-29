@@ -49,8 +49,10 @@ Each container carries a channel list. A channel has:
 | `displayColor`         | Overlay tint.                                                                 |
 | `isSegmentationSource` | **At most one channel per container.** The channel the model reads.           |
 
-The channel's **position in the list is its C-axis index**; added channels are
-always appended so that stays true.
+A channel's place in the original file (its C-axis index) is its position in the
+list as long as nothing was removed from it. Removing a channel, or saving the
+channel list, writes the place of the others down as `sourceIndex`, which counts
+from then on. An added channel has none: the original does not hold it.
 
 ### How channel names are derived
 
@@ -309,8 +311,9 @@ The movie cannot correct itself. A raw TIRF frame is about 90 % camera offset
 even when the illumination is not: the fall-off lives in the few counts above
 the offset. A uniform fluorescent solution, imaged the same way (see *How to
 record the reference* below), shows the illumination directly. Its shape
-correlated 0.95 to 0.97 with the TIRF fall-off and changed by about 1.3 %
-between sessions.
+correlated 0.95 to 0.97 with the TIRF fall-off, and between three sessions on
+one microscope it differed by 0.3 to 0.5 % across the frame and by at most
+1.5 % in the corners (camera offset subtracted).
 
 ### How to use it
 
@@ -360,7 +363,9 @@ it; and the laser line its name carries as its own three-digit token, read as
 the Assays module reads it (`Cy5_500ms` and `pll338 500x` name no laser line).
 For a reference file with a single channel that names no line, the file name
 gives it, but only a laser line standing alone (`InSol 488.tif`; a date such
-as `20260619` or a `pll445` gives none). When a name and the stored
+as `20260619` or a `pll445` gives none). The same goes for a **movie with a
+single channel** that records nothing about its light, such as a stack saved by
+Fiji: name it `film 488.tif` and it takes `InSol 488.tif`. When a name and the stored
 excitation are more than 15 nm apart (the tolerance Assays uses for the same
 check), nothing is guessed: that channel, or a reference channel whose name or
 stored line is the channel's, is refused (`lineConflict`). A channel named
@@ -390,7 +395,9 @@ however few files there are (`otherLine`): a 561 solution does not describe
 the 488 illumination. When only one side knows its line (the movie says 488,
 the reference file says nothing, in its names or its metadata), the two cannot
 be checked against each other and the channel stays uncorrected, even when
-their emissions agree; renaming the reference after its line fixes it.
+their emissions agree; naming the reference after its line fixes it. The other
+way round, a movie of one channel that records neither a line nor a wavelength
+takes the line from its own file name.
 
 **IRM is never corrected**, and neither are channels added after upload or
 still images. A channel is IRM when its name says so, and also when its
@@ -411,7 +418,9 @@ fitted once: a degree-4 polynomial
 surface F with mean 1 over the frame. The camera offset D is estimated from the
 movie's own frames of that channel (the darkest 0.1 % of their 4×4 block means;
 over single pixels the noise would put it about 12 counts low), never from the
-reference, whose darkest pixels are offset plus signal. The profile is stored in
+reference, whose darkest pixels are offset plus signal. Of several positions the
+one that reads lowest gives it: they share the camera, and a dense layer in some
+of them can only read higher. At least one frame of every position is read. The profile is stored in
 `flat_field.json` next to the original (no such file when no channel was
 corrected); the reference file itself is not kept.
 A multi-position ND2 gets one profile for all its positions (one camera, one
@@ -534,7 +543,9 @@ Two things to expect of a corrected picture: the noise of a dim corner grows
 with its signal (by 1/F, up to about 1.6 times), and the correction is as good
 as the reference. On real microtubules of five Assays sessions, which are
 corrected with the same profile, the ratio of corner to centre rose from 0.67
-to 0.87, not to 1; what makes up the rest is not known.
+to 0.87, not to 1. The rest is in the darkest edge: where the light is above
+85 % of the mean, about nine tenths of the frame, corrected microtubules agree
+within about 5 %, and below that they stay too dim. Why is not known.
 
 ---
 
@@ -557,9 +568,10 @@ Two source modes:
 | A single **image**   | Converted to grayscale and **stamped onto every selected frame**. The channel is marked as a static source.                                                                                        |
 | A **video or stack** | Paired frame by frame. All selected frames must belong to **one** container, the source's frame count must **exactly equal** the number of selected frames, and the pixel grid must match exactly. |
 
-The new channel is appended as `fluorescent`, never as the segmentation source,
-and is backed by per-frame PNGs. If you selected only some frames, the channel
-records which ones it covers.
+The new channel is appended as `fluorescent`, or as `irm` when its name says so
+(IRM, BF, DIC, TL), and is backed by per-frame PNGs. It becomes the segmentation
+source only as an `irm` channel of a video that has none marked. If you selected
+only some frames, the channel records which ones it covers.
 
 Alignment failures here **do** surface, as a warning toast distinguishing "no
 correlation", "implausible shift" and "size mismatch". The frames are still

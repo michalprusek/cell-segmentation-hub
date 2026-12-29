@@ -438,6 +438,53 @@ describe('runStorageGc', () => {
     expect(summary.deletedFiles).toBeGreaterThanOrEqual(2);
   });
 
+  it('keeps the pictures of a deleted frame while a gap still shows them', async () => {
+    const container = (id: string, sparseFill: Record<string, number>) => ({
+      ...rows()[1][0],
+      id,
+      originalPath: `projects/${P}/images/${id}/original.nd2`,
+      isVideoContainer: true,
+      channels: [{ name: 'IRM', sparseSource: true, sparseFill }],
+    });
+    // Frame 0 was deleted; frame 2 is the only one left.
+    const frame = (parentVideoId: string) => ({
+      ...rows()[1][0],
+      id: `${parentVideoId}-2`,
+      originalPath: `projects/${P}/images/${parentVideoId}/frames/0002/IRM.png`,
+      parentVideoId,
+      frameIndex: 2,
+    });
+    // On C it shows frame 0. On the other video frame 0 stood in only for
+    // frame 1, which is gone as well.
+    prismaMock.$transaction.mockResolvedValue([
+      [{ id: P }],
+      [
+        container(C, { '1': 0, '2': 0 }),
+        frame(C),
+        container(DEAD_C, { '1': 0 }),
+        frame(DEAD_C),
+      ],
+      [],
+      [],
+    ]);
+    for (const id of [C, DEAD_C]) {
+      await put(`projects/${P}/images/${id}/original.nd2`);
+      await put(`projects/${P}/images/${id}/frames/0000/IRM.png`);
+      await put(`projects/${P}/images/${id}/frames/0002/IRM.png`);
+    }
+
+    const summary = await runStorageGc('dry-run', {
+      uploadDir: uploads,
+      exportDir: exportsDir,
+      now: () => NOW,
+    });
+
+    const report = await fs.readFile(summary.reportPath!, 'utf8');
+    expect(report).not.toContain(`images/${C}/`);
+    expect(report).toContain(`images/${DEAD_C}/frames/0000`);
+    expect(report).not.toContain(`images/${DEAD_C}/frames/0002`);
+  });
+
   it('deletes the thumbnails of a gone container in delete mode', async () => {
     await put(`${U}/${P}/originals/a.jpg`);
     await fs.writeFile(path.join(uploads, `${U}/${P}/originals/a.jpg`), 'x'.repeat(10_000)); // keeps the 50 % breaker quiet

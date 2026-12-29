@@ -3901,6 +3901,8 @@ export default {
     page: {
       loading: 'Načítám mikrotubuly…',
       loadFailed: 'Mikrotubuly tohoto videa se nepodařilo načíst.',
+      channelCoverage:
+        'Tento kanál nemá na některých snímcích videa obraz, proto pro něj kymograf není.',
       trackGone:
         'Tento mikrotubulus už ve videu není (video bylo znovu sledováno).',
       saved: 'Trajektorie uloženy',

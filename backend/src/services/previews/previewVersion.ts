@@ -28,8 +28,9 @@ import { createHash } from 'crypto';
  *  - `PREVIEW_RENDERER_VERSION`: how it is drawn. Bump it whenever
  *    `previewRenderer.ts` changes what it outputs, and every preview is redrawn
  *    lazily on its next view; the garbage collector removes the old files.
+ *    2 (2026-12-29): a gap of a sparse channel shows the frame that stands in.
  */
-export const PREVIEW_RENDERER_VERSION = 1;
+export const PREVIEW_RENDERER_VERSION = 2;
 
 export interface PreviewInputs {
   originalPath: string;

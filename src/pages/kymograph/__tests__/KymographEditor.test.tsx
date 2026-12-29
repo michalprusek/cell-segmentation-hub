@@ -1505,6 +1505,25 @@ describe('KymographEditor: the rest of the page', () => {
     expect(row(J2.id)).toBeInTheDocument();
   });
 
+  it('says in words that a channel only part of the video has gives no kymograph', async () => {
+    vi.mocked(renderKymographTrack).mockRejectedValue(
+      Object.assign(new Error('Request failed with status code 422'), {
+        response: {
+          status: 422,
+          data: { code: 'KYMOGRAPH_CHANNEL_COVERAGE' },
+        },
+      })
+    );
+    renderPage();
+    expect(
+      (await screen.findAllByText(enT('kymographEditor.page.channelCoverage')))
+        .length
+    ).toBeGreaterThan(0);
+    expect(
+      screen.queryByText('Request failed with status code 422')
+    ).toBeNull();
+  });
+
   it('tells why an edit was refused', async () => {
     renderPage();
     await loaded();

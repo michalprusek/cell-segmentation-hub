@@ -118,6 +118,19 @@ describe('ApiClient - Chunked Upload Tests', () => {
   });
 
   describe('Chunked Upload Implementation', () => {
+    test('Cancel reaches a batch small enough to go in one request', async () => {
+      mockAxiosInstance.post.mockResolvedValueOnce({ data: { data: [] } });
+      const { signal } = new AbortController();
+      await apiClient.uploadImagesChunked(
+        'p1',
+        createMockFiles(2),
+        undefined,
+        undefined,
+        signal
+      );
+      expect(mockAxiosInstance.post.mock.calls[0][2].signal).toBe(signal);
+    });
+
     test('should upload files in chunks with progress tracking', async () => {
       const totalFiles = 100;
       const chunkSize = 20;

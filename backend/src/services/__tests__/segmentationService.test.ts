@@ -530,9 +530,11 @@ describe('SegmentationService — getSegmentationResults', () => {
     imageService.getImageById.mockResolvedValue({ id: imageId, name: 'test.png' });
   });
 
-  it('returns null when imageService returns null (no access)', async () => {
+  it('an image that is not there, or not the user’s, is a 404', async () => {
     imageService.getImageById.mockResolvedValue(null);
-    expect(await svc.getSegmentationResults(imageId, userId)).toBeNull();
+    await expect(
+      svc.getSegmentationResults(imageId, userId)
+    ).rejects.toMatchObject({ statusCode: 404 });
   });
 
   it('returns null and logs debug when no segmentation row exists', async () => {

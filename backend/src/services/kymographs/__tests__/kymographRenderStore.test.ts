@@ -59,6 +59,7 @@ import { logger } from '../../../utils/logger';
 const CONTAINER: KymoStoreContainer = {
   id: '22222222-2222-4222-8222-222222222222',
   projectId: '11111111-1111-4111-8111-111111111111',
+  channels: [{ name: 'GFP' }],
   pixelSizeUm: 0.1,
   frameIntervalMs: 500,
 };
@@ -281,6 +282,26 @@ describe('channelFrameStamp', () => {
     await putFrame(0, 'IRM', 'other channel');
     await putFrame(2, 'GFP', 'frame 2 is not in the index');
     expect(await channelFrameStamp(CONTAINER, FRAMES, 'GFP', fresh)).toBe(before);
+  });
+
+  it('a gap of a sparse channel is stamped by the frame that stands in for it', async () => {
+    const sparse = {
+      ...CONTAINER,
+      channels: [{ name: 'GFP', sparseFill: { '1': 0 } }],
+    };
+    await putFrame(0, 'GFP', 'anchor');
+    await putFrame(1, 'GFP', 'constant fill');
+    const before = await channelFrameStamp(sparse, FRAMES, 'GFP', fresh);
+    // Another stamp than the one of a kymograph drawn from the fill.
+    expect(await channelFrameStamp(CONTAINER, FRAMES, 'GFP', fresh)).not.toBe(
+      before
+    );
+    await putFrame(1, 'GFP', 'another fill, which nothing shows');
+    expect(await channelFrameStamp(sparse, FRAMES, 'GFP', fresh)).toBe(before);
+    await putFrame(0, 'GFP', 'another anchor');
+    expect(await channelFrameStamp(sparse, FRAMES, 'GFP', fresh)).not.toBe(
+      before
+    );
   });
 
   it('a frame added to the index changes it', async () => {

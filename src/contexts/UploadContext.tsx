@@ -8,20 +8,52 @@ import React, {
   useMemo,
 } from 'react';
 import axios from 'axios';
-import { toast } from 'sonner';
 import apiClient from '@/lib/api';
 import { useWebSocket } from '@/contexts/useWebSocket';
+import { authEventEmitter } from '@/lib/authEvents';
 import { logger } from '@/lib/logger';
+import { uploadToasts } from '@/lib/uploadEvents';
 import {
   ChunkProgress,
   DEFAULT_CHUNKING_CONFIG,
   shouldRouteAsVideo,
   UploadNotice,
-  UploadOperation,
   UploadOperationText,
 } from '@/lib/uploadUtils';
 import { VIDEO_UPLOAD_TRANSFER_SHARE } from '@/lib/constants';
 import { flatFieldNotices, holdsCameraCounts } from '@/lib/flatField';
+
+/** How the files of one batch ended, videos and images together. */
+interface UploadTally {
+  uploaded: number;
+  failed: number;
+  cancelled: number;
+  /** The first failure's own message, so the user learns WHY. */
+  reason?: string;
+}
+
+const isCancellation = (error: any): boolean =>
+  axios.isCancel(error) ||
+  error?.name === 'AbortError' ||
+  error?.message?.toLowerCase().includes('abort') ||
+  error?.message?.toLowerCase().includes('cancelled') ||
+  error?.code === 'ERR_CANCELED';
+
+/** "2 uploaded, 1 failed": zero parts are omitted, which is why this is a list
+ *  rather than one key. Eight combinations x 6 languages is not a table
+ *  anybody would keep correct. */
+const tallyText = (tally: UploadTally): UploadOperationText => {
+  const parts: UploadOperationText = (
+    [
+      ['images.upload.op.countUploaded', tally.uploaded],
+      ['images.upload.op.countFailed', tally.failed],
+      ['images.upload.op.countCancelled', tally.cancelled],
+    ] as const
+  )
+    .filter(([, count]) => count > 0)
+    .map(([key, count]) => ({ key, params: { count } }));
+  return parts.length > 0 ? parts : [{ key: 'images.upload.op.noFiles' }];
+};
 
 export interface UploadSession {
   id: string;
@@ -39,6 +71,8 @@ export interface UploadSession {
   /** Lines about the RESULT that outlive the progress text: which channels a
    *  flat-field correction applies to, and which not and why. */
   notices?: UploadNotice[];
+  /** The user signed out while it ran: it goes when it ends. */
+  ownerLeft?: boolean;
 }
 
 interface UploadContextType {
@@ -136,6 +170,27 @@ export const UploadProvider: React.FC<{ children: React.ReactNode }> = ({
       );
     } catch {
       /* storage unavailable — silently degrade */
+    }
+  }, [sessions]);
+
+  // The next person to sign in on this browser must not see whose files these
+  // were. An upload still running keeps its card until it ends, no longer.
+  useEffect(() => {
+    const forget = () =>
+      setSessions(prev =>
+        Object.fromEntries(
+          Object.entries(prev).map(([id, s]) => [id, { ...s, ownerLeft: true }])
+        )
+      );
+    authEventEmitter.on('signed_out', forget);
+    return () => authEventEmitter.off('signed_out', forget);
+  }, []);
+  useEffect(() => {
+    const over = (s: UploadSession) => s.ownerLeft && s.status !== 'uploading';
+    if (Object.values(sessions).some(over)) {
+      setSessions(prev =>
+        Object.fromEntries(Object.entries(prev).filter(([, s]) => !over(s)))
+      );
     }
   }, [sessions]);
 
@@ -416,7 +471,10 @@ export const UploadProvider: React.FC<{ children: React.ReactNode }> = ({
       });
 
       if (duplicateId) {
-        toast.warning('An upload is already in progress for this project');
+        uploadToasts.emit({
+          level: 'warning',
+          message: [{ key: 'images.upload.alreadyInProgress' }],
+        });
         return duplicateId;
       }
 
@@ -427,6 +485,137 @@ export const UploadProvider: React.FC<{ children: React.ReactNode }> = ({
 
       // Run the actual upload asynchronously
       const doUpload = async () => {
+        const tally: UploadTally = { uploaded: 0, failed: 0, cancelled: 0 };
+
+        // The ONE place a batch ends. The videos and the images of a mixed
+        // batch used to end it separately, and the images overwrote the
+        // videos: a failed movie next to an uploaded picture read "completed".
+        const finish = (error?: string) => {
+          const { uploaded, failed, cancelled, reason } = tally;
+          // failed > cancelled > completed, and anything uploaded is a
+          // completed batch whose text and toast name the rest.
+          const status =
+            uploaded > 0 || failed + cancelled === 0
+              ? 'completed'
+              : failed > 0
+                ? 'failed'
+                : 'cancelled';
+          setSessions(prev => ({
+            ...prev,
+            [sessionId]: {
+              ...prev[sessionId],
+              status,
+              overallProgress: 100,
+              successCount: uploaded,
+              failedCount: failed,
+              chunkProgress: null,
+              currentOperation: tallyText(tally),
+              ...(error ? { error } : {}),
+            },
+          }));
+          uploadToasts.emit({
+            level:
+              failed > 0
+                ? uploaded > 0
+                  ? 'warning'
+                  : 'error'
+                : cancelled > 0
+                  ? 'info'
+                  : 'success',
+            message:
+              status === 'cancelled'
+                ? [{ key: 'images.upload.cancelled' }]
+                : status === 'failed'
+                  ? [{ key: 'images.upload.failed' }]
+                  : tallyText(tally),
+            description: reason,
+          });
+        };
+
+        // The images of the batch, after `videosBefore` videos.
+        const uploadImages = async (images: File[], videosBefore: number) => {
+          const signal = abortControllerRef.current?.signal;
+          // The images' share of the bar starts where the videos' ends.
+          const overall = (percent: number) =>
+            Math.round(
+              ((videosBefore + (images.length * percent) / 100) /
+                files.length) *
+                100
+            );
+          const update = (
+            change: (s: UploadSession) => Partial<UploadSession>
+          ) =>
+            setSessions(prev => {
+              const s = prev[sessionId];
+              if (!s || s.status !== 'uploading') return prev;
+              return { ...prev, [sessionId]: { ...s, ...change(s) } };
+            });
+          const onProgress = (percent: number) =>
+            update(s => ({
+              overallProgress: Math.max(s.overallProgress, overall(percent)),
+            }));
+
+          let uploaded: number;
+          // Of the images not uploaded, those a chunk's own error left out.
+          let broken = 0;
+          if (images.length > DEFAULT_CHUNKING_CONFIG.chunkSize) {
+            logger.info(
+              `[UploadContext] Starting chunked upload of ${images.length} files`
+            );
+            const result = await apiClient.uploadImagesChunked(
+              projectId,
+              images,
+              onProgress,
+              chunk =>
+                update(s => ({
+                  chunkProgress: chunk,
+                  currentOperation: chunk.currentOperation,
+                  overallProgress: Math.max(
+                    s.overallProgress,
+                    overall(chunk.overallProgress)
+                  ),
+                })),
+              signal
+            );
+            uploaded = result.success.flat().length;
+            for (const chunk of result.failed) {
+              if (isCancellation(chunk.error)) continue;
+              broken += chunk.files.length;
+              tally.reason ??= chunk.error?.message;
+            }
+          } else {
+            logger.info(
+              `[UploadContext] Starting regular upload of ${images.length} files`
+            );
+            update(() => ({
+              currentOperation: [
+                {
+                  key: 'images.upload.op.uploadingFiles',
+                  params: { count: images.length },
+                },
+              ],
+            }));
+            uploaded = (
+              await apiClient.uploadImages(
+                projectId,
+                images,
+                onProgress,
+                signal
+              )
+            ).length;
+          }
+
+          // The server answers with the images it stored and leaves out those
+          // it could not read; a cancelled chunk is reported as a failed one.
+          tally.uploaded += uploaded;
+          const rest = Math.max(0, images.length - uploaded);
+          const failed = signal?.aborted ? Math.min(rest, broken) : rest;
+          tally.failed += failed;
+          tally.cancelled += rest - failed;
+        };
+
+        let threw = false;
+        let sessionError: string | undefined;
         try {
           const signal = abortControllerRef.current?.signal;
 
@@ -444,25 +633,12 @@ export const UploadProvider: React.FC<{ children: React.ReactNode }> = ({
           const videoFiles = files.filter((_, i) => routeAsVideo[i]);
           const imageFiles = files.filter((_, i) => !routeAsVideo[i]);
 
-          // Videos first — sequential, single endpoint per file. We
-          // accumulate counts so the session card reports a single
-          // combined success/fail tally for mixed batches.
-          //
-          // Round 2 review caught: previously a cancel produced
-          // videoSuccess==0 && videoFailed==0, which fell through to the
-          // "completed, no toast" branch — user clicks Cancel and the
-          // session card silently says "complete". Track cancellations
-          // separately so we can report status: 'cancelled' and an
-          // explicit info toast.
-          let videoSuccess = 0;
-          let videoFailed = 0;
-          let videoCancelled = 0;
-          // Surface the first failure's user-facing message so the
-          // aggregate toast tells the user *why* the upload failed, not
-          // just *that* it did.
-          let firstFailureMessage: string | null = null;
+          // Videos first — sequential, single endpoint per file.
           for (let i = 0; i < videoFiles.length; i++) {
-            if (signal?.aborted) break;
+            if (signal?.aborted) {
+              tally.cancelled += videoFiles.length - i;
+              break;
+            }
             const vfile = videoFiles[i];
             setSessions(prev => {
               const s = prev[sessionId];
@@ -533,7 +709,7 @@ export const UploadProvider: React.FC<{ children: React.ReactNode }> = ({
                 signal,
                 references
               );
-              videoSuccess++;
+              tally.uploaded++;
               // What the server did with the references, kept on the card past
               // the progress text.
               const notes = references
@@ -558,20 +734,13 @@ export const UploadProvider: React.FC<{ children: React.ReactNode }> = ({
                 });
               }
             } catch (err) {
-              // axios cancellation isn't a real failure — abort
-              // shouldn't inflate videoFailed. But it IS a meaningful
-              // state distinct from "completed"; remember the count so
-              // the finaliser below can mark the session 'cancelled'
-              // and fire an info toast.
+              // A cancel is not a failure. It cancels the whole queue, not
+              // just the upload in flight.
               if (axios.isCancel(err)) {
                 logger.info(
                   `[UploadContext] video upload cancelled: ${vfile.name}`
                 );
-                videoCancelled++;
-                // Count remaining unattempted files as cancelled too —
-                // when the user hits Cancel mid-batch they cancel the
-                // whole queue, not just the in-flight upload.
-                videoCancelled += videoFiles.length - 1 - i;
+                tally.cancelled += videoFiles.length - i;
                 break;
               }
               const msg =
@@ -583,10 +752,8 @@ export const UploadProvider: React.FC<{ children: React.ReactNode }> = ({
                 `[UploadContext] video upload failed: ${vfile.name} — ${msg}`,
                 err
               );
-              if (firstFailureMessage === null) {
-                firstFailureMessage = `${vfile.name}: ${msg}`;
-              }
-              videoFailed++;
+              tally.reason ??= `${vfile.name}: ${msg}`;
+              tally.failed++;
             } finally {
               // Closed either way (including the `break` above): a
               // `videoUploadProgress` event that arrives after the POST
@@ -595,287 +762,33 @@ export const UploadProvider: React.FC<{ children: React.ReactNode }> = ({
               videoSliceRef.current = null;
             }
           }
-          // If user only uploaded videos, finalize the session here so we
-          // don't fall through into the image upload paths with an empty
-          // imageFiles array (which would otherwise post zero-file form).
-          if (imageFiles.length === 0) {
-            // Status precedence: failed > cancelled > completed. A batch
-            // that produced both a real failure and a cancel is treated
-            // as 'failed' because there's a fault to investigate; a
-            // batch with only cancels is 'cancelled'.
-            const finalStatus =
-              videoFailed > 0 && videoSuccess === 0
-                ? 'failed'
-                : videoCancelled > 0 && videoFailed === 0 && videoSuccess === 0
-                  ? 'cancelled'
-                  : 'completed';
-            // Zero parts are omitted, which is why this is a list rather
-            // than one key: eight combinations x 6 languages is not a table
-            // anybody would keep correct.
-            const opSummaryParts: Array<UploadOperation | null> = [
-              videoSuccess > 0
-                ? {
-                    key: 'images.upload.op.countUploaded',
-                    params: { count: videoSuccess },
-                  }
-                : null,
-              videoFailed > 0
-                ? {
-                    key: 'images.upload.op.countFailed',
-                    params: { count: videoFailed },
-                  }
-                : null,
-              videoCancelled > 0
-                ? {
-                    key: 'images.upload.op.countCancelled',
-                    params: { count: videoCancelled },
-                  }
-                : null,
-            ];
-            const opSummary: UploadOperationText = opSummaryParts.filter(
-              (o): o is UploadOperation => o !== null
-            );
-            if (opSummary.length === 0) {
-              opSummary.push({ key: 'images.upload.op.noFiles' });
-            }
-            setSessions(prev => ({
-              ...prev,
-              [sessionId]: {
-                ...prev[sessionId],
-                status: finalStatus,
-                overallProgress: 100,
-                successCount: videoSuccess,
-                failedCount: videoFailed,
-                chunkProgress: null,
-                currentOperation: opSummary,
-              },
-            }));
-            if (videoCancelled > 0 && videoFailed === 0 && videoSuccess === 0) {
-              toast.info(`Upload cancelled (${videoCancelled} file(s))`);
-            } else if (videoCancelled > 0 && videoSuccess > 0) {
-              toast.info(
-                `${videoSuccess} uploaded, ${videoCancelled} cancelled`
-              );
-            } else if (videoFailed > 0 && videoSuccess > 0) {
-              toast.warning(
-                `${videoSuccess} videos uploaded, ${videoFailed} failed`,
-                firstFailureMessage
-                  ? { description: firstFailureMessage }
-                  : undefined
-              );
-            } else if (videoFailed === 0 && videoSuccess > 0) {
-              // "file(s)", not "video(s)": the server stores a single-page
-              // colour TIFF sent this way as an ordinary image.
-              toast.success(`${videoSuccess} file(s) uploaded successfully`);
-            } else if (videoFailed > 0) {
-              toast.error(
-                `Video upload failed: ${videoFailed} file(s)`,
-                firstFailureMessage
-                  ? { description: firstFailureMessage }
-                  : undefined
-              );
-            }
-            if (onCompleteRef.current) onCompleteRef.current();
-            return;
-          }
-          // Otherwise: alias the images-only set as the working batch.
-          // (`files` is a fn param so we can't reassign without lint
-          // friction; the local alias is cleaner anyway.)
-          const remainingFiles = imageFiles;
 
-          if (remainingFiles.length > DEFAULT_CHUNKING_CONFIG.chunkSize) {
-            // Chunked upload for large batches
-            logger.info(
-              `[UploadContext] Starting chunked upload of ${remainingFiles.length} files`
-            );
-
-            const result = await apiClient.uploadImagesChunked(
-              projectId,
-              remainingFiles,
-              progressPercent => {
-                setSessions(prev => {
-                  const s = prev[sessionId];
-                  if (!s || s.status !== 'uploading') return prev;
-                  return {
-                    ...prev,
-                    [sessionId]: {
-                      ...s,
-                      overallProgress: Math.max(
-                        s.overallProgress,
-                        progressPercent
-                      ),
-                    },
-                  };
-                });
-              },
-              chunkProgressData => {
-                setSessions(prev => {
-                  const s = prev[sessionId];
-                  if (!s || s.status !== 'uploading') return prev;
-                  return {
-                    ...prev,
-                    [sessionId]: {
-                      ...s,
-                      chunkProgress: chunkProgressData,
-                      currentOperation: chunkProgressData.currentOperation,
-                      overallProgress: Math.max(
-                        s.overallProgress,
-                        chunkProgressData.overallProgress
-                      ),
-                    },
-                  };
-                });
-              },
-              signal
-            );
-
-            const uploadedCount = result.success.flat().length;
-            const failedFileCount = result.failed.reduce(
-              (sum, f) => sum + f.files.length,
-              0
-            );
-
-            setSessions(prev => ({
-              ...prev,
-              [sessionId]: {
-                ...prev[sessionId],
-                status:
-                  failedFileCount > 0 && uploadedCount === 0
-                    ? 'failed'
-                    : 'completed',
-                overallProgress: 100,
-                successCount: uploadedCount,
-                failedCount: failedFileCount,
-                chunkProgress: null,
-                currentOperation:
-                  failedFileCount > 0
-                    ? [
-                        {
-                          key: 'images.upload.op.uploadedWithFailures',
-                          params: {
-                            uploaded: uploadedCount,
-                            failed: failedFileCount,
-                          },
-                        },
-                      ]
-                    : [
-                        {
-                          key: 'images.upload.op.uploadedOk',
-                          params: { count: uploadedCount },
-                        },
-                      ],
-              },
-            }));
-
-            if (failedFileCount > 0 && uploadedCount > 0) {
-              toast.warning(
-                `${uploadedCount} files uploaded, ${failedFileCount} failed`
-              );
-            } else if (failedFileCount === 0) {
-              toast.success(`${uploadedCount} files uploaded successfully`);
-            } else {
-              toast.error(`Upload failed: ${failedFileCount} files`);
-            }
-          } else {
-            // Regular upload for small batches
-            logger.info(
-              `[UploadContext] Starting regular upload of ${remainingFiles.length} files`
-            );
-
-            setSessions(prev => ({
-              ...prev,
-              [sessionId]: {
-                ...prev[sessionId],
-                currentOperation: [
-                  {
-                    key: 'images.upload.op.uploadingFiles',
-                    params: { count: remainingFiles.length },
-                  },
-                ],
-              },
-            }));
-
-            const uploadedImages = await apiClient.uploadImages(
-              projectId,
-              remainingFiles,
-              progressPercent => {
-                setSessions(prev => {
-                  const s = prev[sessionId];
-                  if (!s || s.status !== 'uploading') return prev;
-                  return {
-                    ...prev,
-                    [sessionId]: {
-                      ...s,
-                      overallProgress: progressPercent,
-                    },
-                  };
-                });
-              },
-              signal
-            );
-
-            setSessions(prev => ({
-              ...prev,
-              [sessionId]: {
-                ...prev[sessionId],
-                status: 'completed',
-                overallProgress: 100,
-                successCount: uploadedImages.length,
-                currentOperation: [
-                  {
-                    key: 'images.upload.op.uploadedOk',
-                    params: { count: uploadedImages.length },
-                  },
-                ],
-              },
-            }));
-
-            toast.success(
-              `${uploadedImages.length} files uploaded successfully`
-            );
-          }
-
-          // Fire completion callback
-          if (onCompleteRef.current) {
-            onCompleteRef.current();
+          if (tally.cancelled > 0) {
+            tally.cancelled += imageFiles.length;
+          } else if (imageFiles.length > 0) {
+            await uploadImages(imageFiles, videoFiles.length);
           }
         } catch (error: any) {
-          const wasCancelled =
-            error?.name === 'AbortError' ||
-            error?.message?.toLowerCase().includes('abort') ||
-            error?.message?.toLowerCase().includes('cancelled') ||
-            error?.code === 'ERR_CANCELED';
-
-          if (wasCancelled) {
-            setSessions(prev => ({
-              ...prev,
-              [sessionId]: {
-                ...prev[sessionId],
-                status: 'cancelled',
-                currentOperation: [{ key: 'images.upload.cancelled' }],
-                chunkProgress: null,
-              },
-            }));
-            toast.info('Upload cancelled');
+          threw = true;
+          // Everything that had not ended yet ends the way this did.
+          const rest =
+            files.length - tally.uploaded - tally.failed - tally.cancelled;
+          if (isCancellation(error)) {
+            tally.cancelled += rest;
           } else {
             logger.error('[UploadContext] Upload error:', error);
-            setSessions(prev => ({
-              ...prev,
-              [sessionId]: {
-                ...prev[sessionId],
-                status: 'failed',
-                error: error?.message || 'Upload failed',
-                currentOperation: [{ key: 'images.upload.failed' }],
-                chunkProgress: null,
-              },
-            }));
-            toast.error(`Upload failed: ${error?.message || 'Unknown error'}`);
+            tally.failed += rest;
+            tally.reason ??= error?.message;
+            sessionError = error?.message || 'Upload failed';
           }
         } finally {
+          finish(sessionError);
+          const onCompleteNow = onCompleteRef.current;
           // Release file references for GC and clear active session ref
           abortControllerRef.current = null;
           onCompleteRef.current = null;
           activeSessionIdRef.current = null;
+          if (!threw || tally.uploaded > 0) onCompleteNow?.();
         }
       };
 

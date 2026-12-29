@@ -418,18 +418,30 @@ describe('ChannelOverlayList', () => {
       });
     });
 
-    it('publishes NO coverage for a sparse channel — it is served on every frame', () => {
-      // Coverage means "do not request this channel here", which is right for a
-      // channel the user added to a subset of frames and wrong for one the
-      // microscope merely refreshed every N-th frame: every frame HAS an answer
-      // (the previous real frame's pixels), and skipping is exactly what left the
-      // gaps blank in the first place.
+    it('publishes the coverage of a sparse channel, its gaps among the covered frames', () => {
+      // Added to frames 0, 1 and 3 of a longer video, frame 1 a gap that shows
+      // frame 0. Frame 2 has no file of it: asked for, it was a 404.
       setup([
         TWO_CHANNELS[0],
         makeChannel({
           name: 'ch2',
           sparseSource: true,
-          frameIds: ['frame-0', 'frame-3'],
+          frameIds: ['frame-0', 'frame-1', 'frame-3'],
+          sparseFillFrameIds: { 'frame-1': 'frame-0' },
+        }),
+      ]);
+
+      expect(mockSetCoverage).toHaveBeenCalledWith({
+        ch2: ['frame-0', 'frame-1', 'frame-3'],
+      });
+    });
+
+    it('publishes no coverage for a sparse channel of the whole video', () => {
+      setup([
+        TWO_CHANNELS[0],
+        makeChannel({
+          name: 'ch2',
+          sparseSource: true,
           sparseFillFrameIds: { 'frame-1': 'frame-0', 'frame-2': 'frame-0' },
         }),
       ]);

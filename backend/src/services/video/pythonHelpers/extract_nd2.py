@@ -471,6 +471,12 @@ def _build_channel_meta(f, count: int) -> list[dict]:
                 "wavelengthNm": emission,
             }
         )
+    # Two channels of one name would share one PNG, the last channel's: number
+    # them, as extract_tiff_stack.py does.
+    names = [m["name"] for m in channel_meta]
+    if len(set(names)) < len(names):
+        for i, m in enumerate(channel_meta, start=1):
+            m["name"] = f"{m['name'][:_CHANNEL_NAME_MAX_LEN - 4]}_{i}"
     return channel_meta
 
 

@@ -68,6 +68,8 @@ describe('SegmentationService — frame_shifts on /segment', () => {
   let post: Mock;
   let image: typeof FRAME;
   let projectType: string;
+  let channels: unknown[];
+  let getBuffer: Mock;
 
   /** The value of one multipart field, or null when it was not sent. */
   const field = (name: string): string | null => {
@@ -98,6 +100,8 @@ describe('SegmentationService — frame_shifts on /segment', () => {
     vi.clearAllMocks();
     image = { ...FRAME };
     projectType = 'microtubules';
+    channels = CHANNELS;
+    getBuffer = vi.fn(() => Promise.resolve(Buffer.from('image')));
     const prisma = {
       segmentation: {
         upsert: vi.fn().mockResolvedValue({ id: 'seg-1' }),
@@ -105,7 +109,7 @@ describe('SegmentationService — frame_shifts on /segment', () => {
         deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
       },
       image: {
-        findUnique: vi.fn().mockResolvedValue({ channels: CHANNELS }),
+        findUnique: vi.fn(() => Promise.resolve({ channels })),
         findMany: vi.fn().mockResolvedValue([]),
         update: vi.fn().mockResolvedValue({}),
       },
@@ -131,7 +135,7 @@ describe('SegmentationService — frame_shifts on /segment', () => {
       },
     });
     (getStorageProvider as Mock).mockReturnValue({
-      getBuffer: vi.fn(() => Promise.resolve(Buffer.from('image'))),
+      getBuffer,
       getFileUrl: vi.fn(),
       saveFile: vi.fn(),
       deleteFile: vi.fn(),
@@ -170,6 +174,16 @@ describe('SegmentationService — frame_shifts on /segment', () => {
       expect.anything(),
       expect.anything()
     );
+  });
+
+  it('segments a gap of a sparse channel on the picture that stands in for it', async () => {
+    channels = [{ name: 'IRM', type: 'irm', sparseFill: { '80': 78 } }];
+    vi.mocked(frameShiftsFor).mockResolvedValue(null);
+    await run('microtubule');
+    const shown = 'projects/p/images/container-1/frames/0078/IRM.png';
+    expect(getBuffer).toHaveBeenCalledWith(shown);
+    // With the steps of the frame the picture is from.
+    expect(frameShiftsFor).toHaveBeenCalledWith(shown, channels);
   });
 
   it('sends no field for an unshifted frame', async () => {

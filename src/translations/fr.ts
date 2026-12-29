@@ -3974,6 +3974,8 @@ export default {
     page: {
       loading: 'Chargement des microtubules…',
       loadFailed: 'Impossible de charger les microtubules de cette vidéo.',
+      channelCoverage:
+        'Ce canal n’a pas d’image sur certaines trames de la vidéo ; il n’y a donc pas de kymographe pour lui.',
       trackGone:
         'Ce microtubule n’est plus dans la vidéo (elle a été suivie à nouveau).',
       saved: 'Trajectoires enregistrées',

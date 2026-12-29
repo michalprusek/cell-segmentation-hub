@@ -18,6 +18,7 @@ import type {
 import { isSafeChannelName } from '../video/types';
 import type { KymoContainerRow } from './kymographAccess';
 import {
+  hasStandIns,
   kymographPreviewAbsPath,
   kymographPreviewFileKey,
   kymographPreviewUrl,
@@ -183,6 +184,7 @@ async function trackPreviews(
         channel,
         colour: resolvePreviewColour(container.channels, channel),
         containerUpdatedAt: container.updatedAt,
+        standIns: hasStandIns(container.channels, channel),
       });
       const ready = await fileExists(
         kymographPreviewAbsPath(

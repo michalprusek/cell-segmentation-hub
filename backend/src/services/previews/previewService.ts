@@ -4,6 +4,7 @@ import { randomBytes } from 'crypto';
 import { prisma } from '../../db';
 import { config } from '../../utils/config';
 import { logger } from '../../utils/logger';
+import { framePicturePath } from '../../utils/channelPath';
 import { assertSafeStorageSegment } from '../../utils/storagePath';
 import { WebSocketService } from '../websocketService';
 import { WebSocketEvent } from '../../types/websocket';
@@ -61,6 +62,7 @@ interface PreviewRow {
   thumbnailPath: string | null;
   mimeType: string | null;
   width: number | null;
+  parentVideo: { channels: unknown } | null;
   segmentation: { id: string; updatedAt: Date; polygons: string } | null;
 }
 
@@ -74,6 +76,7 @@ async function loadRow(imageId: string): Promise<PreviewRow | null> {
       thumbnailPath: true,
       mimeType: true,
       width: true,
+      parentVideo: { select: { channels: true } },
       segmentation: { select: { id: true, updatedAt: true, polygons: true } },
     },
   });
@@ -94,8 +97,9 @@ const isTiff = (row: PreviewRow): boolean =>
   row.mimeType === 'image/tiff' || /\.tiff?$/i.test(row.originalPath);
 
 /**
- * The file to draw from. Normally the original; two kinds of original sharp
- * cannot read faithfully get a stand-in:
+ * The file to draw from. Normally the original, on a gap of a sparse channel
+ * the frame that stands in for it (`framePicturePath`); two kinds of original
+ * sharp cannot read faithfully get a stand-in:
  *  - BMP (libvips has no BMP loader): the upload thumbnail, which the upload
  *    path decoded by hand. Its pixels are smaller than the polygons' frame,
  *    hence `frameWidth`.
@@ -104,7 +108,10 @@ const isTiff = (row: PreviewRow): boolean =>
  *    the display endpoint caches in `converted/`, made by the same helper.
  */
 async function resolveSource(row: PreviewRow): Promise<PreviewSource> {
-  const original = path.join(uploadDir(), row.originalPath);
+  const original = path.join(
+    uploadDir(),
+    framePicturePath(row.originalPath, null, row.parentVideo?.channels)
+  );
   if (isBmp(row)) {
     if (!row.thumbnailPath) {
       throw new PreviewUnavailableError('BMP without an upload thumbnail');

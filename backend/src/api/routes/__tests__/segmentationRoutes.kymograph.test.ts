@@ -60,6 +60,7 @@ import { logger } from '../../../utils/logger';
 import { ResponseHelper } from '../../../utils/response';
 import {
   buildKymograph,
+  KymographChannelCoverageError,
   type KymographServiceResult,
 } from '../../../services/kymographService';
 import { KymographRequestAbortedError } from '../../../services/kymographs/kymographMlGate';
@@ -271,6 +272,12 @@ describe('POST /api/segmentation/kymograph', () => {
     expect(res.status).toBe(499);
     expect(res.text).toBe('');
     expect(logger.error).not.toHaveBeenCalled();
+  });
+
+  it('a channel only part of the video has is a 422 with its own code', async () => {
+    build.mockRejectedValue(new KymographChannelCoverageError('GFP', 2, 5));
+    const res = await request(app).post(URL).send(BODY).expect(422);
+    expect(res.body.code).toBe('KYMOGRAPH_CHANNEL_COVERAGE');
   });
 
   it('any other error is a 500 GENERIC_ERROR with its message', async () => {

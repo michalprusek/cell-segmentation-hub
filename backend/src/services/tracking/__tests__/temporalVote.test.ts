@@ -168,6 +168,20 @@ describe('runTemporalVote', () => {
     sidecars({});
   });
 
+  it('votes on a gap of a sparse channel with the picture it was segmented on', async () => {
+    const frames = [0, 1, 2].map(i => frame(i));
+    imageFindMany.mockResolvedValue(frames);
+    imageFindUnique.mockResolvedValue({
+      channels: [{ name: 'IRM', sparseFill: { '1': 0 } }],
+    });
+    noteAll(frames);
+    axiosPost.mockResolvedValue(voted(false));
+
+    await runTemporalVote('vid');
+
+    expect(getBuffer.mock.calls).toEqual([[frames[0].originalPath]]);
+  });
+
   it('sends a de-drifted frame the shifts it went through, and no field to an unshifted one', async () => {
     const frames = [0, 1, 2, 3].map(i => frame(i));
     imageFindMany.mockResolvedValue(frames);

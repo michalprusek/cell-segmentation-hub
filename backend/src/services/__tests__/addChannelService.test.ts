@@ -10,8 +10,9 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 vi.mock('../../db/prismaClient', () => ({
   prisma: {
     project: { findUnique: vi.fn() },
-    image: { findMany: vi.fn(), update: vi.fn() },
+    image: { findMany: vi.fn(), findUnique: vi.fn(), update: vi.fn() },
     $transaction: vi.fn(),
+    $queryRaw: vi.fn(),
   },
 }));
 vi.mock('../../utils/config', () => ({ config: { UPLOAD_DIR: '/app/uploads' } }));
@@ -96,7 +97,16 @@ beforeEach(() => {
   );
 
   (prisma.image.update as ReturnType<typeof vi.fn>).mockResolvedValue({});
-  (prisma.$transaction as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+  (prisma.$transaction as ReturnType<typeof vi.fn>).mockImplementation(
+    async (work: (tx: typeof prisma) => unknown) => work(prisma)
+  );
+  // The video read again at the write: unchanged, unless a test says otherwise.
+  (prisma.image.findUnique as ReturnType<typeof vi.fn>).mockImplementation(
+    async ({ where }: { where: { id: string } }) =>
+      (await mockImageFindMany.mock.results[1].value).find(
+        (row: { id: string }) => row.id === where.id
+      )
+  );
 });
 
 describe('slugifyChannelName', () => {
@@ -521,6 +531,116 @@ describe('addChannelToFrames validation', () => {
     });
   });
 
+  it('says of a sparse source which target frames its gaps read from', async () => {
+    // Three source frames, the middle one a gap that reads from the first,
+    // added to frames 4, 5 and 7 of the video.
+    mockProject.mockResolvedValue({ id: 'p1', type: 'microtubules' });
+    mockDetectKind.mockReturnValueOnce('nd2');
+    mockExtract.mockResolvedValueOnce({
+      kind: 'single',
+      result: {
+        frameCount: 3,
+        width: 512,
+        height: 512,
+        channels: [
+          {
+            name: 'a',
+            type: 'fluorescent',
+            isSegmentationSource: false,
+            sparseSource: true,
+            sparseFill: { '1': 0 },
+          },
+        ],
+      },
+    });
+    mockImageFindMany
+      .mockResolvedValueOnce(
+        [7, 4, 5].map(i => ({
+          id: `f${i}`,
+          parentVideoId: 'c1',
+          frameIndex: i,
+          isVideoContainer: false,
+        }))
+      )
+      .mockResolvedValueOnce([
+        { id: 'c1', channels: [], width: 512, height: 512, frameCount: 9 },
+      ]);
+
+    await addChannelToFrames({ ...baseParams, imageIds: ['f4', 'f5', 'f7'] });
+
+    expect(addedChannel()).toMatchObject({
+      frameIds: ['f4', 'f5', 'f7'],
+      sparseSource: true,
+      sparseFill: { '5': 4 },
+      sparseFillFrameIds: { f5: 'f4' },
+    });
+  });
+
+  it('adds onto the list as it is at the write, not as it was before the work', async () => {
+    containerWith([{ name: 'irm', type: 'irm', isSegmentationSource: true }]);
+    (prisma.image.findUnique as ReturnType<typeof vi.fn>).mockResolvedValue({
+      channels: [
+        { name: 'irm', displayName: 'renamed meanwhile', type: 'irm' },
+        { name: 'added_meanwhile', type: 'fluorescent' },
+      ],
+    });
+
+    await addChannelToFrames({ ...baseParams, channelName: 'GFP' });
+
+    const written = (prisma.image.update as ReturnType<typeof vi.fn>).mock
+      .calls[0][0].data.channels;
+    expect(written).toMatchObject([
+      { name: 'irm', displayName: 'renamed meanwhile' },
+      { name: 'added_meanwhile' },
+      { name: 'GFP' },
+    ]);
+    // The row is locked before it is read.
+    expect(
+      (prisma.$queryRaw as ReturnType<typeof vi.fn>).mock.invocationCallOrder[0]
+    ).toBeLessThan(
+      (prisma.image.findUnique as ReturnType<typeof vi.fn>).mock
+        .invocationCallOrder[0]
+    );
+  });
+
+  it('gives two channels added under one name at once two names', async () => {
+    // The name is the file name, and the list says nothing of a channel until
+    // its frames are ready.
+    const irm = { name: 'irm', type: 'irm', isSegmentationSource: true };
+    mockProject.mockResolvedValue({ id: 'p1', type: 'microtubules' });
+    mockDetectKind.mockReturnValue(null);
+    mockImageFindMany.mockImplementation(
+      async ({ select }: { select: Record<string, true> }) =>
+        select.channels
+          ? [{ id: 'c1', channels: [irm], width: 512, height: 512, frameCount: 9 }]
+          : [{ id: 'f1', parentVideoId: 'c1', frameIndex: 0, isVideoContainer: false }]
+    );
+    (prisma.image.findUnique as ReturnType<typeof vi.fn>).mockResolvedValue({
+      channels: [irm],
+    });
+    const add = async () =>
+      (await addChannelToFrames({ ...baseParams, channelName: 'GFP' }))
+        .addedChannels;
+
+    expect((await Promise.all([add(), add()])).flat().sort()).toEqual([
+      'GFP',
+      'GFP_2',
+    ]);
+    const written = (fs.copyFile as ReturnType<typeof vi.fn>).mock.calls.map(
+      c => c[1]
+    );
+    expect(new Set(written).size).toBe(2);
+    // Both are done, so nothing holds the name any more.
+    expect(await add()).toEqual(['GFP']);
+
+    // Nor does an adding that failed.
+    (fs.copyFile as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+      new Error('disk full')
+    );
+    await expect(add()).rejects.toThrow('disk full');
+    expect(await add()).toEqual(['GFP']);
+  });
+
   it('flags exactly ONE source when a multi-channel IRM stack is added', async () => {
     // A multi-channel source is named `<slug>_1`, `<slug>_2`, … so a stack the
     // user calls `IRM` becomes `IRM_1` and `IRM_2` — and the detector matches
@@ -609,7 +729,8 @@ describe('addChannelToFrames alignment reporting', () => {
    *  segmentation source is `irm`, with the helper returning `shifts`. */
   const runAligned = async (
     frameIds: string[],
-    shifts: Array<[number, number, number, ...unknown[]]>
+    shifts: Array<[number, number, number, ...unknown[]]>,
+    irm: object = {}
   ) => {
     mockProject.mockResolvedValue({ id: 'p1', type: 'microtubules' });
     mockDetectKind.mockReturnValue(null); // single image source
@@ -625,7 +746,9 @@ describe('addChannelToFrames alignment reporting', () => {
       .mockResolvedValueOnce([
         {
           id: 'c1',
-          channels: [{ name: 'irm', type: 'irm', isSegmentationSource: true }],
+          channels: [
+            { name: 'irm', type: 'irm', isSegmentationSource: true, ...irm },
+          ],
           width: 512,
           height: 512,
           frameCount: frameIds.length,
@@ -637,6 +760,31 @@ describe('addChannelToFrames alignment reporting', () => {
 
   const infoMessages = () => mockLogInfo.mock.calls.map(c => String(c[0]));
   const warnMessages = () => mockLogWarn.mock.calls.map(c => String(c[0]));
+
+  it('aligns a gap of the reference channel against the frame that stands in', async () => {
+    await runAligned(
+      ['f0', 'f1'],
+      [
+        [0, 0, 8],
+        [0, 0, 8],
+      ],
+      { sparseSource: true, sparseFill: { '1': 0 } }
+    );
+
+    const manifest = JSON.parse(
+      (fs.writeFile as ReturnType<typeof vi.fn>).mock.calls[0][1]
+    );
+    const frameOf = (file: string) => /frames\/(\d+)\//.exec(file)?.[1];
+    expect(
+      manifest.jobs.map((j: { reference: string; out: string }) => [
+        frameOf(j.out),
+        frameOf(j.reference),
+      ])
+    ).toEqual([
+      ['0000', '0000'],
+      ['0001', '0000'],
+    ]);
+  });
 
   it('reports every frame shifted, with no warning', async () => {
     const result = await runAligned(

@@ -3955,6 +3955,8 @@ export default {
     page: {
       loading: 'Cargando microtúbulos…',
       loadFailed: 'No se pudieron cargar los microtúbulos de este vídeo.',
+      channelCoverage:
+        'Este canal no tiene imagen en algunos fotogramas del vídeo, por lo que no hay quimógrafo para él.',
       trackGone:
         'Ese microtúbulo ya no está en el vídeo (se volvió a hacer su seguimiento).',
       saved: 'Trayectorias guardadas',

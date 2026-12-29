@@ -8,6 +8,7 @@ import {
   VideoAccessError,
 } from '../../../services/segmentationService';
 import { authenticate } from '../../../middleware/auth';
+import { ApiError } from '../../../middleware/error';
 import { logger } from '../../../utils/logger';
 import { ResponseHelper } from '../../../utils/response';
 
@@ -250,8 +251,21 @@ describe('SegmentationController', () => {
       expect(response.body.success).toBe(false);
     });
 
-    it('should return 404 when no results found', async () => {
+    it('answers 200 with null for an image that has no segmentation', async () => {
       mockMethod('getSegmentationResults').mockResolvedValueOnce(null);
+      installResponseMocks();
+
+      const response = await request(app)
+        .get(`/segmentation/images/${imageId}/results`)
+        .expect(200);
+
+      expect(response.body).toMatchObject({ success: true, data: null });
+    });
+
+    it('answers 404 for an image that is not there or not the user’s', async () => {
+      mockMethod('getSegmentationResults').mockRejectedValueOnce(
+        ApiError.notFound('Image not found')
+      );
       installResponseMocks();
 
       const response = await request(app)

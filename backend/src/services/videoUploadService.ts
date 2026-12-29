@@ -30,6 +30,8 @@
  *   - If a secondary "mark as failed" Prisma update itself fails, that error
  *     is logged at ``error`` level with the container ID so ops can find
  *     stuck-in-pending rows.
+ *   - An upload the process did not survive is ended the same way at the next
+ *     start (``interruptedUploads.ts``).
  */
 
 import * as fs from 'fs/promises';
@@ -131,6 +133,7 @@ async function buildFlatFieldForUpload(
   channels: ChannelMeta[],
   references: FlatFieldReferenceFile[],
   video: string,
+  videoName: string,
   onProgress?: ProgressCallback
 ): Promise<{ channels: FlatFieldChannelOutcome[] }> {
   const correctable = channels.filter(
@@ -153,6 +156,8 @@ async function buildFlatFieldForUpload(
       })),
       references,
       video,
+      // Of a file with several channels the name says nothing about one.
+      ...(channels.length === 1 ? { videoName } : {}),
       onProgress,
     });
     return { channels: result.channels };
@@ -208,7 +213,7 @@ function videoContainerStorageKey(
 /** Absolute filesystem path for the container directory — UPLOAD_DIR
  *  prepended to the storage key. Used for `mkdir`, `rm`, sharp/extract
  *  I/O. Stays in node `path` (OS separators) so Windows dev still works. */
-function videoContainerDir(projectId: string, containerId: string): string {
+export function videoContainerDir(projectId: string, containerId: string): string {
   return path.join(
     config.UPLOAD_DIR,
     'projects',
@@ -340,6 +345,7 @@ async function moveDir(srcDir: string, destDir: string): Promise<void> {
  * which is every ordinary upload, and costs no query in that case.
  */
 async function withSparseFrameIds(
+  tx: Prisma.TransactionClient,
   containerId: string,
   channels: ChannelMeta[]
 ): Promise<ChannelMeta[]> {
@@ -350,7 +356,7 @@ async function withSparseFrameIds(
     return channels;
   }
 
-  const rows = await prisma.image.findMany({
+  const rows = await tx.image.findMany({
     where: { parentVideoId: containerId },
     select: { id: true, frameIndex: true },
   });
@@ -469,6 +475,9 @@ async function correctDriftForContainer(
   }
 }
 
+/** One row is created per frame, and a movie can have thousands. */
+const FINALIZE_TX_OPTIONS = { timeout: 60_000, maxWait: 10_000 } as const;
+
 /**
  * Finalize one video container: pick the default (segmentation-source)
  * channel, generate a thumbnail from its first frame, create the child
@@ -556,42 +565,56 @@ async function finalizeContainer(params: {
     frameIndex: i,
     isVideoContainer: false,
   }));
-  if (frameRows.length > 0) {
-    await prisma.image.createMany({ data: frameRows });
-  }
-
-  // Mirror every sparse channel's index-space gap map into id space, now that
-  // the frame rows exist. The extractor can only ever report INDICES — the rows
-  // it would need to name are created three lines above it — so this is the one
-  // place the two representations are written, and therefore the one place they
-  // could disagree.
-  const channelsForDb = await withSparseFrameIds(containerId, result.channels);
-
   const containerKey = videoContainerStorageKey(projectId, containerId);
-  await prisma.image.update({
-    where: { id: containerId },
-    data: {
-      name: displayName,
-      originalPath: params.originalStorageKey,
-      thumbnailPath: path.posix.join(containerKey, 'thumbnail.jpg'),
-      width: result.width || null,
-      height: result.height || null,
-      frameCount: result.frameCount,
-      videoDurationMs: result.durationMs ?? null,
-      // Calibration extracted from the upload (ND2 voxel_size /
-      // OME-TIFF Pixels / ImageJ finterval). Both null when the source
-      // carries no metadata — the export modal lets users override.
-      pixelSizeUm: result.pixelSizeUm ?? null,
-      frameIntervalMs: result.frameIntervalMs ?? null,
-      // Validated again by the extractor mapping (`validFrameTimesMs`); null
-      // is written as SQL NULL, never as a JSON null.
-      frameTimesMs: result.frameTimesMs ?? Prisma.DbNull,
-      channels: channelsForDb as unknown as object,
-      segmentationStatus: 'no_segmentation',
-      ...(params.fileSize !== undefined ? { fileSize: params.fileSize } : {}),
-      ...(params.mimeType !== undefined ? { mimeType: params.mimeType } : {}),
-    },
-  });
+  await prisma.$transaction(async tx => {
+    if (frameRows.length > 0) {
+      await tx.image.createMany({ data: frameRows });
+    }
+
+    // Mirror every sparse channel's index-space gap map into id space, now that
+    // the frame rows exist. The extractor can only ever report INDICES — the
+    // rows it would need to name are created just above — so this is the one
+    // place the two representations are written, and therefore the one place
+    // they could disagree.
+    const channelsForDb = await withSparseFrameIds(
+      tx,
+      containerId,
+      result.channels
+    );
+
+    // Only while the upload is still under way. A backend that started in the
+    // meantime has ended it and deleted its files (`endInterruptedUploads`):
+    // finished all the same, the video would have rows and no pictures.
+    const { count } = await tx.image.updateMany({
+      where: { id: containerId, segmentationStatus: 'pending_extraction' },
+      data: {
+        name: displayName,
+        originalPath: params.originalStorageKey,
+        thumbnailPath: path.posix.join(containerKey, 'thumbnail.jpg'),
+        width: result.width || null,
+        height: result.height || null,
+        frameCount: result.frameCount,
+        videoDurationMs: result.durationMs ?? null,
+        // Calibration extracted from the upload (ND2 voxel_size /
+        // OME-TIFF Pixels / ImageJ finterval). Both null when the source
+        // carries no metadata — the export modal lets users override.
+        pixelSizeUm: result.pixelSizeUm ?? null,
+        frameIntervalMs: result.frameIntervalMs ?? null,
+        // Validated again by the extractor mapping (`validFrameTimesMs`); null
+        // is written as SQL NULL, never as a JSON null.
+        frameTimesMs: result.frameTimesMs ?? Prisma.DbNull,
+        channels: channelsForDb as unknown as object,
+        segmentationStatus: 'no_segmentation',
+        ...(params.fileSize !== undefined ? { fileSize: params.fileSize } : {}),
+        ...(params.mimeType !== undefined ? { mimeType: params.mimeType } : {}),
+      },
+    });
+    if (count === 0) {
+      throw new Error(
+        'The server restarted during the upload; please upload the video again'
+      );
+    }
+  }, FINALIZE_TX_OPTIONS);
 }
 
 /**
@@ -712,6 +735,7 @@ export async function uploadVideoFromFile(options: {
       channels,
       references,
       video,
+      originalName,
       p => report(p.progress)
     );
   };
@@ -978,6 +1002,14 @@ export async function uploadVideoFromFile(options: {
         )
       : undefined;
 
+    // The multi-position source ND2 has been fully split into per-position
+    // frames + TIFF originals; drop it so it isn't counted/served as position
+    // 0's original (its key will point at position 0's TIFF). ``originalPath``
+    // is the same join computed when the source was first persisted. Before the
+    // first position is finished: a restart keeps a finished video's folder as
+    // it is, and nothing would delete the source from it afterwards.
+    await fs.rm(originalPath, { force: true }).catch(() => undefined);
+
     for (const [i, p] of placed.entries()) {
       const originalStat = await fs.stat(path.join(p.cBaseDir, p.originalFile));
       await finalizeContainer({
@@ -1002,12 +1034,6 @@ export async function uploadVideoFromFile(options: {
         { index: i + 1, total: placed.length }
       );
     }
-
-    // The multi-position source ND2 has been fully split into per-position
-    // frames + TIFF originals; drop it so it isn't counted/served as position
-    // 0's original (its key now points at position 0's TIFF). ``originalPath``
-    // is the same join computed when the source was first persisted.
-    await fs.rm(originalPath, { force: true }).catch(() => undefined);
 
     reportProgress('completed', 1.0, 'Video ready', 'images.upload.op.videoReady');
     logger.info('Multi-position video upload complete', 'VideoUploadService', {

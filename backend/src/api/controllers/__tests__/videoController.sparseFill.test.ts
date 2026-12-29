@@ -21,6 +21,7 @@ const { prismaMock, fsAccessMock } = vi.hoisted(() => ({
   prismaMock: {
     image: {
       findUnique: vi.fn() as ReturnType<typeof vi.fn>,
+      findMany: vi.fn() as ReturnType<typeof vi.fn>,
       update: vi.fn() as ReturnType<typeof vi.fn>,
     },
     user: { findUnique: vi.fn() as ReturnType<typeof vi.fn> },
@@ -38,11 +39,14 @@ vi.mock('../../../utils/config', () => ({
 }));
 vi.mock('fs/promises', () => ({ access: fsAccessMock }));
 
-const { mockError } = vi.hoisted(() => ({ mockError: vi.fn() }));
+const { mockError, mockSuccess } = vi.hoisted(() => ({
+  mockError: vi.fn(),
+  mockSuccess: vi.fn(),
+}));
 vi.mock('../../../utils/response', () => ({
   ResponseHelper: {
     error: mockError,
-    success: vi.fn(),
+    success: mockSuccess,
     badRequest: vi.fn(),
     unauthorized: vi.fn(),
     forbidden: vi.fn(),
@@ -210,5 +214,41 @@ describe('getFrameData — sparse channel forward fill', () => {
       expect.stringContaining('Frame data not found'),
       404
     );
+  });
+});
+
+describe('getVideoFrames — a sparse channel whose stand-in frame was deleted', () => {
+  it('names no deleted frame; the gap is then asked for by its own id', async () => {
+    const sparse = {
+      ...SPARSE_CHANNELS[0],
+      sparseFillFrameIds: { f1: 'f0', f2: 'f0', f4: 'f3', f5: 'f3' },
+    };
+    // A test above that ends in a 400 leaves its second answer unread.
+    prismaMock.image.findUnique.mockReset().mockResolvedValueOnce({
+      id: CONTAINER,
+      projectId: PROJECT,
+      isVideoContainer: true,
+      parentVideoId: null,
+      channels: [sparse, SPARSE_CHANNELS[1]],
+    });
+    prismaMock.user.findUnique.mockResolvedValueOnce({ email: 'u@test.com' });
+    prismaMock.project.findFirst.mockResolvedValueOnce({ id: PROJECT });
+    // Frame 0 was deleted.
+    prismaMock.image.findMany.mockResolvedValueOnce(
+      [1, 2, 3, 4, 5].map(i => ({ id: `f${i}`, frameIndex: i }))
+    );
+
+    await VideoController.getVideoFrames(
+      makeReq(CONTAINER, 'Channel_1'),
+      makeRes()
+    );
+
+    const { channels } = mockSuccess.mock.calls[0][1];
+    expect(channels).toEqual([
+      { ...sparse, sparseFillFrameIds: { f4: 'f3', f5: 'f3' } },
+      SPARSE_CHANNELS[1],
+    ]);
+    // Which PICTURE a gap shows is still said: the frame-data route needs it.
+    expect(channels[0].sparseFill).toEqual(SPARSE_CHANNELS[0].sparseFill);
   });
 });

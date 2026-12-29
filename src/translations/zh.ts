@@ -3694,6 +3694,7 @@ export default {
     page: {
       loading: '正在加载微管…',
       loadFailed: '无法加载此视频的微管。',
+      channelCoverage: '该通道在视频的部分帧上没有图像，因此没有时空图。',
       trackGone: '该微管已不在视频中（视频已重新跟踪）。',
       saved: '轨迹已保存',
       saveFailed: '保存失败。您的更改仍保留在此。',

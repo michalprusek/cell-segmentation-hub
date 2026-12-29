@@ -367,8 +367,8 @@ export const useProjectData = (
       // a 300-frame video with no segmentation therefore fired ~1200 requests
       // that could only ever 404, each holding a timer, and the editor spent the
       // playback stuttering and stalling on the loading gate. An image whose
-      // status says it was never segmented is not in a race with anything: a 404
-      // is the final answer, not a slow one.
+      // status says it was never segmented is not in a race with anything: an
+      // empty answer is final, not a slow one.
       //
       // An unknown status (image not in the local list yet) keeps the retries —
       // that is the conservative direction, and it is genuinely a race.

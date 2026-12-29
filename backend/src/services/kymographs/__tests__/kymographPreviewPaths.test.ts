@@ -22,6 +22,7 @@ import {
   kymographPreviewDirKey,
   kymographPreviewFileKey,
   kymographPreviewUrl,
+  hasStandIns,
   kymographPreviewVersion,
   removeKymographPreviewDir,
   resolvePreviewColour,
@@ -32,6 +33,7 @@ const BASE = {
   channel: 'GFP',
   colour: null,
   containerUpdatedAt: new Date(1700000000000),
+  standIns: false,
 };
 
 beforeEach(() => {
@@ -70,6 +72,21 @@ describe('kymographPreviewVersion', () => {
         containerUpdatedAt: new Date(1700000000001),
       })
     ).not.toBe(kymographPreviewVersion(BASE));
+  });
+
+  it('changes for a channel with stand-in frames, whose gaps were drawn from a fill before', () => {
+    expect(kymographPreviewVersion({ ...BASE, standIns: true })).not.toBe(
+      kymographPreviewVersion(BASE)
+    );
+    const channels = [
+      { name: 'IRM', sparseFill: { '1': 0 } },
+      { name: 'GFP', sparseFill: {} },
+      { name: 'RFP' },
+    ];
+    expect(['IRM', 'GFP', 'RFP', 'gone'].map(c => hasStandIns(channels, c))).toEqual(
+      [true, false, false, false]
+    );
+    expect(hasStandIns(null, 'IRM')).toBe(false);
   });
 
   it('changes with the geometry and the channel', () => {

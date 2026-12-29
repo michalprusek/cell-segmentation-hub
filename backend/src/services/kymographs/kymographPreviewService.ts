@@ -57,6 +57,7 @@ import type {
 import { WebSocketService } from '../websocketService';
 import {
   buildKymographBatch,
+  framesWithoutChannel,
   ML_BATCH_MAX_OUTPUT_PIXELS,
   type KymographBatchOutcome,
 } from '../kymographService';
@@ -69,6 +70,7 @@ import { getTrackIndex, trackGeometryHash, type TrackIndex } from './trackIndex'
 import { toChannelDtos } from './kymographCatalog';
 import {
   KYMO_PREVIEW_VERSION_PATTERN,
+  hasStandIns,
   kymographPreviewAbsPath,
   kymographPreviewChannelDirKey,
   kymographPreviewDirKey,
@@ -225,6 +227,17 @@ export class KymographPreviewService {
     if (missing.length === 0) {
       return { queued: false, missing: 0 };
     }
+    if (
+      framesWithoutChannel(
+        row.channels,
+        channel,
+        index.frames.map(f => f.imageId)
+      ) > 0
+    ) {
+      // No kymograph can be drawn (`KymographChannelCoverageError`): the cards
+      // say "No preview" instead of waiting for one.
+      return { queued: false, missing: missing.length };
+    }
     // Backed-off tracks still count as missing; they only queue nothing.
     const renderable = missing.filter(
       p => !this.isBackedOff(containerId, channel, p)
@@ -337,6 +350,7 @@ export class KymographPreviewService {
       channel,
       colour,
       containerUpdatedAt: row.updatedAt,
+      standIns: hasStandIns(row.channels, channel),
     });
     const filePath = kymographPreviewAbsPath(
       kymographPreviewFileKey(row.projectId, row.id, channel, trackId, version)

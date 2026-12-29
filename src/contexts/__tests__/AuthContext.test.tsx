@@ -384,6 +384,7 @@ describe('AuthContext – signOut', () => {
     expect(vi.mocked(apiClient.logout)).toHaveBeenCalled();
     expect(result.current.isAuthenticated).toBe(false);
     expect(result.current.user).toBeNull();
+    expect(findEmitted('signed_out')).toBeDefined();
   });
 
   it('clears local state and emits logout_error even when logout API throws', async () => {
@@ -408,6 +409,7 @@ describe('AuthContext – signOut', () => {
     expect(result.current.isAuthenticated).toBe(false);
     expect(result.current.user).toBeNull();
     await waitFor(() => expect(findEmitted('logout_error')).toBeDefined());
+    expect(findEmitted('signed_out')).toBeDefined();
   });
 });
 

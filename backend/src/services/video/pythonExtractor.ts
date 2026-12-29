@@ -575,6 +575,9 @@ export async function buildFlatFieldInContainers(spec: {
   references: { path: string; name: string }[];
   /** The uploaded movie, read for its data type and acquisition metadata. */
   video?: string;
+  /** The movie's file name, for a movie of ONE channel: it gives the laser line
+   *  of a channel that records none. */
+  videoName?: string;
   onProgress?: ProgressCallback;
 }): Promise<FlatFieldBuildResult> {
   const { onProgress, ...request } = spec;
