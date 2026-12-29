@@ -16,6 +16,7 @@
 
 import * as fs from 'fs/promises';
 import * as path from 'path';
+import { isDeepStrictEqual } from 'util';
 import { Request, Response } from 'express';
 import { prisma } from '../../db/prismaClient';
 import {
@@ -37,6 +38,8 @@ import { ApiError } from '../../middleware/error';
 import type { VideoUploadProgressEvent } from '../../services/videoUploadService';
 import { removeChannelFromFrames } from '../../services/removeChannelService';
 import { addChannelToFrames } from '../../services/addChannelService';
+import { lockChannels, writeChannels } from '../../services/channelList';
+import { framePictures } from '../../services/framePictures';
 import { isVideoFilename } from '../../services/video/videoExtractor';
 import {
   isSafeChannelName,
@@ -218,6 +221,9 @@ async function assertProjectAccess(
   }
   return userId;
 }
+
+const CHANNELS_HAVE_CHANGED =
+  'The channels of this video have changed; reload the page';
 
 /** Common image row loader used by the video / frame controllers.
  *  Returns null on bad id / missing row after writing the response. */
@@ -780,8 +786,10 @@ export class VideoController {
         // ``originalPath`` is the full storage key relative to UPLOAD_DIR
         // (e.g. ``projects/<pid>/images/<cid>/original.nd2`` for a video
         // container, or ``<userId>/<projectId>/originals/...`` for a
-        // standalone upload). Joining directly preserves both shapes.
-        absPath = path.join(config.UPLOAD_DIR, image.originalPath);
+        // standalone upload). Joining directly preserves both shapes. A frame's
+        // is its own picture, or on a gap the one that stands in for it.
+        const pictureOf = await framePictures([image]);
+        absPath = path.join(config.UPLOAD_DIR, pictureOf(image));
       }
 
       // Defence in depth: ensure the resolved path is still under the
@@ -985,25 +993,25 @@ export class VideoController {
       const storedChannels = Array.isArray(image.channels)
         ? (image.channels as unknown as ChannelDTO[])
         : [];
-      // Pinned to the original file first: the body decides the ORDER, and may
-      // leave a channel out, and neither moves a channel within the file.
+      // Pinned to the original file first: the body decides the ORDER, which
+      // does not move a channel within the file.
       const storedByName = new Map(
         pinSourceIndices(storedChannels.filter(c => c?.name)).map(
           c => [c.name, c] as const
         )
       );
-      // A name the row does not have comes from a page opened before the channel
-      // was removed: written back, it would point at another channel's plane.
-      if (channels.some(c => !storedByName.has(c.name))) {
-        ResponseHelper.error(
-          res,
-          'The channels of this video have changed; reload the page',
-          409
-        );
-        return;
-      }
+      // Other names than the row's come from a page opened before a channel was
+      // added or removed: written back, the added one would be lost, and the
+      // removed one would point at another channel's plane.
       if (new Set(channels.map(c => c.name)).size !== channels.length) {
         ResponseHelper.error(res, 'Each channel may be listed once', 400);
+        return;
+      }
+      if (
+        channels.length !== storedByName.size ||
+        channels.some(c => !storedByName.has(c.name))
+      ) {
+        ResponseHelper.error(res, CHANNELS_HAVE_CHANGED, 409);
         return;
       }
       // Set by the merge below when a channel carries a key this server will
@@ -1059,10 +1067,19 @@ export class VideoController {
         return;
       }
 
-      await prisma.image.update({
-        where: { id: imageId },
-        data: { channels: merged as unknown as object },
+      // Only over the list this was merged with.
+      const written = await prisma.$transaction(async tx => {
+        const now = await lockChannels(tx, image.id);
+        if (!isDeepStrictEqual(now, storedChannels)) {
+          return false;
+        }
+        await writeChannels(tx, image.id, merged);
+        return true;
       });
+      if (!written) {
+        ResponseHelper.error(res, CHANNELS_HAVE_CHANGED, 409);
+        return;
+      }
 
       ResponseHelper.success(res, { imageId, channels: merged });
     } catch (err) {

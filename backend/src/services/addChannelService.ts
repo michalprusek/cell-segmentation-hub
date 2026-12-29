@@ -26,6 +26,7 @@ import sharp from 'sharp';
 import { prisma } from '../db/prismaClient';
 import { config } from '../utils/config';
 import { logger } from '../utils/logger';
+import { standInFrame } from '../utils/channelPath';
 import {
   ChannelMeta,
   isSafeChannelName,
@@ -35,6 +36,7 @@ import { isMicrotubuleProject } from '../types/validation';
 import { detectVideoKind, extractVideoSafe } from './video/videoExtractor';
 import { alignChannelFrames, ChannelAlignJob } from './video/pythonExtractor';
 import { frameStorageKey } from './videoUploadService';
+import { lockChannels, writeChannels } from './channelList';
 import { isIrmChannel, resolveSegmentationSource } from './video/types';
 
 const MAX_DISPLAY_NAME_LEN = 128;
@@ -853,7 +855,10 @@ export async function addChannelToFrames(
               reference: frameChannelAbs(
                 storageProjectId,
                 containerId,
-                target.frameIndex,
+                standInFrame(
+                  existing.find(c => c.name === segSourceName),
+                  target.frameIndex
+                ),
                 segSourceName
               ),
               out: outAbs,
@@ -944,21 +949,20 @@ export async function addChannelToFrames(
       }
     }
 
-    // 9. Append new channels to each container's channels JSON (transaction).
-    await prisma.$transaction(
-      [...newChannelsByContainer.entries()].map(([containerId, added]) => {
-        const container = containerById.get(containerId);
-        const existing: ChannelMeta[] = Array.isArray(container?.channels)
-          ? (container!.channels as unknown as ChannelMeta[])
-          : [];
-        return prisma.image.update({
-          where: { id: containerId },
-          data: {
-            channels: [...existing, ...added] as unknown as object,
-          },
-        });
-      })
-    );
+    // 9. Append new channels to each container's channels JSON (transaction),
+    //    as it is now: the user may have changed it while the frames aligned.
+    //    One order of videos, so that two of these cannot deadlock.
+    await prisma.$transaction(async tx => {
+      for (const containerId of [...newChannelsByContainer.keys()].sort()) {
+        const added = newChannelsByContainer.get(containerId) ?? [];
+        const now = await lockChannels(tx, containerId);
+        await writeChannels(tx, containerId, [
+          // One name is one set of files, and these were written last.
+          ...now.filter(c => !added.some(a => a.name === c.name)),
+          ...added,
+        ]);
+      }
+    });
 
     logger.info('Channel added to selected frames', 'AddChannelService', {
       projectId,

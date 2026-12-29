@@ -18,6 +18,7 @@ import fs from 'fs/promises';
 import { prisma } from '../db/prismaClient';
 import { config } from '../utils/config';
 import { logger } from '../utils/logger';
+import { lockChannels, writeChannels } from './channelList';
 import { frameStorageKey } from './videoUploadService';
 import { isMicrotubuleProject } from '../types/validation';
 import { pinSourceIndices, type ChannelMeta } from './video/types';
@@ -245,6 +246,44 @@ async function deleteFrameChannelFiles(
 }
 
 /**
+ * What removing the channel from `selected` does to one video, and which
+ * channel each stripped frame shows afterwards; null when it changes nothing.
+ *
+ * A frame with NONE left has no pixels at all, and that is deleting the frame,
+ * which the gallery already offers as its own operation: refused rather than
+ * leaving a row pointing at nothing. The dependent GAP frames are checked too:
+ * they lose their pixels exactly the same way when the anchor they read from
+ * goes, so judging only `removedFrameIds` would leave a gap covered by nothing.
+ */
+function planRemoval(
+  channels: readonly ChannelMeta[],
+  frames: readonly FrameRef[],
+  selected: ReadonlySet<string>,
+  channelName: string
+): { plan: ChannelRemovalPlan; survivorFor: Map<string, string> } | null {
+  const plan = applyChannelRemoval(channels, frames, [...selected], channelName);
+  if (!plan.changed) {
+    return null;
+  }
+  const survivorFor = new Map<string, string>();
+  for (const frameId of [
+    ...plan.removedFrameIds,
+    ...plan.sparseDependentsDropped,
+  ]) {
+    const survivor = plan.channels.find(
+      c => !c.frameIds || c.frameIds.includes(frameId)
+    );
+    if (!survivor) {
+      throw new Error(
+        `Cannot remove '${channelName}': it is the last channel on one or more of the selected frames. Delete those frames instead.`
+      );
+    }
+    survivorFor.set(frameId, survivor.name);
+  }
+  return { plan, survivorFor };
+}
+
+/**
  * Remove `channelName` from the selected frames.
  *
  * Deliberately tolerant of frames the channel does not cover: the project grid
@@ -319,10 +358,8 @@ export async function removeChannelFromFrames(
   // no way to tell which half.
   interface ContainerPlan {
     containerId: string;
-    plan: ChannelRemovalPlan;
+    selected: Set<string>;
     frames: { id: string; frameIndex: number; originalPath: string | null }[];
-    indexById: Map<string, number>;
-    survivorFor: Map<string, string>;
   }
   const planned: ContainerPlan[] = [];
 
@@ -345,78 +382,33 @@ export async function removeChannelFromFrames(
       frameIndex: r.frameIndex ?? 0,
       originalPath: r.originalPath ?? null,
     }));
-    const indexById = new Map(frames.map(f => [f.id, f.frameIndex]));
-
     const existing: ChannelMeta[] = Array.isArray(container.channels)
       ? (container.channels as unknown as ChannelMeta[])
       : [];
-
-    const plan = applyChannelRemoval(
-      existing,
-      frames,
-      [...selected],
-      channelName
-    );
-    if (!plan.changed) {
-      continue;
+    if (planRemoval(existing, frames, selected, channelName)) {
+      planned.push({ containerId: container.id, selected, frames });
     }
-
-    // Which channel each stripped frame will show afterwards. A frame with
-    // NONE left has no pixels at all — that is deleting the frame, which the
-    // gallery already offers as its own operation, so refuse rather than leave
-    // a row pointing at nothing.
-    //
-    // The dependent GAP frames are checked too: they lose their pixels exactly
-    // the same way when the anchor they read from goes, so judging only
-    // `removedFrameIds` would leave a gap covered by nothing.
-    const survivorFor = new Map<string, string>();
-    for (const frameId of [
-      ...plan.removedFrameIds,
-      ...plan.sparseDependentsDropped,
-    ]) {
-      const survivor = plan.channels.find(c => {
-        const cov = c.frameIds;
-        return !cov || cov.includes(frameId);
-      });
-      if (!survivor) {
-        throw new Error(
-          `Cannot remove '${channelName}': it is the last channel on one or more of the selected frames. Delete those frames instead.`
-        );
-      }
-      survivorFor.set(frameId, survivor.name);
-    }
-
-    planned.push({
-      containerId: container.id,
-      plan,
-      frames,
-      indexById,
-      survivorFor,
-    });
   }
 
   // Second pass: every plan is valid, so mutate.
-  for (const { containerId, plan, frames, indexById, survivorFor } of planned) {
-    for (const frameId of [
-      ...plan.removedFrameIds,
-      ...plan.sparseDependentsDropped,
-    ]) {
-      const frameIndex = indexById.get(frameId);
-      if (frameIndex === undefined) {
-        continue;
-      }
-      result.filesDeleted += await deleteFrameChannelFiles(
-        storageProjectId,
-        containerId,
-        frameIndex,
-        channelName
-      );
-    }
+  for (const { containerId, selected, frames } of planned) {
+    const indexById = new Map(frames.map(f => [f.id, f.frameIndex]));
 
-    await prisma.image.update({
-      where: { id: containerId },
-      data: { channels: plan.channels as unknown as object },
+    // Planned again on the list as it is now, and written before any file
+    // goes: of two people removing the last two channels, the second is
+    // refused with every file still in place.
+    const removal = await prisma.$transaction(async tx => {
+      const now = await lockChannels(tx, containerId);
+      const planNow = planRemoval(now, frames, selected, channelName);
+      if (planNow) {
+        await writeChannels(tx, containerId, planNow.plan.channels);
+      }
+      return planNow;
     });
+    if (!removal) {
+      continue;
+    }
+    const { plan, survivorFor } = removal;
 
     // The gallery renders each frame from its `originalPath`. Deleting the PNG
     // without moving that column leaves a 404 per frame — seen in a real
@@ -442,6 +434,20 @@ export async function removeChannelFromFrames(
           ),
         },
       });
+    }
+
+    // Last: a removal cut off before this leaves files nothing points at.
+    for (const frameId of survivorFor.keys()) {
+      const frameIndex = indexById.get(frameId);
+      if (frameIndex === undefined) {
+        continue;
+      }
+      result.filesDeleted += await deleteFrameChannelFiles(
+        storageProjectId,
+        containerId,
+        frameIndex,
+        channelName
+      );
     }
 
     // A frame repointed at a surviving channel has different pixels.

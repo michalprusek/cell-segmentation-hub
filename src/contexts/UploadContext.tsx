@@ -71,6 +71,8 @@ export interface UploadSession {
   /** Lines about the RESULT that outlive the progress text: which channels a
    *  flat-field correction applies to, and which not and why. */
   notices?: UploadNotice[];
+  /** The user signed out while it ran: it goes when it ends. */
+  ownerLeft?: boolean;
 }
 
 interface UploadContextType {
@@ -172,17 +174,25 @@ export const UploadProvider: React.FC<{ children: React.ReactNode }> = ({
   }, [sessions]);
 
   // The next person to sign in on this browser must not see whose files these
-  // were. An upload still running keeps its card until it ends.
+  // were. An upload still running keeps its card until it ends, no longer.
   useEffect(() => {
     const forget = () =>
       setSessions(prev =>
         Object.fromEntries(
-          Object.entries(prev).filter(([, s]) => s.status === 'uploading')
+          Object.entries(prev).map(([id, s]) => [id, { ...s, ownerLeft: true }])
         )
       );
     authEventEmitter.on('signed_out', forget);
     return () => authEventEmitter.off('signed_out', forget);
   }, []);
+  useEffect(() => {
+    const over = (s: UploadSession) => s.ownerLeft && s.status !== 'uploading';
+    if (Object.values(sessions).some(over)) {
+      setSessions(prev =>
+        Object.fromEntries(Object.entries(prev).filter(([, s]) => !over(s)))
+      );
+    }
+  }, [sessions]);
 
   // AbortController in a ref — NOT using useAbortController hook to avoid
   // auto-abort on unmount. The context provider lives at the app root and

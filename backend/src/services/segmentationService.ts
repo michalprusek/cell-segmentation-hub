@@ -57,6 +57,7 @@ import {
   type StaticChannelLike,
 } from './staticChannelProjection';
 import { projectStaticChannelResult } from './staticChannelProjectionService';
+import { framePictures } from './framePictures';
 import { resolveSegmentationSource } from './video/types';
 import { serialiseImageMetricsForStorage } from './metrics/rasterImageMetrics';
 import {
@@ -1053,6 +1054,7 @@ export interface ImageForSegmentation {
   id: string;
   name: string;
   originalPath: string;
+  parentVideoId?: string | null;
   mimeType?: string | null;
   width?: number | null;
   height?: number | null;
@@ -2161,6 +2163,7 @@ export class SegmentationService {
       // Create FormData for batch request
       const formData = new FormData();
       const storage = getStorageProvider();
+      const pictureOf = await framePictures(images);
 
       // Track valid images and their original indices
       const validImageIndices: number[] = [];
@@ -2176,7 +2179,7 @@ export class SegmentationService {
           );
           continue;
         }
-        const imageBuffer = await storage.getBuffer(image.originalPath);
+        const imageBuffer = await storage.getBuffer(pictureOf(image));
         formData.append('files', imageBuffer, {
           filename: safeMlFilename(image),
           contentType: image.mimeType || 'image/jpeg',

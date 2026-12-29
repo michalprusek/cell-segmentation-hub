@@ -177,6 +177,7 @@ are corrected and some are not, a signal, or an answer that never arrived.
 """
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import re
@@ -213,9 +214,13 @@ LASER_LINES_NM = frozenset({405, 445, 457, 458, 473, 476, 488, 491, 514, 515, 53
                             730, 750, 785, 808})
 #: A three-digit number in a channel name (``mt_pipeline.layout._WAVELENGTH``).
 _WAVELENGTH = re.compile(r"(?<!\d)(\d{3})(?!\d)")
-#: A three-digit number standing on its own in a FILE name: not glued to a
-#: letter in front, where a plasmid or sample code stands (``pll445``).
-_FILE_WAVELENGTH = re.compile(r"(?<![A-Za-z\d])(\d{3})(?!\d)")
+#: A three-digit number standing on its own in a FILE name, or before ``nm``:
+#: not glued to a letter in front, where a plasmid or sample code stands
+#: (``pll445``), nor behind, and not a time, a power or a dilution
+#: (``488ms``, ``405 mW``, ``514x``).
+_FILE_WAVELENGTH = re.compile(
+    r"(?<![A-Za-z\d])(\d{3})(?:nm)?(?![A-Za-z\d])(?![\s_\-]*(?:msec|ms|mw|x)(?![A-Za-z]))",
+    re.IGNORECASE)
 #: A name that says it is a solution image: Assays' solution role
 #: (``mt_pipeline.layout._ROLE_PATTERNS``), matched on the lower-cased name.
 SOLUTION_NAME = re.compile(r"(?<![a-z])in[\s_\-]*sol|(?<![a-z])solution")
@@ -249,7 +254,8 @@ EXIT_REWRITE_FAILED = 4
 #: timepoints. Each is block-averaged on arrival, so 64 fields of 2048 x 2048
 #: hold ~64 MB per channel.
 MAX_REFERENCE_PLANES = 64
-#: Movie planes the offset is estimated from, spread over frames and positions.
+#: Movie planes the offset is estimated from: at least one of every position
+#: (:func:`_offset_order`), so more when an upload has more positions.
 MAX_OFFSET_PLANES = 64
 #: A reference this large is not a solution image someone picked on purpose. A
 #: TIFF is decoded whole (``extract_tiff_stack._load_and_resolve``), so this is
@@ -847,9 +853,8 @@ def video_channels(path: Optional[Path]) -> dict[str, dict]:
 
     ``{"excitationNm", "light", "config", "setup"}``, each None (or "") when not
     recorded. Named as the extractor named the container's channels
-    (``extract_nd2._build_channel_meta``). A name two channels share says
-    nothing and is left out; so is every channel when the file cannot be read
-    (the channel then has no stored line and no light path, never a guessed
+    (``extract_nd2._build_channel_meta``). Empty when the file cannot be read
+    (a channel then has no stored line and no light path, never a guessed
     one)."""
     if path is None or path.suffix.lower() != ".nd2" or not path.is_file():
         return {}
@@ -867,8 +872,7 @@ def video_channels(path: Optional[Path]) -> dict[str, dict]:
     except Exception:  # noqa: BLE001 - a missing hint, never a failure
         return {}
     return {name: {"excitationNm": ex, "light": light, "config": config, "setup": setup}
-            for name, ex, (light, config), setup in zip(names, excitations, paths, setups)
-            if names.count(name) == 1}
+            for name, ex, (light, config), setup in zip(names, excitations, paths, setups)}
 
 
 def video_acquired_at(path: Optional[Path]) -> Optional[str]:
@@ -1035,7 +1039,11 @@ def match_reference(channel: dict, candidates: list[RefChannel],
                 # way: a reference of the movie's own job can hold two channels
                 # of one line (TIRF 488 and New), and only the configuration the
                 # movie's channel took says which one.
-                same = [c for c in hits if _same_setting(channel, c)]
+                # Not when the file has that channel twice: the extractor then
+                # numbers the names, and a number is a place in the file.
+                same = [c for c in hits if any(
+                    _same_setting(channel, s) and (s.label, s.config) == (c.label, c.config)
+                    for s in hits)]
                 hits = same if len(same) == 1 else hits
         if len(hits) == 1:
             return hits[0], "", ""
@@ -1134,6 +1142,21 @@ def _stored_frames(container: Path, channel: str) -> list[tuple[Path, int, int]]
     return out
 
 
+def _offset_order(positions: list[list]) -> list:
+    """Every frame of ``positions``, in the order the offset is read from them:
+    one of each position in turn, each position's own spread over its length
+    first. The darkest position decides (:meth:`flat_field.MovieSample.offset`),
+    so none may be missed because the others are longer, or because a channel
+    exposed every other frame has its gaps on every frame picked."""
+    share = -(-MAX_OFFSET_PLANES // max(1, len(positions)))
+    order = []
+    for frames in positions:
+        first = _spread(frames, share)
+        taken = set(first)
+        order.append(first + [f for f in frames if f not in taken])
+    return [f for turn in itertools.zip_longest(*order) for f in turn if f is not None]
+
+
 RAW_DTYPES = ("uint8", "uint16")
 
 
@@ -1200,17 +1223,12 @@ def movie_offset(containers: list[Path], channel: str, reference_dtype: str,
     if (source_dtype == "uint8") != (reference_dtype == "uint8"):
         raise ValueError(f"the movie holds {source_dtype} counts and the reference "
                          f"{reference_dtype}; they are not one camera setting")
-    stored = [f for c in containers for f in _stored_frames(c, channel)]
-    if not stored:
+    positions = [f for f in (_stored_frames(c, channel) for c in containers) if f]
+    if not positions:
         raise flat_field.FlatFieldError("no_planes", f"no stored frame of {channel}")
-    sample = flat_field.MovieSample(MAX_OFFSET_PLANES)
+    sample = flat_field.MovieSample(max(MAX_OFFSET_PLANES, len(positions)))
     shape: Optional[tuple[int, int]] = None
-    first = _spread(stored, MAX_OFFSET_PLANES)
-    # The rest is read only while planes are missing: a channel exposed every
-    # other frame can have its gaps on every one of the spread-out frames.
-    taken = set(first)
-    rest = [f for f in stored if f not in taken]
-    for p, dy, dx in first + rest:
+    for p, dy, dx in _offset_order(positions):
         if sample.full:
             break
         with Image.open(p) as im:

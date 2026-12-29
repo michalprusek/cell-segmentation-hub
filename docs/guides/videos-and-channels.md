@@ -419,7 +419,7 @@ movie's own frames of that channel (the darkest 0.1 % of their 4×4 block means;
 over single pixels the noise would put it about 12 counts low), never from the
 reference, whose darkest pixels are offset plus signal. Of several positions the
 one that reads lowest gives it: they share the camera, and a dense layer in some
-of them can only read higher. The profile is stored in
+of them can only read higher. At least one frame of every position is read. The profile is stored in
 `flat_field.json` next to the original (no such file when no channel was
 corrected); the reference file itself is not kept.
 A multi-position ND2 gets one profile for all its positions (one camera, one
@@ -565,9 +565,10 @@ Two source modes:
 | A single **image**   | Converted to grayscale and **stamped onto every selected frame**. The channel is marked as a static source.                                                                                        |
 | A **video or stack** | Paired frame by frame. All selected frames must belong to **one** container, the source's frame count must **exactly equal** the number of selected frames, and the pixel grid must match exactly. |
 
-The new channel is appended as `fluorescent`, never as the segmentation source,
-and is backed by per-frame PNGs. If you selected only some frames, the channel
-records which ones it covers.
+The new channel is appended as `fluorescent`, or as `irm` when its name says so
+(IRM, BF, DIC, TL), and is backed by per-frame PNGs. It becomes the segmentation
+source only as an `irm` channel of a video that has none marked. If you selected
+only some frames, the channel records which ones it covers.
 
 Alignment failures here **do** surface, as a warning toast distinguishing "no
 correlation", "implausible shift" and "size mismatch". The frames are still

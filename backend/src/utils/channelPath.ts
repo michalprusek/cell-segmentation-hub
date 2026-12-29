@@ -95,9 +95,8 @@ export function frameChannelPath(
   }
   // The directory number IS the frame index (`frames/<NNNN>/`), which is also
   // what `sparseFill` is keyed by.
-  const digits = match[2] ?? '';
-  const index = standInFrame(channel, Number(digits));
-  const padded = String(index).padStart(digits.length, '0');
+  const index = standInFrame(channel, Number(match[2]));
+  const padded = String(index).padStart(4, '0');
   return framePath.replace(
     framePattern,
     `$1${padded}$3${channel.name}$5`

@@ -15,7 +15,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 // close over a plain one — `vi.hoisted` is what lifts the object with it.
 const prismaMock = vi.hoisted(() => ({
   project: { findUnique: vi.fn() },
-  image: { findMany: vi.fn(), update: vi.fn() },
+  image: { findMany: vi.fn(), findUnique: vi.fn(), update: vi.fn() },
+  $transaction: vi.fn(),
+  $queryRaw: vi.fn(),
 }));
 vi.mock('../../db/prismaClient', () => ({ prisma: prismaMock }));
 vi.mock('../../utils/logger', () => ({
@@ -46,6 +48,16 @@ beforeEach(() => {
   readdir.mockResolvedValue([]);
   prismaMock.project.findUnique.mockResolvedValue({ id: 'p1', type: 'microtubules' });
   prismaMock.image.update.mockResolvedValue({});
+  prismaMock.$transaction.mockImplementation(
+    async (work: (tx: typeof prismaMock) => unknown) => work(prismaMock)
+  );
+  // The video read again at the write: unchanged, unless a test says otherwise.
+  prismaMock.image.findUnique.mockImplementation(
+    async ({ where }: { where: { id: string } }) =>
+      (await prismaMock.image.findMany.mock.results[1].value).find(
+        (row: { id: string }) => row.id === where.id
+      )
+  );
 });
 
 /** findMany is called twice: selected frames, then the container rows, then
@@ -162,6 +174,52 @@ describe('removeChannelFromFrames', () => {
     const written = prismaMock.image.update.mock.calls[0][0].data.channels;
     const extra = written.find((c: { name: string }) => c.name === 'extra');
     expect(extra.frameIds).toEqual(['f1', 'f2']);
+  });
+
+  it('is refused, every file in place, when the other channel went meanwhile', async () => {
+    setupFindMany({
+      selected: [frame('f0', 0)],
+      channels: [SURVIVOR, CH],
+      allFrames: [frame('f0', 0)],
+    });
+    prismaMock.image.findUnique.mockResolvedValue({ channels: [CH] });
+
+    await expect(
+      removeChannelFromFrames({
+        projectId: 'p1',
+        channelName: 'extra',
+        imageIds: ['f0'],
+      })
+    ).rejects.toThrow(/last/i);
+    expect(rm).not.toHaveBeenCalled();
+    expect(prismaMock.image.update).not.toHaveBeenCalled();
+  });
+
+  it('keeps a channel added meanwhile', async () => {
+    setupFindMany({
+      selected: [frame('f0', 0)],
+      channels: [SURVIVOR, CH],
+      allFrames: [frame('f0', 0)],
+    });
+    prismaMock.image.findUnique.mockResolvedValue({
+      channels: [SURVIVOR, CH, { ...CH, name: 'new' }],
+    });
+
+    await removeChannelFromFrames({
+      projectId: 'p1',
+      channelName: 'extra',
+      imageIds: ['f0'],
+    });
+
+    expect(
+      prismaMock.image.update.mock.calls[0][0].data.channels.map(
+        (c: { name: string }) => c.name
+      )
+    ).toEqual(['base', 'new']);
+    // The list first: cut off in between, it must not name a missing file.
+    expect(
+      prismaMock.image.update.mock.invocationCallOrder[0]
+    ).toBeLessThan(rm.mock.invocationCallOrder[0]);
   });
 
   it('does not write a container nothing changed on', async () => {

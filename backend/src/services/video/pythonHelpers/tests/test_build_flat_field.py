@@ -256,6 +256,32 @@ def test_dense_positions_do_not_darken_the_corners_of_the_others(tmp_path):
         assert _png(c, 0)[corner].astype(float).mean() > before
 
 
+def test_no_position_is_missed_when_the_offset_is_read():
+    """Frames of two positions, spread over both as one list, all fell on the
+    gaps of the second when the channel was exposed every other frame; of 65
+    positions of one frame, one was never read."""
+    two = [[f"{p}{t}" for t in range(252)] for p in "ab"]
+    order = bff._offset_order(two)
+    assert sorted(order) == sorted(two[0] + two[1])
+    assert [f[0] for f in order[:6]] == list("ababab")
+    exposed = [f for f in order if int(f[1:]) % 2 == 0][:bff.MAX_OFFSET_PLANES]
+    assert min(sum(f[0] == p for f in exposed) for p in "ab") >= 16
+    many = [[(p, 0)] for p in range(65)]
+    assert bff._offset_order(many) == [(p, 0) for p in range(65)]
+
+
+def test_the_offset_is_read_in_the_last_of_many_positions(tmp_path):
+    f = true_f()
+    y, x = np.mgrid[0:H, 0:W]
+    layer = f + (60 + 40 * np.sin(x / 23.0) * np.cos(y / 17.0)) / 6.0
+    dense = [make_container(tmp_path, f"dense{i:02d}", {"TIRF_488": layer}, frames=1, seed=i)
+             for i in range(bff.MAX_OFFSET_PLANES)]
+    dark = make_container(tmp_path, "dark", {"TIRF_488": f}, frames=1, seed=99)
+    level, planes, *_ = bff.movie_offset(dense + [dark], "TIRF_488", "uint16", "uint16")
+    assert planes == len(dense) + 1
+    assert level < D + 6.0
+
+
 def test_a_corner_microtubule_reads_like_a_centre_one_after_correction(tmp_path):
     """The point of the whole thing, on the profile the CLI wrote."""
     f = true_f()
@@ -538,6 +564,12 @@ def test_matching(channel, refs, expect):
     # A stack saved by Fiji says nothing of its light; its file name does.
     ({}, "film_488_long.tif", "InSol 488.tif", None),
     ({}, "film_561.tif", "InSol 488.tif", "otherLine"),
+    ({}, "film_488nm.tif", "InSol 488.tif", None),
+    # A time, a power, a dilution, a sample code.
+    ({}, "film_488ms.tif", "InSol 488.tif", "noReference"),
+    ({}, "film 488 mW.tif", "InSol 488.tif", "noReference"),
+    ({}, "film_488x.tif", "InSol 488.tif", "noReference"),
+    ({}, "film_488B.tif", "InSol 488.tif", "noReference"),
     ({}, "film.tif", "InSol 488.tif", "noReference"),
     ({}, None, "InSol 488.tif", "noReference"),
     # What the movie records is not overruled by a file name.
@@ -678,6 +710,14 @@ def test_of_several_of_the_line_the_same_channel_in_the_same_configuration_is_ta
     unrecorded = [_ref("TIRF 488", excitation=488.0), _ref("New", excitation=488.0)]
     ref, reason, _ = bff.match_reference(_ch("New", 488.0, "laser", "TIRF 488 AD"),
                                          unrecorded, 1)
+    assert ref is None and reason == "ambiguous"
+    # Nor is a place in the file: of two channels of one name and configuration,
+    # which the extractor numbers, neither is the movie's first.
+    twins = [_ref("TIRF 488", excitation=488.0, config="TIRF 488") for _ in range(2)]
+    for i, twin in enumerate(twins, start=1):
+        twin.name = f"TIRF_488_{i}"
+    first = {**_ch("TIRF 488", 488.0, "laser", "TIRF 488"), "name": "TIRF_488_1"}
+    ref, reason, _ = bff.match_reference(first, twins, 2)
     assert ref is None and reason == "ambiguous"
     # ``Channel_1`` is where a channel sits, not what it is: no tie-break.
     placeholders = [_ref("Channel 1", excitation=488.0, config="TIRF 488"),

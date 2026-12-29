@@ -22,13 +22,13 @@ describe('frameChannelPath', () => {
     ).toBe('projects/p1/images/v1/frames/0005/IRM.png');
   });
 
-  it('keeps the directory padding when it redirects', () => {
+  it('names a directory as the extractor does, four digits or more', () => {
     expect(
-      frameChannelPath('a/frames/000123/x.png', {
+      frameChannelPath('a/frames/10000/x.png', {
         name: 'c',
-        sparseFill: { '123': 9 },
+        sparseFill: { '10000': 9999 },
       })
-    ).toBe('a/frames/000009/c.png');
+    ).toBe('a/frames/9999/c.png');
   });
 
   it('leaves a frame that is not a gap on its own plane', () => {

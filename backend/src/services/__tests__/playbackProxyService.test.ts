@@ -16,9 +16,14 @@ vi.mock('fs/promises', () => ({
 }));
 vi.mock('child_process', () => ({ spawn: spawnMock }));
 vi.mock('sharp', () => ({ default: () => ({ stats: statsMock }) }));
-vi.mock('../../db/prismaClient', () => ({
-  prisma: { image: { findUnique: findUniqueMock, update: updateMock } },
-}));
+vi.mock('../../db/prismaClient', () => {
+  const prisma = {
+    image: { findUnique: findUniqueMock, update: updateMock },
+    $queryRaw: async () => [],
+    $transaction: (work: (tx: unknown) => unknown) => work(prisma),
+  };
+  return { prisma };
+});
 vi.mock('../../utils/logger', () => ({
   logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() },
 }));

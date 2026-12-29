@@ -563,16 +563,20 @@ class MovieSample:
     (:func:`movie_block`, 1/16 of the plane) and their noise
     (:func:`block_noise`), and is not kept: 64 planes of 2048 x 2048 would be
     ~1 GB held at once (review of PR #717, finding 6). At most ``limit``
-    planes count; :meth:`add` says False once full or for a plane that cannot
+    planes count, and the block means of the first :attr:`MEDIAN_PLANES` of them
+    are kept; :meth:`add` says False once full or for a plane that cannot
     say anything (constant, or smaller than one block).
     """
+
+    #: Enough for :meth:`movie`; an upload can have 1536 positions.
+    MEDIAN_PLANES = 64
 
     def __init__(self, limit: int = 64):
         self.limit = int(limit)
         self._floors: list[float] = []
         self._groups: list[Any] = []
         self._blocks: list[np.ndarray] = []
-        self._noise: list[float] = []
+        self._noise: list[Optional[float]] = []
 
     def __len__(self) -> int:
         return len(self._floors)
@@ -594,11 +598,18 @@ class MovieSample:
             return False
         self._floors.append(floor)
         self._groups.append(group)
-        self._blocks.append(b)
-        noise = block_noise(b)
-        if noise is not None:
-            self._noise.append(noise)
+        if len(self._blocks) < self.MEDIAN_PLANES:
+            self._blocks.append(b)
+        self._noise.append(block_noise(b))
         return True
+
+    def _darkest(self) -> list[int]:
+        """The planes of the group :meth:`offset` is read in."""
+        by_group: dict[Any, list[int]] = {}
+        for i, group in enumerate(self._groups):
+            by_group.setdefault(group, []).append(i)
+        return min(by_group.values(), default=[],
+                   key=lambda planes: float(np.median([self._floors[i] for i in planes])))
 
     def offset(self) -> float:
         """The camera offset: the median of the planes' floors (as
@@ -616,18 +627,17 @@ class MovieSample:
         against 2.0 (13.9)."""
         if not self._floors:
             raise FlatFieldError("no_planes", "no non-constant plane to estimate the camera offset from")
-        by_group: dict[Any, list[float]] = {}
-        for group, floor in zip(self._groups, self._floors):
-            by_group.setdefault(group, []).append(floor)
-        return float(min(np.median(floors) for floors in by_group.values()))
+        return float(np.median([self._floors[i] for i in self._darkest()]))
 
     def movie(self) -> Optional[np.ndarray]:
-        """:func:`movie_median` of the planes' block means, or None."""
+        """:func:`movie_median` of the kept block means, or None."""
         return movie_median(self._blocks)
 
     def noise(self) -> Optional[float]:
-        """The median of the planes' :func:`block_noise`, or None."""
-        return float(np.median(self._noise)) if self._noise else None
+        """The median :func:`block_noise` of the planes the offset is read from,
+        or None: how far below the camera's offset it can sit is up to them."""
+        noise = [n for n in (self._noise[i] for i in self._darkest()) if n is not None]
+        return float(np.median(noise)) if noise else None
 
 
 def estimate_offset(planes: Iterable[np.ndarray],

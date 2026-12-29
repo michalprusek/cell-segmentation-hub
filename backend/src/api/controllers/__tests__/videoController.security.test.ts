@@ -56,13 +56,16 @@ vi.mock('fs/promises', () => ({
   rm: vi.fn(),
 }));
 
-vi.mock('../../../db/prismaClient', () => ({
-  prisma: {
+vi.mock('../../../db/prismaClient', () => {
+  const prisma = {
     image: { findUnique: prismaImageFindUnique, update: prismaImageUpdate },
     user: { findUnique: prismaUserFindUnique },
     project: { findFirst: prismaProjectFindFirst },
-  },
-}));
+    $queryRaw: async () => [],
+    $transaction: (work: (tx: unknown) => unknown) => work(prisma),
+  };
+  return { prisma };
+});
 
 vi.mock('../../../utils/config', () => ({
   config: { UPLOAD_DIR: '/tmp/test-uploads' },
@@ -507,6 +510,32 @@ describe('VideoController security regressions (round-2 GAP-2 + GAP-3)', () => {
 
       expect(res.status).toBe(409);
       expect(res.body.error).toMatch(/reload/);
+      expect(prismaImageUpdate).not.toHaveBeenCalled();
+    });
+
+    it('takes no list without a channel the stored row has', async () => {
+      // A page opened before the channel was added, renaming another one.
+      storedContainer();
+
+      const res = await request(buildApp())
+        .patch('/images/video-1/channels')
+        .send({ channels: [NARROW_BODY[0]] });
+
+      expect(res.status).toBe(409);
+      expect(prismaImageUpdate).not.toHaveBeenCalled();
+    });
+
+    it('does not write over a list that changed under the request', async () => {
+      storedContainer();
+      prismaImageFindUnique
+        .mockResolvedValueOnce({ ...VALID_CONTAINER_ROW, channels: STORED })
+        .mockResolvedValue({ channels: [STORED[0]] });
+
+      const res = await request(buildApp())
+        .patch('/images/video-1/channels')
+        .send({ channels: NARROW_BODY });
+
+      expect(res.status).toBe(409);
       expect(prismaImageUpdate).not.toHaveBeenCalled();
     });
   });

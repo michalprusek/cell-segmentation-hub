@@ -91,16 +91,11 @@ export function ChannelOverlayList({
     // Frame coverage for PNG-backed channels added post-upload. Only channels
     // that cover a subset of frames carry `frameIds`; full-coverage channels
     // are absent from the map (= always shown). The canvas + prefetcher use
-    // this to skip requesting a channel for frames it doesn't cover.
+    // this to skip requesting a channel for frames it doesn't cover. The gaps
+    // of a SPARSE channel are covered frames, listed like the others: the
+    // server answers them with the frame that stands in.
     const coverage: Record<string, string[]> = {};
     for (const c of channels) {
-      // A SPARSE channel is never in the coverage map, even if a writer also
-      // left `frameIds` on it. Coverage means "do not request this channel
-      // here" — right for a channel the user added to a subset of frames,
-      // wrong for one the microscope merely refreshed every N-th frame, where
-      // every frame HAS an answer (the previous real frame's pixels) and
-      // skipping is what left the gaps blank in the first place.
-      if (c.sparseSource === true) continue;
       if (Array.isArray(c.frameIds) && c.frameIds.length > 0) {
         coverage[c.name] = c.frameIds;
       }

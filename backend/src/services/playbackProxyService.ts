@@ -18,6 +18,7 @@ import { fileURLToPath } from 'url';
 import sharp from 'sharp';
 import { prisma } from '../db/prismaClient';
 import { logger } from '../utils/logger';
+import { lockChannels, writeChannels } from './channelList';
 import { deriveRangeMax } from './playbackProxyRange';
 import { pythonHelperEnv } from './video/pythonHelperEnv';
 
@@ -263,23 +264,19 @@ async function storeRangeMax(
   containerId: string,
   rangeMax: number
 ): Promise<void> {
-  const container = await prisma.image.findUnique({
-    where: { id: containerId },
-    select: { channels: true },
-  });
-  const channels = Array.isArray(container?.channels)
-    ? (container.channels as unknown as StoredChannel[])
-    : [];
-  if (channels.length === 0) {
-    return;
-  }
-  const updated = channels.map(c => ({
-    ...c,
-    proxyRangeMax: Math.max(rangeMax, c.proxyRangeMax ?? 0),
-  }));
-  await prisma.image.update({
-    where: { id: containerId },
-    data: { channels: updated as unknown as object },
+  await prisma.$transaction(async tx => {
+    const channels = await lockChannels(tx, containerId);
+    if (channels.length === 0) {
+      return;
+    }
+    await writeChannels(
+      tx,
+      containerId,
+      channels.map(c => ({
+        ...c,
+        proxyRangeMax: Math.max(rangeMax, c.proxyRangeMax ?? 0),
+      }))
+    );
   });
 }
 

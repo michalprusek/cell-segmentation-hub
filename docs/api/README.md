@@ -288,8 +288,9 @@ Mounted twice, so the same handlers are reachable as
 
 > **Channel replacement is whole-array.** `PATCH /channels` replaces the list, so
 > send every channel back with all of its fields, not just the one you changed.
-> It adds none: a name the video does not have answers 409 (reload, the channels
-> have changed since the page read them), one listed twice 400.
+> It adds none and removes none: a list that does not name exactly the video's
+> channels answers 409 (reload, they have changed since the page read them), one
+> that names a channel twice 400.
 
 > **Display settings are per user × image, and a video is one image.** A frame's
 > id addresses its container's record (`parentVideoId ?? id`). The payload is
