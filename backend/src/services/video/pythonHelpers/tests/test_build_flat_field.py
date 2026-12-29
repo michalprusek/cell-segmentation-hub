@@ -512,6 +512,40 @@ def test_matching(channel, refs, expect):
     assert ref is not None and ref.label == expect
 
 
+@pytest.mark.parametrize("channel,video_name,ref_name,expect", [
+    # A stack saved by Fiji says nothing of its light; its file name does.
+    ({}, "film_488_long.tif", "InSol 488.tif", None),
+    ({}, "film_561.tif", "InSol 488.tif", "otherLine"),
+    ({}, "film.tif", "InSol 488.tif", "noReference"),
+    ({}, None, "InSol 488.tif", "noReference"),
+    # What the movie records is not overruled by a file name.
+    ({"displayName": "TIRF 561"}, "film_488.tif", "InSol 488.tif", "otherLine"),
+    ({"wavelengthNm": 525}, "film_488.tif", "InSol 488.tif", "noReference"),
+    # Neither side knew a line: still the one reference of the one channel.
+    ({}, "film_488.tif", "InSol.tif", None),
+])
+def test_the_file_name_of_a_movie_with_one_channel_gives_its_line(
+        tmp_path, channel, video_name, ref_name, expect):
+    f = true_f()
+    c = make_container(tmp_path, "c", {"Channel_1": f})
+    ref = write_tiff_reference(tmp_path / "upload.tmp", f)
+    report = bff.build([c], [{"name": "Channel_1", **channel}],
+                       [{"path": str(ref), "name": ref_name}], raw_movie(tmp_path),
+                       video_name=video_name)
+    [out] = report["channels"]
+    assert (out["applied"], out.get("reason") or None) == (expect is None, expect), out
+
+
+def test_the_file_name_says_nothing_about_one_of_two_channels(tmp_path):
+    f = true_f()
+    c = make_container(tmp_path, "c", {"Channel_1": f, "Channel_2": f})
+    ref = write_tiff_reference(tmp_path / "upload.tmp", f)
+    report = bff.build([c], [{"name": "Channel_1"}, {"name": "Channel_2"}],
+                       [{"path": str(ref), "name": "InSol 488.tif"}], raw_movie(tmp_path),
+                       video_name="film_488.tif")
+    assert [o["reason"] for o in report["channels"]] == ["noReference"] * 2
+
+
 def test_two_references_for_one_line_are_ambiguous_not_guessed():
     refs = [_ref("488 InSol", file="a.nd2"), _ref("488 InSol", file="b.nd2")]
     ref, reason, message = bff.match_reference({"name": "TIRF_488"}, refs, 1)

@@ -134,11 +134,20 @@ Usage:
      "channels":   [{"name": "TIRF_488", "displayName": "TIRF 488",
                      "wavelengthNm": 525}, ...],
      "references": [{"path": "/abs/tmp/file", "name": "InSol 488.nd2"}, ...],
-     "video":      "/abs/container/dir/original.nd2"}      (optional)
+     "video":      "/abs/container/dir/original.nd2",      (optional)
+     "videoName":  "film 488.tif"}     (optional: a movie of one channel only)
 
 ``video`` is the uploaded movie, read for its pixel type (a movie that is not
 raw uint8/uint16 counts is refused, see :func:`video_dtype`), its acquisition
 time and how each channel was recorded (:class:`Setup`).
+
+``videoName`` is the movie's own file name, for a movie of ONE channel: a stack
+saved by Fiji names its channel ``Channel 1`` and records no laser line, so
+beside a reference that has one (``InSol 488.tif``) it was always
+``noReference``. As for a reference of one channel, the file's name gives the
+line then (:func:`_file_token`); a movie that names its channel's line or stores
+an excitation or an emission is not read by its file name, and neither is one
+whose references know no line either (rule 3 pairs those).
 
 A reference stands for the movie pixel by pixel. Where both files record it
 (ND2), one of another camera, magnification or readout, or of a part of the
@@ -899,8 +908,11 @@ def _describe(line: Optional[float], emission: Optional[float]) -> str:
 
 
 def channel_lines(channel: dict) -> tuple[Optional[float], Optional[float]]:
-    """``(the line its name gives, the excitation its movie stores)`` of a channel to correct."""
-    named = _token(channel.get("displayName") or channel["name"]) or _token(channel["name"])
+    """``(the line its name gives, the excitation its movie stores)`` of a channel
+    to correct; the name is its own, else the movie file's (``fileLine``, set by
+    :func:`build`)."""
+    named = (_token(channel.get("displayName") or channel["name"])
+             or _token(channel["name"]) or channel.get("fileLine"))
     return (float(named) if named is not None else None,
             _positive(channel.get("excitationNm")))
 
@@ -1267,7 +1279,8 @@ def correct_frames(containers: list[Path],
 
 def build(containers: list[Path], channels: list[dict],
           references: list[dict], video: Optional[Path] = None,
-          on_progress: Optional[Callable[[int, int], None]] = None) -> dict:
+          on_progress: Optional[Callable[[int, int], None]] = None,
+          video_name: Optional[str] = None) -> dict:
     """Read the references, match, fit, correct the frames, write the sidecars.
 
     Returns the report. Raises :class:`RewriteFailed` once frames may have
@@ -1299,6 +1312,10 @@ def build(containers: list[Path], channels: list[dict],
     channels = [{**ch, **{k: v for k, v in recorded.get(ch["name"], {}).items()
                           if v not in (None, "") and ch.get(k) in (None, "")}}
                 for ch in channels]
+    if video_name and len(channels) == 1 and any(_known(c.lines) for c in candidates):
+        _name, line, emission = channel_line(channels[0])
+        if line is None and emission is None:
+            channels[0]["fileLine"] = _file_token(Path(video_name).stem)
     # A channel on the IRM light path is never corrected, so it does not make
     # a lone reference the one-to-one match of the other channel.
     n_channels = sum(1 for ch in channels if ch.get("light") != "irm")
@@ -1403,6 +1420,7 @@ def main(argv: list[str]) -> int:
         channels = [c for c in spec["channels"] if isinstance(c, dict) and c.get("name")]
         references = [r for r in spec["references"] if isinstance(r, dict) and r.get("path")]
         video = Path(str(spec["video"])) if spec.get("video") else None
+        video_name = str(spec["videoName"]) if spec.get("videoName") else None
     except (ValueError, KeyError, TypeError) as exc:
         print(f"build_flat_field.py: malformed spec: {exc}", file=sys.stderr)
         return 2
@@ -1419,7 +1437,7 @@ def main(argv: list[str]) -> int:
             print(f"PROGRESS {done / total:.4f} {done} {total}", flush=True)
 
     try:
-        report = build(containers, channels, references, video, progress)
+        report = build(containers, channels, references, video, progress, video_name)
     except RewriteFailed as exc:
         print(f"flat-field: REWRITE FAILED PART-WAY ({exc}). Some frames are "
               "corrected and some are not; this container must not be kept.",

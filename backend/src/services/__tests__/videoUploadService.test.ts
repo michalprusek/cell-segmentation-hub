@@ -1258,6 +1258,19 @@ describe('videoUploadService — flat-field references', () => {
       sharpMock.mock.invocationCallOrder[0]
     );
     expect(result.flatField).toEqual({ channels: APPLIED.channels });
+    // The file holds an IRM channel too: its name says nothing about one of them.
+    expect(spec).not.toHaveProperty('videoName');
+  });
+
+  it('hands over the file name of a movie with one channel', async () => {
+    const outcome = single();
+    outcome.result.channels = outcome.result.channels.filter(
+      c => c.name === 'TIRF_488'
+    );
+    extractMock.mockResolvedValue(outcome);
+    await upload({ flatFieldReferences: REFS, originalName: 'film 488.nd2' });
+
+    expect(buildFlatFieldMock.mock.calls[0][0].videoName).toBe('film 488.nd2');
   });
 
   it('moves the progress bar while the frames are rewritten, never backwards', async () => {

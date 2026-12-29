@@ -133,6 +133,7 @@ async function buildFlatFieldForUpload(
   channels: ChannelMeta[],
   references: FlatFieldReferenceFile[],
   video: string,
+  videoName: string,
   onProgress?: ProgressCallback
 ): Promise<{ channels: FlatFieldChannelOutcome[] }> {
   const correctable = channels.filter(
@@ -155,6 +156,8 @@ async function buildFlatFieldForUpload(
       })),
       references,
       video,
+      // Of a file with several channels the name says nothing about one.
+      ...(channels.length === 1 ? { videoName } : {}),
       onProgress,
     });
     return { channels: result.channels };
@@ -714,6 +717,7 @@ export async function uploadVideoFromFile(options: {
       channels,
       references,
       video,
+      originalName,
       p => report(p.progress)
     );
   };

@@ -95,8 +95,8 @@ class SegmentationController {
         { imageId, polygonCount: results?.polygons.length ?? null }
       );
       // `data: null` for an image nobody has segmented yet. That is an answer,
-      // not an error: as a 404 it put a red line in the browser console for
-      // every such frame the editor opened.
+      // not an error: the editor asks while a frame's first segmentation is
+      // under way, and as a 404 each of those put an error in the console.
       ResponseHelper.success(res, results, 'Výsledky segmentace načteny');
     } catch (error) {
       if (error instanceof ApiError && error.statusCode === 404) {

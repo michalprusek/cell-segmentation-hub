@@ -362,7 +362,9 @@ it; and the laser line its name carries as its own three-digit token, read as
 the Assays module reads it (`Cy5_500ms` and `pll338 500x` name no laser line).
 For a reference file with a single channel that names no line, the file name
 gives it, but only a laser line standing alone (`InSol 488.tif`; a date such
-as `20260619` or a `pll445` gives none). When a name and the stored
+as `20260619` or a `pll445` gives none). The same goes for a **movie with a
+single channel** that records nothing about its light, such as a stack saved by
+Fiji: name it `film 488.tif` and it takes `InSol 488.tif`. When a name and the stored
 excitation are more than 15 nm apart (the tolerance Assays uses for the same
 check), nothing is guessed: that channel, or a reference channel whose name or
 stored line is the channel's, is refused (`lineConflict`). A channel named
@@ -392,7 +394,8 @@ however few files there are (`otherLine`): a 561 solution does not describe
 the 488 illumination. When only one side knows its line (the movie says 488,
 the reference file says nothing, in its names or its metadata), the two cannot
 be checked against each other and the channel stays uncorrected, even when
-their emissions agree; renaming the reference after its line fixes it.
+their emissions agree; naming the reference after its line, or a movie of one
+channel after its own, fixes it.
 
 **IRM is never corrected**, and neither are channels added after upload or
 still images. A channel is IRM when its name says so, and also when its
