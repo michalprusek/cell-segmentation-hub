@@ -840,3 +840,31 @@ def test_the_pedestal_survives_json_and_an_old_profile_has_none():
     assert ff.profile_from_json(d).level == 106.25
     del d["pedestal"]
     assert ff.profile_from_json(d).level == p.offset
+
+
+def test_the_metrics_export_reads_the_same_surface():
+    """``illumination.ts`` evaluates a stored profile for the exports'
+    ``relativeIllumination``; ``illumination.test.ts`` holds it to this file,
+    and this holds the file to :meth:`FlatFieldProfile.evaluate`."""
+    with open(os.path.join(HERE, "..", "..", "__tests__", "fixtures", "illumination.json")) as fh:
+        fixture = json.load(fh)
+    profile = ff.profile_from_json(fixture["profile"])
+    assert profile.to_json() == fixture["profile"]
+    assert profile.field(step=4).mean() == pytest.approx(1.0, abs=2e-3)
+    for case in fixture["cases"]:
+        dy, dx = case["shift"]
+        total = n = 0
+        for a, b in zip(case["points"], case["points"][1:]):
+            length = float(np.hypot(b[0] - a[0], b[1] - a[1]))
+            k = int(np.ceil(length / 0.05))
+            along = (np.arange(k) + 0.5) / max(k, 1)
+            x, y = (a[i] + along * (b[i] - a[i]) for i in (0, 1))
+            # The part over the empty border of a shifted frame has no pixel.
+            on = (x >= dx) & (x <= dx + profile.width) & (y >= dy) & (y <= dy + profile.height)
+            weight = length / max(k, 1)
+            total += profile.evaluate(x[on], y[on], dy=dy, dx=dx).sum() * weight
+            n += on.sum() * weight
+        if case["mean"] is None:
+            assert n == 0, case["name"]
+        else:
+            assert total / n == pytest.approx(case["mean"], abs=1e-6), case["name"]

@@ -1,0 +1,270 @@
+{
+  "profile": {
+    "schema": "spheroseg.flat_field/1",
+    "id": "bdbcab561465",
+    "label": "InSol 488.nd2:488 InSol:bdbcab561465",
+    "degree": 4,
+    "terms": [
+      [
+        0,
+        0
+      ],
+      [
+        0,
+        1
+      ],
+      [
+        0,
+        2
+      ],
+      [
+        0,
+        3
+      ],
+      [
+        0,
+        4
+      ],
+      [
+        1,
+        0
+      ],
+      [
+        1,
+        1
+      ],
+      [
+        1,
+        2
+      ],
+      [
+        1,
+        3
+      ],
+      [
+        2,
+        0
+      ],
+      [
+        2,
+        1
+      ],
+      [
+        2,
+        2
+      ],
+      [
+        3,
+        0
+      ],
+      [
+        3,
+        1
+      ],
+      [
+        4,
+        0
+      ]
+    ],
+    "coefficients": [
+      1.117516567,
+      0.044900219,
+      -0.16962305,
+      0.0,
+      0.019955653,
+      -0.059866959,
+      0.029933479,
+      -0.01496674,
+      0.0,
+      -0.19955653,
+      0.0,
+      -0.039911306,
+      0.019955653,
+      0.0,
+      0.029933479
+    ],
+    "width": 1500,
+    "height": 1200,
+    "offset": 109.0,
+    "offset_source": "estimated",
+    "reference": {
+      "file": "InSol 488.nd2",
+      "channel": "488 InSol"
+    },
+    "n_fields": 0,
+    "fit_r2": null,
+    "corner_over_centre": [],
+    "signal_above_offset": null,
+    "clipped_fraction": null,
+    "fit_residual": null,
+    "offset_uncertainty": null,
+    "offset_error": null,
+    "pedestal": null
+  },
+  "cases": [
+    {
+      "name": "the middle of the frame",
+      "points": [
+        [
+          700,
+          600
+        ],
+        [
+          800,
+          600
+        ]
+      ],
+      "shift": [
+        0,
+        0
+      ],
+      "mean": 1.1172184,
+      "cut": false
+    },
+    {
+      "name": "the bottom right corner, bent",
+      "points": [
+        [
+          1380,
+          1080
+        ],
+        [
+          1420,
+          1130.5
+        ],
+        [
+          1490,
+          1185
+        ]
+      ],
+      "shift": [
+        0,
+        0
+      ],
+      "mean": 0.8372572,
+      "cut": false
+    },
+    {
+      "name": "from edge to edge",
+      "points": [
+        [
+          3.5,
+          8
+        ],
+        [
+          1494,
+          1190.25
+        ]
+      ],
+      "shift": [
+        0,
+        0
+      ],
+      "mean": 1.0086943,
+      "cut": false
+    },
+    {
+      "name": "a repeated point",
+      "points": [
+        [
+          200,
+          200
+        ],
+        [
+          200,
+          200
+        ],
+        [
+          260,
+          180
+        ]
+      ],
+      "shift": [
+        0,
+        0
+      ],
+      "mean": 0.9681344,
+      "cut": false
+    },
+    {
+      "name": "a shifted frame",
+      "points": [
+        [
+          1380,
+          1080
+        ],
+        [
+          1420,
+          1130.5
+        ],
+        [
+          1490,
+          1185
+        ]
+      ],
+      "shift": [
+        37,
+        52
+      ],
+      "mean": 0.874601,
+      "cut": false
+    },
+    {
+      "name": "partly over the empty border",
+      "points": [
+        [
+          10,
+          300
+        ],
+        [
+          210,
+          300
+        ]
+      ],
+      "shift": [
+        0,
+        60
+      ],
+      "mean": 0.9599384,
+      "cut": true
+    },
+    {
+      "name": "partly over it, drawn downwards",
+      "points": [
+        [
+          700,
+          1190
+        ],
+        [
+          720,
+          1000
+        ]
+      ],
+      "shift": [
+        -40,
+        0
+      ],
+      "mean": 1.0413285,
+      "cut": true
+    },
+    {
+      "name": "wholly over the empty border",
+      "points": [
+        [
+          5,
+          300
+        ],
+        [
+          50,
+          320
+        ]
+      ],
+      "shift": [
+        0,
+        60
+      ],
+      "mean": null,
+      "cut": true
+    }
+  ]
+}

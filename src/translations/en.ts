@@ -2512,7 +2512,7 @@ export default {
         'Optional stages degrade to a warning and the rest of the package is still produced. For microtubule intensity a degraded run is also recorded in the package itself, in metrics_status.json and at the top of the metrics guide — so check those before relying on a sheet.',
       flatFieldNote: 'Intensities corrected for uneven illumination',
       flatFieldNoteText:
-        'When a video was corrected for uneven illumination at upload, every intensity in Microtubule Metrics and in the kymograph sheets, backgrounds included, is measured in the corrected pictures, the ones the editor shows. The column flatFieldProfile (flat_field_profile in the kymograph sheets) names the profile used and is empty where nothing was corrected. Do not divide by the illumination again.',
+        'When a video was corrected for uneven illumination at upload, every intensity in Microtubule Metrics and in the kymograph sheets, backgrounds included, is measured in the corrected pictures, the ones the editor shows. The column flatFieldProfile (flat_field_profile in the kymograph sheets) names the profile used and is empty where nothing was corrected. Do not divide by the illumination again. The column relativeIllumination of Microtubule Metrics says how much light each microtubule got (1 = the average of the frame). Corrected intensities stay too low at the dark edge of the field, so leave out rows below 0.85 before comparing them.',
     },
 
     // Automated Essays

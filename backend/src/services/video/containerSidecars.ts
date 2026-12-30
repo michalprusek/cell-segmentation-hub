@@ -18,6 +18,10 @@
 import * as path from 'path';
 import * as fs from 'fs/promises';
 import { logger } from '../../utils/logger';
+import {
+  parseIlluminationSurface,
+  type IlluminationSurface,
+} from './illumination';
 
 /** On-disk shape of the `registration.json` sidecar written by the extractors
  *  when channel registration ran. */
@@ -104,19 +108,24 @@ export const FLAT_FIELD_SIDECAR_SCHEMA = 'spheroseg.flat_field_sidecar/2';
  *  one is cut at the front: the profile's id is its last part. */
 const MAX_LABEL = 600;
 
+/** What a channel's stored frames were corrected with. */
+export interface FlatFieldProfile extends IlluminationSurface {
+  /** `<reference file>:<reference channel>:<id>`. */
+  label: string;
+}
+
 /**
  * The corrected channels of a container, from the `flat_field.json` in its
- * directory: machine name -> what its stored frames were corrected with
- * (`FlatFieldProfile.label`, `<reference file>:<reference channel>:<id>`).
- * Empty when the upload was not corrected.
+ * directory: machine name -> the profile its stored frames were corrected
+ * with. Empty when the upload was not corrected.
  *
  * Null (and logged) when the file is there but cannot be used: some channels'
  * stored frames are corrected and nothing says which, so the caller must not
  * answer as if none were.
  */
-export async function readFlatFieldLabels(
+export async function readFlatFieldProfiles(
   containerDir: string
-): Promise<ReadonlyMap<string, string> | null> {
+): Promise<ReadonlyMap<string, FlatFieldProfile> | null> {
   const sidecarPath = path.join(containerDir, FLAT_FIELD_SIDECAR);
   const unusable = (why: string): null => {
     logger.error(
@@ -147,13 +156,17 @@ export async function readFlatFieldLabels(
   ) {
     return unusable(`not a ${FLAT_FIELD_SIDECAR_SCHEMA} sidecar`);
   }
-  const labels = new Map<string, string>();
+  const profiles = new Map<string, FlatFieldProfile>();
   for (const [name, profile] of Object.entries(channels)) {
     const label = (profile as { label?: unknown } | null)?.label;
     if (typeof label !== 'string' || !label) {
       return unusable('a channel has no label');
     }
-    labels.set(name, label.slice(-MAX_LABEL));
+    const surface = parseIlluminationSurface(profile);
+    if (!surface) {
+      return unusable('a channel has no illumination surface');
+    }
+    profiles.set(name, { ...surface, label: label.slice(-MAX_LABEL) });
   }
-  return labels;
+  return profiles;
 }

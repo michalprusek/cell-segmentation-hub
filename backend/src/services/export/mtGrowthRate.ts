@@ -124,7 +124,7 @@ export const MT_GROWTH_RATE_COLUMNS = [
 /** The clock of a growth record (2026-12-18). In the long `metrics.csv` they
  *  come after `flatFieldProfile`, which shipped between the two groups, so no
  *  column moves; in the wide file right after the four rate columns. In both,
- *  `pixelSizeUm` (`MT_ROW_SCALE_COLUMN`) follows, as the last column. */
+ *  `pixelSizeUm` (`MT_ROW_SCALE_COLUMN`) follows. */
 export const MT_FRAME_TIME_COLUMNS = [
   'secondsSincePrevious',
   'frameTimeS',

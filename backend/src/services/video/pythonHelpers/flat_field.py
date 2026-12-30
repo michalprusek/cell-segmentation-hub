@@ -1,13 +1,17 @@
 """Flat-field (illumination) correction of MEASURED intensities.
 
-One module, pure numpy, shared by three images that do not share a Python
+One module, pure numpy, shared by two images that do not share a Python
 stack: the backend's helper Python (builds a profile from a reference file at
-upload; it has numpy and nothing else that helps), the ML service (applies a
-profile to the per-microtubule metrics and the kymograph track intensities) and
-the Automated Assays worker (builds AND applies one per session). It is copied
-into the ML image next to ``large_images.py`` and into the essays image next to
-``channel_registration.py``; a checkout finds it here. Keep it numpy-only, and
-working on numpy 1.26 (ML, essays) as well as 2.x (backend).
+upload and corrects the stored frames with it; it has numpy and nothing else
+that helps) and the Automated Assays worker (builds AND applies one per
+session). It is copied into the essays image next to ``channel_registration.py``;
+a checkout finds it here. The ML service does not have it: it measures the
+corrected frames. Keep it numpy-only, and working on numpy 1.26 (essays) as well
+as 2.x (backend).
+
+The metrics export reads a stored profile in TypeScript (``illumination.ts``,
+the ``relativeIllumination`` column). ``__tests__/fixtures/illumination.json``
+holds the two evaluations to one answer.
 
 WHY A REFERENCE OF FLUORESCENT SOLUTION, AND WHY THE RAW TIRF LOOKS FLAT
 -----------------------------------------------------------------------

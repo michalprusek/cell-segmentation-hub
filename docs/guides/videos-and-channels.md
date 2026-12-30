@@ -547,6 +547,14 @@ to 0.87, not to 1. The rest is in the darkest edge: where the light is above
 85 % of the mean, about nine tenths of the frame, corrected microtubules agree
 within about 5 %, and below that they stay too dim. Why is not known.
 
+The microtubule metrics therefore say, per microtubule and channel, how much
+light it got: `relativeIllumination`, the illumination averaged along its
+centerline, 1 = the average of the frame. Before comparing intensities, leave
+out the rows below 0.85. The limit comes from those five sessions of one
+microscope, so check that a conclusion does not hang on its exact value. The
+column is information, not a factor: the intensities are corrected already. The
+kymograph sheets do not have it.
+
 ---
 
 ## Add channel

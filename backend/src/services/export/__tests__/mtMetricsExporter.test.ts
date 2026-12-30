@@ -1389,6 +1389,21 @@ describe('computeMTMetrics — channels corrected for uneven illumination', () =
     'flat_field.json'
   );
   const LABEL = 'insol.nd2:488:a1b2c3d4e5f6';
+  /** A plane over a 100 x 100 frame: F = 1 + 0.5·xn + 0.1·yn, so by hand
+   *  1 + 0.01·(x − 49.5) + 0.002·(y − 49.5) at a sensor pixel. */
+  const PROFILE = {
+    label: LABEL,
+    width: 100,
+    height: 100,
+    terms: [
+      [0, 0],
+      [1, 0],
+      [0, 1],
+    ],
+    coefficients: [1, 0.5, 0.1],
+  };
+  const lightAt = (x: number, y: number) =>
+    1 + 0.01 * (x - 49.5) + 0.002 * (y - 49.5);
   const files = new Map<string, string>();
 
   beforeEach(() => {
@@ -1423,7 +1438,7 @@ describe('computeMTMetrics — channels corrected for uneven illumination', () =
       sidecarPath,
       JSON.stringify({
         schema: 'spheroseg.flat_field_sidecar/2',
-        channels: Object.fromEntries(names.map(n => [n, { label: LABEL }])),
+        channels: Object.fromEntries(names.map(n => [n, PROFILE])),
       })
     );
 
@@ -1516,6 +1531,46 @@ describe('computeMTMetrics — channels corrected for uneven illumination', () =
       rows.map(r => r.channel)
     );
     expect(skipped).toEqual([]);
+  });
+
+  it('says how much light the microtubule got, for a corrected channel only', async () => {
+    correct('TIRF_488', 'added_561');
+    const { rows } = await run(['IRM', 'TIRF_488', 'TIRF_640', 'added_561']);
+    expect(rows.map(r => r.relativeIllumination)).toEqual([
+      null,
+      // The line runs from (1, 1) to (3, 3).
+      expect.closeTo(lightAt(2, 2), 9),
+      null,
+      null,
+    ]);
+  });
+
+  it('reads the light at the sensor pixel of the frame that was measured', async () => {
+    correct('TIRF_488');
+    // Frame 0 is a gap of the channel and shows frame 1's picture, which was
+    // stored moved by dy = -20, dx = -30.
+    const channelShift = (dy: number, dx: number) => [[9, 9], [dy, dx], [7, 7]];
+    files.set(
+      path.join(path.dirname(sidecarPath), 'registration.json'),
+      JSON.stringify({
+        channels: ['IRM', 'TIRF_488', 'TIRF_640'],
+        frames: { '0': channelShift(5, 5), '1': channelShift(-20, -30) },
+      })
+    );
+    const { rows } = await run([], {
+      answer: { rows: [{ ...mlRow('TIRF_488'), source_frame_index: 1 }] },
+    });
+    expect(rows[0].channelFrameSource).toBe(1);
+    expect(rows[0].relativeIllumination).toBeCloseTo(lightAt(32, 22), 9);
+  });
+
+  it('gives no light where nothing was measured', async () => {
+    correct('TIRF_488');
+    const { rows } = await run([], {
+      answer: { rows: [{ ...mlRow('TIRF_488'), mean_intensity: null }] },
+    });
+    expect(rows[0].flatFieldProfile).toBe(LABEL);
+    expect(rows[0].relativeIllumination).toBeNull();
   });
 
   it('sends the field only for a corrected container', async () => {

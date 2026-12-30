@@ -2529,7 +2529,7 @@ export default {
         'Les étapes facultatives se soldent par un avertissement et le reste de l’archive est tout de même produit. Pour l’intensité des microtubules, une exécution dégradée est en outre consignée dans l’archive elle-même, dans metrics_status.json et en tête du guide des mesures : consultez-les avant de vous fier à une feuille.',
       flatFieldNote: 'Intensités corrigées de l’éclairage inégal',
       flatFieldNoteText:
-        'Si l’éclairage inégal d’une vidéo a été corrigé au téléversement, toutes les intensités de Microtubule Metrics et des feuilles des kymographes, fonds compris, sont mesurées dans les images corrigées, celles que montre l’éditeur. La colonne flatFieldProfile (flat_field_profile dans les feuilles des kymographes) nomme le profil utilisé et reste vide là où rien n’a été corrigé. Ne divisez pas à nouveau par l’éclairage.',
+        'Si l’éclairage inégal d’une vidéo a été corrigé au téléversement, toutes les intensités de Microtubule Metrics et des feuilles des kymographes, fonds compris, sont mesurées dans les images corrigées, celles que montre l’éditeur. La colonne flatFieldProfile (flat_field_profile dans les feuilles des kymographes) nomme le profil utilisé et reste vide là où rien n’a été corrigé. Ne divisez pas à nouveau par l’éclairage. La colonne relativeIllumination de Microtubule Metrics indique la lumière reçue par chaque microtubule (1 = la moyenne de l’image). Au bord sombre du champ, les intensités restent trop faibles même après correction : écartez les lignes inférieures à 0,85 avant de les comparer.',
     },
 
     // Essais automatisés

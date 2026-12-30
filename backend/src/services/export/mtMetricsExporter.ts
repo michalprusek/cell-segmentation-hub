@@ -38,9 +38,11 @@ import {
   type ChannelType,
 } from '../video/types';
 import {
-  readFlatFieldLabels,
+  readFlatFieldProfiles,
   readRegistrationOffsets,
+  type FlatFieldProfile,
 } from '../video/containerSidecars';
+import { meanIllumination } from '../video/illumination';
 import {
   buildInstanceLabelMap,
   MICROTUBULE_LABEL_PREFIX,
@@ -218,9 +220,19 @@ export interface MTMetricsRow extends MTGrowthFields {
    * size, else the export dialog's value, or that value for every video when
    * the user typed it as an override. `null` when no scale applied, so every
    * µm column of the row is blank. Videos of one export can differ, which is
-   * why it is a per-row column and not a README line. Appended last.
+   * why it is a per-row column and not a README line. Appended after the
+   * columns that shipped before it.
    */
   pixelSizeUm: number | null;
+  /**
+   * How much light this microtubule got: the mean along its centerline of the
+   * illumination its channel was corrected for (`meanIllumination`), where 1 is
+   * the frame's mean. The intensities of the row are corrected for it already;
+   * it says how far to trust them, because the darkest edge stays too dim after
+   * the correction (below 0.85 on the Assays sessions of 2026-12-17). Null
+   * where `flatFieldProfile` is, and where nothing was measured. Appended last.
+   */
+  relativeIllumination: number | null;
 }
 
 /**
@@ -282,6 +294,7 @@ export const WIDE_CHANNEL_MEASURES = [
   'channelFrameSource',
   // Per channel, because a reference covers some channels and not others.
   'flatFieldProfile',
+  'relativeIllumination',
 ] as const;
 
 export type MTChannelMeasure = (typeof WIDE_CHANNEL_MEASURES)[number];
@@ -967,7 +980,7 @@ export async function computeMTMetrics(
     // picture the user sees; the others from the original. An added
     // (PNG-backed) channel is not one, whatever its name: the upload never saw
     // it.
-    const correctedWith = await readFlatFieldLabels(
+    const correctedWith = await readFlatFieldProfiles(
       path.dirname(absoluteOriginalPath)
     );
     if (correctedWith === null) {
@@ -1114,8 +1127,14 @@ export async function computeMTMetrics(
       options.pixelScaleOverride === true
     );
     // An added channel can carry the name of a corrected one that was removed.
-    const correctedLabel = (channel: string): string | null =>
+    const correctedProfile = (channel: string): FlatFieldProfile | null =>
       corrected.includes(channel) ? (correctedWith.get(channel) ?? null) : null;
+    /** The `[dy, dx]` of the stored picture a row was measured in, which on a
+     *  sparse channel's gap frame is another frame's. */
+    const shiftOf = (row: MLMTMetricsResponseRow): number[] | undefined =>
+      channelOffsets?.[String(row.source_frame_index)]?.[
+        volumeIndices[volumeNames.indexOf(row.channel)]
+      ];
     const videoRows: MTMetricsRow[] = [];
     // Parallel to videoRows until the growth fields are stamped (before the
     // sort below): the polyline each row belongs to.
@@ -1133,6 +1152,9 @@ export async function computeMTMetrics(
           { projectId, videoId, imageId: row.image_id, instanceId: row.instance_id }
         );
       }
+      const key = `${row.image_id}\u0000${row.instance_id}`;
+      const points = pointsBySentKey.get(key) ?? null;
+      const profile = correctedProfile(row.channel);
       videoRows.push({
         frameIndex: row.frame_index,
         imageName: frameNameById.get(row.image_id) ?? '',
@@ -1158,17 +1180,20 @@ export async function computeMTMetrics(
         signalMinusBackground: row.signal_minus_background,
         ...blankGrowth(),
         // After the growth fields, so metrics.json keys follow the CSV order.
-        flatFieldProfile: correctedLabel(row.channel),
+        flatFieldProfile: profile?.label ?? null,
         pixelSizeUm: scale,
+        relativeIllumination:
+          profile && points && row.mean_intensity !== null
+            ? meanIllumination(profile, points, shiftOf(row))
+            : null,
       });
-      const key = `${row.image_id}\u0000${row.instance_id}`;
       rowKeys.push(key);
       observations.push({
         key,
         frameIndex: row.frame_index,
         trackId: row.track_id,
         lengthPx: row.length_px,
-        points: pointsBySentKey.get(key) ?? null,
+        points,
       });
     }
     // Growth against the previous observation of the same trackId. Per video,
@@ -1415,6 +1440,7 @@ export function computeMTGeometryWithTracks(
         ...blankGrowth(),
         flatFieldProfile: null,
         pixelSizeUm: lengthScale,
+        relativeIllumination: null,
       };
       rows.push(row);
       video.rows.push(row);
@@ -1600,9 +1626,10 @@ export function pivotMTMetricsWide(
       meanBackground: row.meanBackground,
       signalMinusBackground: row.signalMinusBackground,
       channelFrameSource: row.channelFrameSource,
-      // `?? null`: a row built before this field existed must still give the
-      // JSON output a key, not drop it.
+      // `?? null`: a row built before these fields existed must still give the
+      // JSON output its keys, not drop them.
       flatFieldProfile: row.flatFieldProfile ?? null,
+      relativeIllumination: row.relativeIllumination ?? null,
     };
   }
 
@@ -1636,12 +1663,12 @@ function wideChannelColumn(channel: string, measure: MTChannelMeasure): string {
 }
 
 /**
- * Full wide header row: the shared identity/geometry columns once, then nine
+ * Full wide header row: the shared identity/geometry columns once, then ten
  * columns per channel, then (see `wideHeaders`) the pair and growth columns.
- * Column count is `11 + 9 * channels + 2 * pairs + 4` (each fluorescent pair
+ * Column count is `11 + 10 * channels + 2 * pairs + 8` (each fluorescent pair
  * adds a competition and an anticorrelation column) — Excel's 16 384-column
- * ceiling is only reached past ~1 800 distinct channel names, so no cap is
- * applied. `wideCellCount` counts `11 + 9 * channels + 4` per row: it leaves
+ * ceiling is only reached past ~1 600 distinct channel names, so no cap is
+ * applied. `wideCellCount` counts `11 + 10 * channels + 8` per row: it leaves
  * the pair columns out, so its cell budget is a slight undercount whenever a
  * video has two or more fluorescent channels.
  */
@@ -1789,6 +1816,8 @@ const CSV_HEADERS: readonly (keyof MTMetricsRow)[] = [
   ...MT_FRAME_TIME_COLUMNS,
   // The µm/px scale the row's µm columns used; videos of one export can differ.
   MT_ROW_SCALE_COLUMN,
+  // Belongs to `flatFieldProfile`; appended last, by the same rule.
+  'relativeIllumination',
 ] as const;
 
 function csvCell(v: unknown): string {

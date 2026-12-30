@@ -420,7 +420,14 @@ notice a missing column.
   \`growthRateUmPerMin\` were converted with (see "Scale" above): the video's
   own, the fill-in, or the scale typed for this export. Blank when there was
   none, and then so are the µm columns. Videos of one export can differ, so it
-  is given per row. It is the **last** column, for the same reason.
+  is given per row. After the growth columns, for the same reason.
+- **relativeIllumination** — how much light this microtubule got in this
+  channel, averaged along its centerline: 1 is the average of the frame, 0.7 is
+  30 % less (see "Uneven illumination" below). The intensities of the row are
+  already corrected for it, so do **not** divide by it. Use it to leave out
+  microtubules at the dark edge of the field. Blank wherever
+  \`flatFieldProfile\` is, and where nothing was measured. It is the **last**
+  column, for the same reason.
 
 Intensity is derived from the **16-bit** ND2/TIFF signal, not from an 8-bit
 display image, and the signal is as recorded unless \`flatFieldProfile\` says
@@ -609,6 +616,14 @@ camera offset, so it looks flat even when the illumination is not. That is why
 a separate solution image is needed. \`flatFieldProfile\` names the profile of
 each corrected channel, and is blank on every uncorrected row.
 
+**The darkest edge.** \`relativeIllumination\` is F along each microtubule. On
+real microtubules (Automated Assays sessions of one microscope, corrected with
+the same kind of profile), those above about 0.85 agreed within about 5 %
+after the correction; below it they stayed too dim, the more so the less light
+they got. To compare intensities, filter
+\`relativeIllumination >= 0.85\` and check that your conclusion does not depend on
+the exact limit. Lengths and growth rates do not need the filter.
+
 ### Wide view — \`metrics_wide.csv\` / \`.json\`, or the "Microtubule Metrics (wide)" sheet
 
 The same numbers, pivoted: **one row per (frame, microtubule)**, with each
@@ -622,10 +637,10 @@ line without pivoting yourself.
   areas and counts can, they are the first channel's).
 - Every other column is named **\`<channel>_<measure>\`** — e.g.
   \`IRM_meanIntensity\`, \`TIRF_488_meanIntensity\`,
-  \`IRM_signalMinusBackground\`. The nine per-channel columns are
+  \`IRM_signalMinusBackground\`. The ten per-channel columns are
   \`sumIntensity\`, \`meanIntensity\`, \`medianIntensity\`, \`stdIntensity\`,
   \`medianBackground\`, \`meanBackground\`, \`signalMinusBackground\`,
-  \`channelFrameSource\` and \`flatFieldProfile\`; they mean exactly what the same-named columns in
+  \`channelFrameSource\`, \`flatFieldProfile\` and \`relativeIllumination\`; they mean exactly what the same-named columns in
   \`metrics.csv\` mean, and are read from the same **16-bit** source.
   Two or more fluorescent channels append a further block of **cross-channel
   pair** columns after them — see "Competition between two labelled proteins"

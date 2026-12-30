@@ -287,7 +287,7 @@ with the field names as headers:
 `meanBackground`, `signalMinusBackground`, `channelFrameSource`,
 `lengthChangePx`, `framesSincePrevious`, `growthRatePxPerFrame`,
 `growthRateUmPerMin`, `flatFieldProfile`, `secondsSincePrevious`, `frameTimeS`,
-`timeBasis`, `pixelSizeUm`.
+`timeBasis`, `pixelSizeUm`, `relativeIllumination`.
 
 `label` is the per-frame badge (`MT1`, `MT2`, …); `mtType` is the class name from
 your project palette; `trackId` is the cross-frame identity. Intensity columns
@@ -303,15 +303,25 @@ backgrounds included, is measured in the corrected picture. It comes after
 the four growth-rate columns, so a script that reads the sheet by column
 number keeps working.
 
+`relativeIllumination`, the last column, says how much light the microtubule got
+in that channel, averaged along its centerline: 1 is the average of the frame,
+0.7 is 30 % less. The intensities are already corrected for it, so do not divide
+by it. It is there to leave out the dark edge of the field, where corrected
+intensities stay too low: filter `relativeIllumination >= 0.85` before comparing
+intensities ([why 0.85](videos-and-channels.md#flat-field-correction-uneven-illumination)).
+It is blank wherever `flatFieldProfile` is, and where nothing was measured. A
+video corrected before the column existed (2026-12-30) has it too.
+
 **The wide sheet is different.** In `metrics_wide.csv` (the
-`Microtubule Metrics (wide)` sheet of `metrics.xlsx`) the profile is one of
-each channel's own columns, `<channel>_flatFieldProfile`, the last of the
-channel's nine, because a reference covers some channels and not others. Every
-channel's block is therefore one column wider than in exports made before
-flat-field correction (2026-12-18), and every column after the first channel's
-block, the pair and growth columns included, sits further right. A script that
-reads the wide sheet by column number needs updating; one that reads it by
-header name does not.
+`Microtubule Metrics (wide)` sheet of `metrics.xlsx`) the profile and the light
+are each channel's own columns, `<channel>_flatFieldProfile` and
+`<channel>_relativeIllumination`, the last two of the channel's ten, because a
+reference covers some channels and not others. Every channel's block is
+therefore one column wider than in exports made before 2026-12-30 and two wider
+than before flat-field correction (2026-12-18), and every column after the first
+channel's block, the pair and growth columns included, sits further right. A
+script that reads the wide sheet by column number needs updating; one that reads
+it by header name does not.
 
 **Growth between frames (videos).** The four columns before
 `flatFieldProfile` and the three after it compare a microtubule with the previous observation of the same `trackId` in the same

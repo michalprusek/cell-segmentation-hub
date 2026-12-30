@@ -498,11 +498,14 @@ have no area.
 `meanBackground`, `signalMinusBackground`, `channelFrameSource`,
 `lengthChangePx`, `framesSincePrevious`, `growthRatePxPerFrame`,
 `growthRateUmPerMin`, `flatFieldProfile`, `secondsSincePrevious`, `frameTimeS`,
-`timeBasis`, `pixelSizeUm`.
+`timeBasis`, `pixelSizeUm`, `relativeIllumination`.
 
 `flatFieldProfile`, after the four growth-rate columns, is set when the channel's
 pictures were corrected for uneven illumination at upload, and names the profile;
-every intensity of the row is then of the corrected picture. See
+every intensity of the row is then of the corrected picture. `relativeIllumination`,
+the last column, says how much light the microtubule got (1 = the average of the
+frame); filter `>= 0.85` to leave out the dark edge, where corrected intensities
+stay too low. See
 [Flat-field correction](../videos-and-channels.md#flat-field-correction-uneven-illumination).
 
 **Growth between frames (videos).** The four columns before

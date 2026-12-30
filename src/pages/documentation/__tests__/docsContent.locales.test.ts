@@ -151,6 +151,7 @@ describe('flat-field correction', () => {
 
   it('names the columns that carry the profile', () => {
     expect(sectionText('export-features')).toContain('flatFieldProfile');
+    expect(sectionText('export-features')).toContain('relativeIllumination');
     expect(sectionText('automated-essays')).toContain('flat_field_profile');
   });
 });

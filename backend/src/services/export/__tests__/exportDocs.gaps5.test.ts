@@ -366,8 +366,9 @@ describe('generateMetricsGuide — microtubules', () => {
     for (const column of MT_GROWTH_COLUMNS) {
       expect(guide).toContain(column);
     }
-    // …and the row's scale, the last column of both.
+    // …and the row's scale and light.
     expect(guide).toContain(`**${MT_ROW_SCALE_COLUMN}**`);
+    expect(guide).toContain('**relativeIllumination**');
     expect(guide).toContain('### Growth rate between frames');
     // Sign, unit, when blank, and why one frame is not enough.
     expect(guide).toContain('Positive = growth, negative = shrinkage');

@@ -6,17 +6,27 @@ vi.mock('../../../utils/logger', () => ({
 }));
 
 import { logger } from '../../../utils/logger';
-import { readFlatFieldLabels } from '../containerSidecars';
+import { readFlatFieldProfiles } from '../containerSidecars';
 
-describe('readFlatFieldLabels', () => {
+describe('readFlatFieldProfiles', () => {
   const LABEL = 'InSol 488.nd2:488 InSol:618f9a087a8c';
+  const SURFACE = {
+    width: 64,
+    height: 32,
+    terms: [
+      [0, 0],
+      [0, 1],
+      [1, 0],
+    ],
+    coefficients: [1.0000000000000002, 0.0523, -1e-5],
+  };
   /** One channel as `build_flat_field.py` writes it, in part. */
   const WRITTEN = {
     schema: 'spheroseg.flat_field/1',
     id: '618f9a087a8c',
     label: LABEL,
     degree: 1,
-    coefficients: [1.0000000000000002, 0.0523, -1e-5],
+    ...SURFACE,
   };
   const sidecar = (change: Record<string, unknown> = {}) =>
     JSON.stringify({
@@ -32,7 +42,7 @@ describe('readFlatFieldLabels', () => {
       }
       return content;
     }) as unknown as typeof fs.readFile);
-    return readFlatFieldLabels('/uploads/c1');
+    return readFlatFieldProfiles('/uploads/c1');
   };
 
   beforeEach(() => {
@@ -40,7 +50,9 @@ describe('readFlatFieldLabels', () => {
   });
 
   it('names the corrected channels and what each was corrected with', async () => {
-    expect([...(await read(sidecar()))!]).toEqual([['TIRF_488', LABEL]]);
+    expect([...(await read(sidecar()))!]).toEqual([
+      ['TIRF_488', { label: LABEL, ...SURFACE }],
+    ]);
     expect(logger.error).not.toHaveBeenCalled();
   });
 
@@ -51,11 +63,12 @@ describe('readFlatFieldLabels', () => {
 
   it('keeps the profile id of a label that is too long', async () => {
     const label = `${'x'.repeat(700)}.nd2:488 InSol:618f9a087a8c`;
-    const labels = await read(
+    const profiles = await read(
       sidecar({ channels: { A: { ...WRITTEN, label } } })
     );
-    expect(labels!.get('A')).toHaveLength(600);
-    expect(labels!.get('A')).toMatch(/:618f9a087a8c$/);
+    const kept = profiles!.get('A')!.label;
+    expect(kept).toHaveLength(600);
+    expect(kept).toMatch(/:618f9a087a8c$/);
   });
 
   // Empty would say that every stored frame is as recorded.
@@ -69,6 +82,10 @@ describe('readFlatFieldLabels', () => {
     [
       'with a channel without a label',
       sidecar({ channels: { A: WRITTEN, B: { ...WRITTEN, label: null } } }),
+    ],
+    [
+      'with a channel without its surface',
+      sidecar({ channels: { A: { ...WRITTEN, coefficients: undefined } } }),
     ],
   ])('answers null, loudly, for a sidecar %s', async (_what, content) => {
     expect(await read(content)).toBeNull();
