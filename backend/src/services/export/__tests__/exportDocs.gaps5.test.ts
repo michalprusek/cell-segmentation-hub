@@ -294,7 +294,7 @@ describe('generateMetricsGuide — microtubules', () => {
     expect(prefilled).not.toContain('overrides it');
     // A print resolution is passed over, and the row says its scale.
     expect(prefilled).toContain(`above ${MT_MAX_VIDEO_UM_PER_PX} µm/px`);
-    expect(prefilled).toContain('`pixelSizeUm`, is the scale that row');
+    expect(prefilled).toContain('`pixelSizeUm` of both metrics sheets is the scale that row');
 
     // Typed in the dialog, or sent by an API caller (no flag): explicit.
     for (const pixelScalePrefilled of [false, undefined]) {

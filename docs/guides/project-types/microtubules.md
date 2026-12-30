@@ -542,9 +542,8 @@ segmentation channel, a microtubule propagated in the editor). `frameTimeS`
   always use the video's own (their `pixel_size_um` column) and pass over one
   above 10 µm/px the same way: such a video's kymographs are in px, their µm
   and µm/s columns blank. `lengthUm` and
-  `areaUm2` follow the same rule, and the last column, `pixelSizeUm`, is the
-  scale each row was converted with (blank when there was none). It is also the
-  last column of the wide sheet.
+  `areaUm2` follow the same rule, and the column `pixelSizeUm`, in both sheets,
+  is the scale each row was converted with (blank when there was none).
 
 Per-frame values are noisy because the detector re-traces the filament every
 frame: a single step's rate is the difference of two lengths and carries both

@@ -42,6 +42,7 @@ import {
   readRegistrationOffsets,
   type FlatFieldProfile,
 } from '../video/containerSidecars';
+import { readDriftAppliedIn, storedFrameShifts } from '../video/frameShifts';
 import { meanIllumination } from '../video/illumination';
 import {
   buildInstanceLabelMap,
@@ -609,6 +610,29 @@ function resolveChannelIndices(
 }
 
 /**
+ * The `instanceId` of each polyline of one frame: its own, or one made of the
+ * frame and its number of points. Unique within the frame (a repeated one gets
+ * `_2`, `_3`…), because a measured row is joined back to its polyline by it: two
+ * polylines sharing one would share the label, the type and the centerline.
+ */
+function rowInstanceIds(
+  frameId: string,
+  polylines: ReadonlyArray<{ instanceId?: string; points?: unknown[] }>
+): string[] {
+  const taken = new Set<string>();
+  return polylines.map(p => {
+    const id =
+      p.instanceId ?? `mt_${frameId.slice(0, 8)}_${p.points?.length ?? 0}`;
+    let unique = id;
+    for (let n = 2; taken.has(unique); n++) {
+      unique = `${id}_${n}`;
+    }
+    taken.add(unique);
+    return unique;
+  });
+}
+
+/**
  * The `sparse_fill` fragment of the ML request: for every channel being sampled
  * that the microscope only refreshed every N-th frame, its gap → anchor map.
  *
@@ -917,12 +941,12 @@ export async function computeMTMetrics(
       );
       const sentIdToLabel = new Map<string, string>();
       const sentIdToMtType = new Map<string, string>();
-      const polylines = parsed
+      const measurable = parsed
         .filter(p => (p.geometry ?? 'polygon') === 'polyline')
-        .filter(p => Array.isArray(p.points) && p.points.length >= 2)
-        .map<PolylinePayload>(p => {
-          const sentId =
-            p.instanceId ?? `mt_${fr.id.slice(0, 8)}_${p.points!.length}`;
+        .filter(p => Array.isArray(p.points) && p.points.length >= 2);
+      const sentIds = rowInstanceIds(fr.id, measurable);
+      const polylines = measurable.map<PolylinePayload>((p, index) => {
+          const sentId = sentIds[index];
           // No instanceId → no badge on the image → empty label, matching viz.
           sentIdToLabel.set(
             sentId,
@@ -973,16 +997,23 @@ export async function computeMTMetrics(
     // If channel registration ran at upload, sample each channel in the
     // registered (channel-0) space the polylines live in — otherwise a shifted
     // channel's intensity would be read at the wrong pixels.
+    const containerDir = path.dirname(absoluteOriginalPath);
     const channelOffsets = await readRegistrationOffsets(absoluteOriginalPath);
+    if (channelOffsets === null) {
+      skipped.push(
+        `Video ${container.name ?? videoId}: its record of the channel shifts ` +
+          '(registration.json) cannot be read. Channels measured in the original ' +
+          'file are read without their shift, so their intensities may belong to ' +
+          'the wrong pixels, and relativeIllumination is blank.'
+      );
+    }
 
     // Channels whose stored frames the upload corrected for uneven
     // illumination are measured from those frames, so the numbers are of the
     // picture the user sees; the others from the original. An added
     // (PNG-backed) channel is not one, whatever its name: the upload never saw
     // it.
-    const correctedWith = await readFlatFieldProfiles(
-      path.dirname(absoluteOriginalPath)
-    );
+    const correctedWith = await readFlatFieldProfiles(containerDir);
     if (correctedWith === null) {
       skipped.push(
         `Video ${container.name ?? videoId}: its record of the illumination correction ` +
@@ -1027,7 +1058,7 @@ export async function computeMTMetrics(
       frames: framesPayload,
       thickness_px: options.thicknessPx,
       margin_multiplier: options.marginMultiplier,
-      channel_offsets: channelOffsets,
+      channel_offsets: channelOffsets ?? undefined,
       png_channels: pngChannelNames.length ? pngChannelNames : undefined,
       sparse_fill: sparseFill,
       corrected_channels: corrected.length ? corrected : undefined,
@@ -1129,12 +1160,18 @@ export async function computeMTMetrics(
     // An added channel can carry the name of a corrected one that was removed.
     const correctedProfile = (channel: string): FlatFieldProfile | null =>
       corrected.includes(channel) ? (correctedWith.get(channel) ?? null) : null;
-    /** The `[dy, dx]` of the stored picture a row was measured in, which on a
+    const drift = corrected.length
+      ? await readDriftAppliedIn(containerDir)
+      : undefined;
+    /** The shifts of the stored picture a row was measured in, which on a
      *  sparse channel's gap frame is another frame's. */
-    const shiftOf = (row: MLMTMetricsResponseRow): number[] | undefined =>
-      channelOffsets?.[String(row.source_frame_index)]?.[
-        volumeIndices[volumeNames.indexOf(row.channel)]
-      ];
+    const shiftsOf = (
+      row: MLMTMetricsResponseRow
+    ): ReturnType<typeof storedFrameShifts> => {
+      const frame = String(row.source_frame_index);
+      const channel = volumeIndices[volumeNames.indexOf(row.channel)];
+      return storedFrameShifts(channelOffsets?.[frame]?.[channel], drift?.[frame]);
+    };
     const videoRows: MTMetricsRow[] = [];
     // Parallel to videoRows until the growth fields are stamped (before the
     // sort below): the polyline each row belongs to.
@@ -1183,8 +1220,11 @@ export async function computeMTMetrics(
         flatFieldProfile: profile?.label ?? null,
         pixelSizeUm: scale,
         relativeIllumination:
-          profile && points && row.mean_intensity !== null
-            ? meanIllumination(profile, points, shiftOf(row))
+          profile &&
+          points &&
+          row.mean_intensity !== null &&
+          channelOffsets !== null
+            ? meanIllumination(profile, points, shiftsOf(row))
             : null,
       });
       rowKeys.push(key);
@@ -1411,6 +1451,7 @@ export function computeMTGeometryWithTracks(
       pixelToMicrometerScale,
       pixelScaleOverride
     );
+    const instanceIds = rowInstanceIds(fr.id, polylines);
     for (const [index, p] of polylines.entries()) {
       const lengthPx = polylineLengthPx(p.points!);
       const mtTypeId = (p as { mtType?: string }).mtType;
@@ -1419,8 +1460,7 @@ export function computeMTGeometryWithTracks(
         imageName: fr.name ?? '',
         label: p.instanceId ? (labelMap.get(p.instanceId) ?? '') : '',
         mtType: (mtTypeId && mtTypeNameById.get(mtTypeId)) || '',
-        instanceId:
-          p.instanceId ?? `mt_${fr.id.slice(0, 8)}_${p.points!.length}`,
+        instanceId: instanceIds[index],
         trackId: p.trackId ?? null,
         channel: '',
         // Nothing was measured, so no frame was read — not even this one.
@@ -1444,8 +1484,7 @@ export function computeMTGeometryWithTracks(
       };
       rows.push(row);
       video.rows.push(row);
-      // Positional key: one entry per polyline, so two polylines whose
-      // synthesized `instanceId` fallback collides stay two observations.
+      // Positional key: one entry per polyline.
       video.observations.push({
         key: `${fr.id}\u0000${index}`,
         frameIndex: fr.frameIndex,
@@ -1515,11 +1554,11 @@ function wideIdentityKey(row: MTMetricsRow): string {
  * Two guarantees this relies on, both from the ML side:
  *  - the band / vicinity geometry is built once per frame and shared across
  *    channels, so `lengthPx` / `areaPx` / `pixelCount` do not vary by channel;
- *  - `instanceId` is unique per polyline within a frame. Where it is NOT — the
- *    `mt_<frameId>_<nPoints>` fallback for polylines with no `instanceId` can
- *    collide — repeated ids are disambiguated positionally (the k-th row with
- *    that id in a given channel belongs to the k-th such polyline), so two
- *    colliding microtubules stay two rows instead of silently merging.
+ *  - `instanceId` is unique per polyline within a frame ({@link
+ *    rowInstanceIds}). Rows that come without that guarantee are disambiguated
+ *    positionally (the k-th row with an id in a given channel belongs to the
+ *    k-th such polyline), so two colliding microtubules stay two rows instead of
+ *    silently merging.
  *
  * Geometry-only rows (`channel === ''`, the no-raster fallback) contribute a
  * row with no channel columns at all rather than a bogus `''`-named channel.

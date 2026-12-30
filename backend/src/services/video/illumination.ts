@@ -8,94 +8,121 @@
  * `fixtures/illumination.json` holds this evaluation to `flat_field.py`'s own.
  */
 
-/** A fitted illumination surface: F(x, y) = sum of
- *  `coefficients[k] * xn^i * yn^j`, `[i, j] = terms[k]`, with the pixel
+/** `flat_field.SCHEMA`. */
+const PROFILE_SCHEMA = 'spheroseg.flat_field/1';
+
+/** A fitted illumination surface: F(x, y) = sum of `c * xn^i * yn^j` over the
+ *  exponents of {@link exponents}, one of `coefficients` each, with the pixel
  *  coordinates scaled to about -1..1 over the `width` x `height` frame. */
 export interface IlluminationSurface {
   width: number;
   height: number;
-  terms: ReadonlyArray<readonly [number, number]>;
+  degree: number;
   coefficients: readonly number[];
 }
 
 /** Longest stretch of a centerline one sample stands for, in px. F is smooth:
  *  on the profile of the fixture (corner 0.63, centre 1.12) the mean of 3000
- *  random lines moved by at most 3e-6 against a 0.1 px step (4e-4 where the
- *  border of a shifted frame cuts one). */
+ *  random lines moved by at most 3e-6 against a 0.1 px step. */
 const STEP_PX = 8;
 
+/** `[i, j]` of every term, in the order `flat_field.terms` writes them. */
+function exponents(degree: number): Array<[number, number]> {
+  const terms: Array<[number, number]> = [];
+  for (let i = 0; i <= degree; i++) {
+    for (let j = 0; j <= degree - i; j++) {
+      terms.push([i, j]);
+    }
+  }
+  return terms;
+}
+
 /**
- * F of `surface` (as `flat_field.json` holds it), or null when it is not one:
- * a non-finite number, a term without its coefficient, a frame without a size.
+ * F of a profile in `flat_field.json`, or null when it is not a whole one: what
+ * `flat_field.profile_from_json` refuses, and a list of terms that is not the
+ * one its degree has. A surface with a term missing would still give a
+ * plausible number.
  */
 export function parseIlluminationSurface(
   value: unknown
 ): IlluminationSurface | null {
-  const { width, height, terms, coefficients } = (value ??
-    {}) as Partial<Record<keyof IlluminationSurface, unknown>>;
-  const isSize = (v: unknown): v is number =>
-    Number.isInteger(v) && (v as number) > 0;
-  // The writer's own limit on the degree (`profile_from_json`).
-  const isExponent = (v: unknown): boolean =>
-    Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 8;
+  const { schema, width, height, degree, terms, coefficients } = (value ??
+    {}) as Record<string, unknown>;
+  const isInteger = (v: unknown, most: number): v is number =>
+    Number.isInteger(v) && (v as number) > 0 && (v as number) <= most;
   if (
-    !isSize(width) ||
-    !isSize(height) ||
-    !Array.isArray(terms) ||
+    schema !== PROFILE_SCHEMA ||
+    !isInteger(width, Infinity) ||
+    !isInteger(height, Infinity) ||
+    !isInteger(degree, 8) ||
+    JSON.stringify(terms) !== JSON.stringify(exponents(degree)) ||
     !Array.isArray(coefficients) ||
-    terms.length === 0 ||
-    terms.length !== coefficients.length ||
-    !terms.every(
-      t => Array.isArray(t) && t.length === 2 && t.every(isExponent)
-    ) ||
+    coefficients.length !== exponents(degree).length ||
     !coefficients.every(c => Number.isFinite(c))
   ) {
     return null;
   }
-  return {
-    width,
-    height,
-    terms: terms.map(([i, j]) => [i, j] as const),
-    coefficients: coefficients.map(Number),
-  };
+  return { width, height, degree, coefficients: coefficients.map(Number) };
 }
 
 /**
  * The mean of F along a centerline drawn on a stored frame, every pixel of its
  * length counting the same. 1 = the frame's mean illumination.
  *
- * `shift` is the `[dy, dx]` the stored frame carries (`registration.json`).
- * The illumination belongs to the camera, not to the sample, so F is read at
- * the sensor pixel `(x - dx, y - dy)`, as the correction did. The part of the
- * line over the empty border such a shift leaves had no camera pixel and is not
- * counted; null when nothing is left.
+ * `steps` are the shifts `[dy, dx]` that made the stored frame, in their order
+ * (`storedFrameShifts`). The illumination belongs to the camera, not to the
+ * sample, so F is read at the sensor pixel `(x - dx, y - dy)` of their sum, as
+ * the correction did. Each step also left an empty border, and two that cancel
+ * out left two: the part of the line over a border had no camera pixel and is
+ * not counted; null when nothing is left. (Fill a movie was uploaded with is
+ * not known here and counts as picture.)
  */
 export function meanIllumination(
   surface: IlluminationSurface,
   points: ReadonlyArray<{ x: number; y: number }>,
-  [dy, dx]: readonly number[] = [0, 0]
+  steps: ReadonlyArray<readonly [number, number]> | null = null
 ): number | null {
-  const { width, height, terms, coefficients } = surface;
-  const degree = Math.max(...terms.map(([i, j]) => Math.max(i, j)));
+  const { width, height, degree, coefficients } = surface;
+  let [dy, dx] = [0, 0];
+  // The camera's picture in the stored frame, `_box_left` of
+  // `build_flat_field.py`: half-open, in whole pixels.
+  let [y0, y1, x0, x1] = [0, height, 0, width];
+  for (const [down, right] of steps ?? []) {
+    [dy, dx] = [dy + down, dx + right];
+    [y0, y1] = [Math.max(0, y0 + down), Math.min(height, y1 + down)];
+    [x0, x1] = [Math.max(0, x0 + right), Math.min(width, x1 + right)];
+  }
   const xPowers = new Array<number>(degree + 1).fill(1);
   const yPowers = new Array<number>(degree + 1).fill(1);
   let sum = 0;
   let measured = 0;
   for (let p = 1; p < points.length; p++) {
     const from = points[p - 1];
-    const to = points[p];
-    const length = Math.hypot(to.x - from.x, to.y - from.y);
+    const along = { x: points[p].x - from.x, y: points[p].y - from.y };
+    // The stretch of the segment over the picture, as fractions of it. A
+    // coordinate names the centre of a pixel, which reaches 0.5 to each side.
+    let [start, end] = [0, 1];
+    for (const [at, by, low, high] of [
+      [from.x, along.x, x0 - 0.5, x1 - 0.5],
+      [from.y, along.y, y0 - 0.5, y1 - 0.5],
+    ]) {
+      if (by !== 0) {
+        const [a, b] = [(low - at) / by, (high - at) / by];
+        start = Math.max(start, Math.min(a, b));
+        end = Math.min(end, Math.max(a, b));
+      } else if (at < low || at > high) {
+        end = 0;
+      }
+    }
+    const length = Math.hypot(along.x, along.y) * (end - start);
     if (!(length > 0)) {
       continue;
     }
     const samples = Math.ceil(length / STEP_PX);
     for (let s = 0; s < samples; s++) {
-      const along = (s + 0.5) / samples;
-      const x = from.x + along * (to.x - from.x) - dx;
-      const y = from.y + along * (to.y - from.y) - dy;
-      if (x < 0 || x > width || y < 0 || y > height) {
-        continue;
-      }
+      const t = start + ((s + 0.5) / samples) * (end - start);
+      const x = from.x + t * along.x - dx;
+      const y = from.y + t * along.y - dy;
       const xn = (x - (width - 1) / 2) / (width / 2);
       const yn = (y - (height - 1) / 2) / (height / 2);
       for (let n = 1; n <= degree; n++) {
@@ -103,12 +130,15 @@ export function meanIllumination(
         yPowers[n] = yPowers[n - 1] * yn;
       }
       let f = 0;
-      for (let k = 0; k < terms.length; k++) {
-        f += coefficients[k] * xPowers[terms[k][0]] * yPowers[terms[k][1]];
+      let k = 0;
+      for (let i = 0; i <= degree; i++) {
+        for (let j = 0; j <= degree - i; j++) {
+          f += coefficients[k++] * xPowers[i] * yPowers[j];
+        }
       }
       sum += f * (length / samples);
-      measured += length / samples;
     }
+    measured += length;
   }
   return measured > 0 ? sum / measured : null;
 }

@@ -2348,7 +2348,7 @@ export default {
         '可选环节失败只会产生警告，压缩包的其余部分照常生成。对于微管强度，降级运行还会记录在压缩包内的 metrics_status.json 以及测量说明的开头 — 在依赖某张表单之前请先查看这两处。',
       flatFieldNote: '经不均匀照明校正的强度',
       flatFieldNoteText:
-        '如果视频在上传时进行了不均匀照明校正，Microtubule Metrics 和时空图各表中的所有强度（包括背景）都是在校正后的图像中测量的，也就是编辑器中显示的图像。flatFieldProfile 列（时空图表中为 flat_field_profile）给出所用的分布，未校正处为空。请勿再次除以照明分布。Microtubule Metrics 中的 relativeIllumination 列表示每根微管接收到的光量（1 = 整幅图像的平均值）。在视野较暗的边缘，校正后的强度仍然偏低，因此比较强度前请剔除低于 0.85 的行。',
+        '如果视频在上传时进行了不均匀照明校正，Microtubule Metrics 和时空图各表中的所有强度（包括背景）都是在校正后的图像中测量的，也就是编辑器中显示的图像。flatFieldProfile 列（时空图表中为 flat_field_profile）给出所用的分布，未校正处为空。请勿再次除以照明分布。Microtubule Metrics 中的 relativeIllumination 列表示每根微管接收到的光量（1 = 整幅图像的平均值）。在视野较暗的边缘，校正后的强度仍然偏低，因此比较强度前请剔除低于 0.85 的行。该界限仅在一台显微镜上测得，请确认您的结论不依赖于其确切数值。',
     },
 
     // 自动化实验

@@ -338,7 +338,7 @@ function microtubuleScaleInfo(options?: ExportOptions): string {
 - Each **video** is converted with its **own** pixel size, read from its ND2 / TIFF at upload: a project can hold videos with different pixel sizes, and each gets its own. This applies to \`lengthUm\`, \`areaUm2\` and \`growthRateUmPerMin\`.
 - A stored pixel size above ${MT_MAX_VIDEO_UM_PER_PX} µm/px is not a microscope's but a print resolution (a TIFF saved at 72 dpi reads as 352.78 µm/px). It is passed over, and the video is treated as one without a pixel size. The kymographs of such a video follow the same rule: their µm and µm/s columns are blank and \`pixel_size_um\` is empty, while the px and px/frame columns are filled.
 ${rule}
-- The last column of both metrics sheets, \`pixelSizeUm\`, is the scale that row was converted with (blank when there was none).
+- The column \`pixelSizeUm\` of both metrics sheets is the scale that row was converted with (blank when there was none).
 - Ratios and pixel columns do not depend on the scale.
 `;
 }

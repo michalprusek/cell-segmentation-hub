@@ -5,19 +5,19 @@ import { meanIllumination, parseIlluminationSurface } from '../illumination';
 import fixture from './fixtures/illumination.json';
 
 const at = ([x, y]: number[]) => ({ x, y });
+type Steps = [number, number][];
 
 describe('meanIllumination', () => {
   const surface = parseIlluminationSurface(fixture.profile)!;
 
   it.each(fixture.cases)(
     'agrees with flat_field.py on $name',
-    ({ points, shift, mean, cut }) => {
-      const value = meanIllumination(surface, points.map(at), shift);
+    ({ points, steps, mean }) => {
+      const value = meanIllumination(surface, points.map(at), steps as Steps);
       if (mean === null) {
         expect(value).toBeNull();
       } else {
-        // Where the frame's border cuts the line, the cut falls on a sample.
-        expect(value).toBeCloseTo(mean, cut ? 3 : 5);
+        expect(value).toBeCloseTo(mean, 5);
       }
     }
   );
@@ -42,29 +42,47 @@ describe('meanIllumination', () => {
 
 describe('parseIlluminationSurface', () => {
   const PLANE = {
+    schema: 'spheroseg.flat_field/1',
     width: 64,
     height: 32,
+    degree: 1,
     terms: [
       [0, 0],
+      [0, 1],
       [1, 0],
     ],
-    coefficients: [1, 0.1],
+    coefficients: [1, 0.2, 0.1],
   };
 
   it('keeps the surface and leaves the provenance out', () => {
-    expect(parseIlluminationSurface({ ...PLANE, offset: 109 })).toEqual(PLANE);
+    expect(parseIlluminationSurface({ ...PLANE, offset: 109 })).toEqual({
+      width: 64,
+      height: 32,
+      degree: 1,
+      coefficients: [1, 0.2, 0.1],
+    });
   });
 
   it.each([
     ['nothing', null],
+    ['another schema', { ...PLANE, schema: 'spheroseg.flat_field/2' }],
     ['no frame size', { ...PLANE, width: undefined }],
     ['an empty frame', { ...PLANE, height: 0 }],
+    ['no degree', { ...PLANE, degree: undefined }],
+    ['a degree nobody writes', { ...PLANE, degree: 9 }],
     ['no terms', { ...PLANE, terms: undefined }],
-    ['no surface at all', { ...PLANE, terms: [], coefficients: [] }],
-    ['a term without its coefficient', { ...PLANE, coefficients: [1] }],
-    ['a coefficient that is no number', { ...PLANE, coefficients: [1, null] }],
-    ['a negative exponent', { ...PLANE, terms: [[0, 0], [-1, 0]] }],
-    ['a term of one exponent', { ...PLANE, terms: [[0, 0], [1]] }],
+    // Terms and coefficients that agree with each other, not with the degree.
+    [
+      'a surface with its last term missing',
+      {
+        ...PLANE,
+        terms: PLANE.terms.slice(0, 2),
+        coefficients: PLANE.coefficients.slice(0, 2),
+      },
+    ],
+    ['terms in another order', { ...PLANE, terms: [...PLANE.terms].reverse() }],
+    ['a term without its coefficient', { ...PLANE, coefficients: [1, 0.2] }],
+    ['a coefficient that is no number', { ...PLANE, coefficients: [1, 0.2, null] }],
   ])('refuses %s', (_what, value) => {
     expect(parseIlluminationSurface(value)).toBeNull();
   });

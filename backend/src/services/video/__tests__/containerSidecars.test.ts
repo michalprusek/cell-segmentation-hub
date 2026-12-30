@@ -6,18 +6,17 @@ vi.mock('../../../utils/logger', () => ({
 }));
 
 import { logger } from '../../../utils/logger';
-import { readFlatFieldProfiles } from '../containerSidecars';
+import {
+  readFlatFieldProfiles,
+  readRegistrationOffsetsIn,
+} from '../containerSidecars';
 
 describe('readFlatFieldProfiles', () => {
   const LABEL = 'InSol 488.nd2:488 InSol:618f9a087a8c';
   const SURFACE = {
     width: 64,
     height: 32,
-    terms: [
-      [0, 0],
-      [0, 1],
-      [1, 0],
-    ],
+    degree: 1,
     coefficients: [1.0000000000000002, 0.0523, -1e-5],
   };
   /** One channel as `build_flat_field.py` writes it, in part. */
@@ -25,8 +24,12 @@ describe('readFlatFieldProfiles', () => {
     schema: 'spheroseg.flat_field/1',
     id: '618f9a087a8c',
     label: LABEL,
-    degree: 1,
     ...SURFACE,
+    terms: [
+      [0, 0],
+      [0, 1],
+      [1, 0],
+    ],
   };
   const sidecar = (change: Record<string, unknown> = {}) =>
     JSON.stringify({
@@ -79,6 +82,7 @@ describe('readFlatFieldProfiles', () => {
     ['of version 1', sidecar({ schema: 'spheroseg.flat_field_sidecar/1' })],
     ['without channels', sidecar({ channels: undefined })],
     ['whose channels are a list', sidecar({ channels: [] })],
+    ['that names no channel', sidecar({ channels: {} })],
     [
       'with a channel without a label',
       sidecar({ channels: { A: WRITTEN, B: { ...WRITTEN, label: null } } }),
@@ -95,5 +99,27 @@ describe('readFlatFieldProfiles', () => {
   it('answers null when the file cannot be read', async () => {
     expect(await read(null, 'EACCES')).toBeNull();
     expect(logger.error).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('readRegistrationOffsetsIn', () => {
+  const read = (content: string | null, code = 'ENOENT') => {
+    vi.mocked(fs.readFile).mockImplementation((async () => {
+      if (content === null) {
+        throw Object.assign(new Error(code), { code });
+      }
+      return content;
+    }) as unknown as typeof fs.readFile);
+    return readRegistrationOffsetsIn('/uploads/c1');
+  };
+
+  it('tells a container without shifts from one whose shifts are unknown', async () => {
+    expect(await read(null)).toBeUndefined();
+    expect(await read(null, 'EACCES')).toBeNull();
+    expect(await read('{"channels": ["IRM"], "fra')).toBeNull();
+    expect(await read('{"channels": ["IRM"]}')).toBeNull();
+    expect(await read('{"frames": {"0": [[1, -2]]}}')).toEqual({
+      '0': [[1, -2]],
+    });
   });
 });

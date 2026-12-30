@@ -309,7 +309,8 @@ in that channel, averaged along its centerline: 1 is the average of the frame,
 by it. It is there to leave out the dark edge of the field, where corrected
 intensities stay too low: filter `relativeIllumination >= 0.85` before comparing
 intensities ([why 0.85](videos-and-channels.md#flat-field-correction-uneven-illumination)).
-It is blank wherever `flatFieldProfile` is, and where nothing was measured. A
+It is blank wherever `flatFieldProfile` is, where nothing was measured, and when
+the video's record of its channel shifts cannot be read (the export warns). A
 video corrected before the column existed (2026-12-30) has it too.
 
 **The wide sheet is different.** In `metrics_wide.csv` (the
@@ -357,9 +358,8 @@ segmentation channel, a microtubule propagated in the editor). `frameTimeS`
   use the video's own (their `pixel_size_um` column) and pass over one above
   10 µm/px the same way: such a video's kymographs are in px, their µm and
   µm/s columns blank. `lengthUm` and `areaUm2`
-  follow the same rule, and the last column, `pixelSizeUm`, is the scale each
-  row was converted with (blank when there was none). It is also the last
-  column of the wide sheet.
+  follow the same rule, and the column `pixelSizeUm`, in both sheets, is the
+  scale each row was converted with (blank when there was none).
 
 Per-frame values are noisy because the detector re-traces the filament every
 frame: a single step's rate is the difference of two lengths and carries both

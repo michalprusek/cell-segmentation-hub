@@ -34,14 +34,16 @@ interface RegistrationSidecar {
  * Read the per-frame channel-registration offsets that sit next to the original
  * file (``registration.json``), written by the extractor when the user enabled
  * channel registration at upload. Returns the ``frameIndex -> [[dy, dx], ...]``
- * map (offsets indexed by C-axis channel index), or ``undefined`` when the
- * sidecar is absent/unreadable — in which case the ML endpoint samples the raw
- * file unchanged (legacy / unregistered uploads). The sidecar lives in the same
- * directory as the original (both the single- and per-position ND2 layouts).
+ * map (offsets indexed by C-axis channel index); ``undefined`` without the
+ * sidecar (nothing was shifted, legacy / unregistered uploads), ``null`` when it
+ * is there but cannot be read: the frames ARE shifted, by an unknown amount. The
+ * ML endpoint samples the raw file unchanged in both cases. The sidecar lives in
+ * the same directory as the original (both the single- and per-position ND2
+ * layouts).
  */
 export async function readRegistrationOffsets(
   originalAbsPath: string
-): Promise<Record<string, number[][]> | undefined> {
+): Promise<Record<string, number[][]> | undefined | null> {
   return readRegistrationOffsetsIn(path.dirname(originalAbsPath));
 }
 
@@ -49,13 +51,13 @@ export async function readRegistrationOffsets(
  *  directory rather than its original (the kymograph, which reads frames). */
 export async function readRegistrationOffsetsIn(
   containerDir: string
-): Promise<Record<string, number[][]> | undefined> {
+): Promise<Record<string, number[][]> | undefined | null> {
   const sidecarPath = path.join(containerDir, 'registration.json');
   try {
     const raw = await fs.readFile(sidecarPath, 'utf-8');
     const parsed = JSON.parse(raw) as RegistrationSidecar;
     if (!parsed?.frames || typeof parsed.frames !== 'object') {
-      return undefined;
+      throw new Error('no frames in it');
     }
     // Reconstruct as validated integer offsets rather than forwarding the raw
     // parsed file object into the outbound ML request. This (a) guards against a
@@ -79,18 +81,19 @@ export async function readRegistrationOffsetsIn(
     // must not share a silent return. The second means the container HAS
     // registered or de-drifted frames while this export samples the raw file
     // unshifted — every intensity off by exactly the offsets in the file we
-    // just failed to parse. Undefined is still returned (an export that works
-    // beats one that aborts), but it no longer happens in silence.
-    if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') {
-      logger.warn(
-        `${sidecarPath} present but unreadable; ` +
-          'sampling the raw file UNSHIFTED — intensities will be off by the ' +
-          'recorded offsets',
-        'MTMetricsExporter',
-        { error: err instanceof Error ? err.message : String(err) }
-      );
+    // just failed to parse. The export still runs (one that works beats one
+    // that aborts), and null lets it say so.
+    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+      return undefined;
     }
-    return undefined;
+    logger.warn(
+      `${sidecarPath} present but unreadable; ` +
+        'sampling the raw file UNSHIFTED — intensities will be off by the ' +
+        'recorded offsets',
+      'MTMetricsExporter',
+      { error: err instanceof Error ? err.message : String(err) }
+    );
+    return null;
   }
 }
 
@@ -168,5 +171,6 @@ export async function readFlatFieldProfiles(
     }
     profiles.set(name, { ...surface, label: label.slice(-MAX_LABEL) });
   }
-  return profiles;
+  // The file is written only when a channel was corrected.
+  return profiles.size > 0 ? profiles : unusable('it names no channel');
 }
