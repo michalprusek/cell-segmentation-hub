@@ -309,8 +309,9 @@ in that channel, averaged along its centerline: 1 is the average of the frame,
 by it. It is there to leave out the dark edge of the field, where corrected
 intensities stay too low: filter `relativeIllumination >= 0.85` before comparing
 intensities ([why 0.85](videos-and-channels.md#flat-field-correction-uneven-illumination)).
-It is blank wherever `flatFieldProfile` is, where nothing was measured, and when
-the video's record of its channel shifts cannot be read (the export warns). A
+It is blank wherever `flatFieldProfile` is and where nothing was measured. It is
+also blank, with a warning on the export, when the video's record of its channel
+shifts cannot be read or the profile does not have the size of the pictures. A
 video corrected before the column existed (2026-12-30) has it too.
 
 **The wide sheet is different.** In `metrics_wide.csv` (the

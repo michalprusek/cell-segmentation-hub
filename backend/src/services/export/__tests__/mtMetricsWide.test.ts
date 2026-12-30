@@ -589,6 +589,27 @@ describe('writeMTMetrics — wide files alongside the long ones', () => {
     );
   });
 
+  it('counts the pair columns in the budget: a sheet of exactly that size is the largest', async () => {
+    // As above, plus competition and anticorrelation of the one pair: 41 columns.
+    const cells = 47 * 41;
+    const write = async (budget: number) => {
+      process.env.MT_WIDE_XLSX_MAX_CELLS = String(budget);
+      try {
+        await writeMTMetrics(rows(), dir, ['excel'], summaries, new Map(), [
+          'IRM',
+          'TIRF_488',
+        ]);
+      } finally {
+        delete process.env.MT_WIDE_XLSX_MAX_CELLS;
+      }
+      const workbook = await readWorkbook(path.join(dir, 'metrics.xlsx'));
+      return workbook.getWorksheet('Microtubule Metrics (wide)');
+    };
+    const sheet = await write(cells);
+    expect(sheet!.rowCount * sheet!.columnCount).toBe(cells);
+    expect(await write(cells - 1)).toBeUndefined();
+  });
+
   it('adds a "(wide)" sheet to metrics.xlsx with real headers and values', async () => {
     await writeMTMetrics(rows(), dir, ['excel'], summaries);
     const workbook = await readWorkbook(path.join(dir, 'metrics.xlsx'));

@@ -1160,6 +1160,23 @@ export async function computeMTMetrics(
     // An added channel can carry the name of a corrected one that was removed.
     const correctedProfile = (channel: string): FlatFieldProfile | null =>
       corrected.includes(channel) ? (correctedWith.get(channel) ?? null) : null;
+    // The writer cuts a profile to the movie it corrects, so one of another size
+    // is not the profile of these pictures.
+    const foreign = corrected.filter(name => {
+      const profile = correctedWith.get(name);
+      return (
+        profile?.width !== mlResponse.frame_width ||
+        profile?.height !== mlResponse.frame_height
+      );
+    });
+    if (foreign.length > 0) {
+      skipped.push(
+        `Video ${container.name ?? videoId}: the illumination profile of ${foreign.join(', ')} ` +
+          '(flat_field.json) does not have the size of its pictures ' +
+          `(${mlResponse.frame_width} x ${mlResponse.frame_height} px) — ` +
+          'relativeIllumination is blank.'
+      );
+    }
     const drift = corrected.length
       ? await readDriftAppliedIn(containerDir)
       : undefined;
@@ -1223,7 +1240,8 @@ export async function computeMTMetrics(
           profile &&
           points &&
           row.mean_intensity !== null &&
-          channelOffsets !== null
+          channelOffsets !== null &&
+          !foreign.includes(row.channel)
             ? meanIllumination(profile, points, shiftsOf(row))
             : null,
       });
@@ -1706,10 +1724,7 @@ function wideChannelColumn(channel: string, measure: MTChannelMeasure): string {
  * columns per channel, then (see `wideHeaders`) the pair and growth columns.
  * Column count is `11 + 10 * channels + 2 * pairs + 8` (each fluorescent pair
  * adds a competition and an anticorrelation column) — Excel's 16 384-column
- * ceiling is only reached past ~1 600 distinct channel names, so no cap is
- * applied. `wideCellCount` counts `11 + 10 * channels + 8` per row: it leaves
- * the pair columns out, so its cell budget is a slight undercount whenever a
- * video has two or more fluorescent channels.
+ * ceiling is only reached past 123 fluorescent channels, so no cap is applied.
  */
 /** Unordered channel pairs, in the order their columns should appear. */
 export function competitionPairs(
@@ -1965,20 +1980,13 @@ function maxWideXlsxCells(): number {
   return Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_MAX_WIDE_XLSX_CELLS;
 }
 
-/**
- * Cells the wide sheet would occupy, header row included. The competition /
- * anticorrelation pair columns are not counted (this takes no fluorescent
- * list), so with two or more fluorescent channels it undercounts slightly.
- */
+/** Cells the wide sheet would occupy, header row included. */
 export function wideCellCount(wide: {
   channels: readonly string[];
   rows: readonly MTMetricsWideRow[];
+  fluorescent: readonly string[];
 }): number {
-  const columns =
-    WIDE_SHARED_HEADERS.length +
-    WIDE_CHANNEL_MEASURES.length * wide.channels.length +
-    MT_GROWTH_COLUMNS.length +
-    1; // MT_ROW_SCALE_COLUMN
+  const columns = wideHeaders(wide.channels, wide.fluorescent).length;
   return (wide.rows.length + 1) * columns;
 }
 

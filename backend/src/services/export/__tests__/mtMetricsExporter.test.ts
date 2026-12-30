@@ -1492,8 +1492,8 @@ describe('computeMTMetrics — channels corrected for uneven illumination', () =
           frames: 1,
         })),
         frames_processed: 1,
-        frame_height: 5,
-        frame_width: 5,
+        frame_height: PROFILE.height,
+        frame_width: PROFILE.width,
         ...answer,
       },
     });
@@ -1655,6 +1655,20 @@ describe('computeMTMetrics — channels corrected for uneven illumination', () =
     expect(rows.map(r => r.relativeIllumination)).toEqual([null, null]);
     expect(skipped).toEqual([
       expect.stringMatching(/movie\.nd2.*registration\.json.*cannot be read/),
+    ]);
+  });
+
+  it.each([
+    ['wider', { frame_width: 120 }],
+    ['higher', { frame_height: 120 }],
+  ])('gives no light, and says why, when the picture is %s than the profile', async (_what, answer) => {
+    correct('TIRF_488');
+    const { rows, skipped } = await run(['TIRF_488', 'added_561'], { answer });
+    expect(rows.map(r => r.meanIntensity)).toEqual([111, 111]);
+    expect(rows[0].flatFieldProfile).toBe(LABEL);
+    expect(rows[0].relativeIllumination).toBeNull();
+    expect(skipped).toEqual([
+      expect.stringMatching(/movie\.nd2.*profile of TIRF_488 .*size/),
     ]);
   });
 
