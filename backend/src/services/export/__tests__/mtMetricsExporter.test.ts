@@ -1598,7 +1598,7 @@ describe('computeMTMetrics — channels corrected for uneven illumination', () =
         over: {
           frameCount: 2,
           channels: container.channels.map(c =>
-            c.name === 'TIRF_488' 
+            c.name === 'TIRF_488'
               ? { ...c, sparseSource: true, sparseFill: { '1': 0 } }
               : c
           ),
