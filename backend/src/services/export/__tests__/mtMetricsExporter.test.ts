@@ -1389,6 +1389,23 @@ describe('computeMTMetrics — channels corrected for uneven illumination', () =
     'flat_field.json'
   );
   const LABEL = 'insol.nd2:488:a1b2c3d4e5f6';
+  /** A plane over a 100 x 100 frame: F = 1 + 0.5·xn + 0.1·yn, so by hand
+   *  1 + 0.01·(x − 49.5) + 0.002·(y − 49.5) at a sensor pixel. */
+  const PROFILE = {
+    schema: 'spheroseg.flat_field/1',
+    label: LABEL,
+    width: 100,
+    height: 100,
+    degree: 1,
+    terms: [
+      [0, 0],
+      [0, 1],
+      [1, 0],
+    ],
+    coefficients: [1, 0.1, 0.5],
+  };
+  const lightAt = (x: number, y: number) =>
+    1 + 0.01 * (x - 49.5) + 0.002 * (y - 49.5);
   const files = new Map<string, string>();
 
   beforeEach(() => {
@@ -1423,7 +1440,7 @@ describe('computeMTMetrics — channels corrected for uneven illumination', () =
       sidecarPath,
       JSON.stringify({
         schema: 'spheroseg.flat_field_sidecar/2',
-        channels: Object.fromEntries(names.map(n => [n, { label: LABEL }])),
+        channels: Object.fromEntries(names.map(n => [n, PROFILE])),
       })
     );
 
@@ -1460,7 +1477,12 @@ describe('computeMTMetrics — channels corrected for uneven illumination', () =
   /** Export `container`, the ML answering one row and total per channel. */
   async function run(
     order: string[] = [],
-    { over = {}, answer = {} }: Record<string, Record<string, unknown>> = {}
+    {
+      over = {},
+      answer = {},
+      options = {},
+    }: Record<string, Record<string, unknown>> = {},
+    exported = frames
   ) {
     prismaMock.image.findMany.mockResolvedValueOnce([{ ...container, ...over }]);
     axiosPostMock.mockResolvedValueOnce({
@@ -1474,14 +1496,15 @@ describe('computeMTMetrics — channels corrected for uneven illumination', () =
           frames: 1,
         })),
         frames_processed: 1,
-        frame_height: 5,
-        frame_width: 5,
+        frame_height: PROFILE.height,
+        frame_width: PROFILE.width,
         ...answer,
       },
     });
-    const result = await computeMTMetrics(frames, 'proj-1', {
+    const result = await computeMTMetrics(exported, 'proj-1', {
       ...BASE_OPTIONS,
       channels: [],
+      ...options,
     });
     const [, body, request] = axiosPostMock.mock.calls[0] ?? [];
     return { ...result, body, request };
@@ -1516,6 +1539,303 @@ describe('computeMTMetrics — channels corrected for uneven illumination', () =
       rows.map(r => r.channel)
     );
     expect(skipped).toEqual([]);
+  });
+
+  it('says how much light the microtubule got, for a corrected channel only', async () => {
+    correct('TIRF_488', 'added_561');
+    const { rows } = await run(['IRM', 'TIRF_488', 'TIRF_640', 'added_561']);
+    expect(rows.map(r => r.relativeIllumination)).toEqual([
+      null,
+      // The line runs from (1, 1) to (3, 3).
+      expect.closeTo(lightAt(2, 2), 9),
+      null,
+      null,
+    ]);
+  });
+
+  /** The container's shifts: `sums[frame]` of TIRF_488 (registration + drift,
+   *  among other channels' own), `drift[frame]` of the whole frame. */
+  const shifted = (
+    sums: Record<string, number[]>,
+    drift: Record<string, number[]> = {}
+  ) => {
+    const put = (name: string, content: unknown) =>
+      files.set(
+        path.join(path.dirname(sidecarPath), name),
+        JSON.stringify(content)
+      );
+    put('registration.json', {
+      channels: ['IRM', 'TIRF_488', 'TIRF_640'],
+      frames: Object.fromEntries(
+        Object.entries(sums).map(([t, sum]) => [t, [[9, 9], sum, [7, 7]]])
+      ),
+    });
+    put('drift.json', { applied: drift });
+  };
+
+  /** `frames` with one microtubule along the given points on each. */
+  const drawn = (...lines: number[][][]) =>
+    lines.map((points, t) =>
+      makeFrame({
+        id: `frame-${t}`,
+        frameIndex: t,
+        segmentation: {
+          polygons: polylineJson(
+            points.map(([x, y]) => ({ x, y })),
+            { instanceId: 'inst-1', trackId: 'track-7' }
+          ),
+        },
+      })
+    );
+
+  it('reads the light at the sensor pixel of the frame that was measured', async () => {
+    correct('TIRF_488');
+    // Frame 1 is a gap of the channel and shows frame 0's picture, which was
+    // stored moved by dy = -20, dx = -30.
+    shifted({ '0': [-20, -30], '1': [5, 5] });
+    const line = [
+      [1, 1],
+      [3, 3],
+    ];
+    const { body, rows } = await run(
+      [],
+      {
+        over: {
+          frameCount: 2,
+          channels: container.channels.map(c =>
+            c.name === 'TIRF_488'
+              ? { ...c, sparseSource: true, sparseFill: { '1': 0 } }
+              : c
+          ),
+        },
+        answer: {
+          rows: [0, 1].map(t => ({
+            ...mlRow('TIRF_488'),
+            frame_index: t,
+            image_id: `frame-${t}`,
+            source_frame_index: 0,
+          })),
+        },
+      },
+      drawn(line, line)
+    );
+    // The ML can stand the frame in only when it is told to.
+    expect(body.corrected_channels).toEqual(['TIRF_488']);
+    expect(body.sparse_fill).toEqual({ TIRF_488: { '1': 0 } });
+    expect(rows.map(r => [r.frameIndex, r.channelFrameSource])).toEqual([
+      [0, 0],
+      [1, 0],
+    ]);
+    for (const row of rows) {
+      expect(row.relativeIllumination).toBeCloseTo(lightAt(32, 22), 9);
+    }
+  });
+
+  it('leaves out the border of two shifts that cancel out', async () => {
+    correct('TIRF_488');
+    // Registration +10 in x, then drift -10: the sum is nothing, but the last
+    // ten columns are empty.
+    shifted({ '0': [0, 0] }, { '0': [0, -10] });
+    const { rows } = await run(
+      ['TIRF_488'],
+      {},
+      drawn([
+        [29.5, 50],
+        [99, 50],
+      ])
+    );
+    // Columns 30 to 89 are left of it.
+    expect(rows[0].relativeIllumination).toBeCloseTo(lightAt(59.5, 50), 9);
+  });
+
+  it.each(['registration.json', 'drift.json'])(
+    'gives no light, and says why, when %s cannot be read',
+    async name => {
+      correct('TIRF_488');
+      shifted({ '0': [1, 1] }, { '0': [1, 1] });
+      files.set(path.join(path.dirname(sidecarPath), name), '{"channels": ["I');
+      const { rows, skipped } = await run(['TIRF_488', 'added_561'], {
+        options: { channels: ['TIRF_488', 'added_561'] },
+      });
+      expect(rows.map(r => r.meanIntensity)).toEqual([111, 111]);
+      expect(rows.map(r => r.relativeIllumination)).toEqual([null, null]);
+      expect(skipped).toEqual([
+        expect.stringMatching(
+          new RegExp(`movie\\.nd2.*of TIRF_488 is blank.*${name}`)
+        ),
+      ]);
+    }
+  );
+
+  it('says which channels an unreadable registration.json left without their shift', async () => {
+    files.set(
+      path.join(path.dirname(sidecarPath), 'registration.json'),
+      '{"channels": ["IRM", "TIRF_4'
+    );
+    const { body, skipped } = await run(['IRM', 'TIRF_488', 'added_561'], {
+      options: { channels: ['IRM', 'TIRF_488', 'added_561'] },
+    });
+    expect(body.channel_offsets).toBeUndefined();
+    expect(skipped).toEqual([
+      expect.stringMatching(/IRM, TIRF_488 were measured without their shift/),
+    ]);
+  });
+
+  it('does not ask for the records of the upload when only an added channel is exported', async () => {
+    files.set(sidecarPath, '{"schema": "sph');
+    files.set(
+      path.join(path.dirname(sidecarPath), 'registration.json'),
+      '{"channels": ["IRM", "TIRF_4'
+    );
+    const { rows, skipped } = await run(['added_561'], {
+      options: { channels: ['added_561'] },
+    });
+    expect(rows.map(r => r.channel)).toEqual(['added_561']);
+    expect(skipped).toEqual([]);
+  });
+
+  it('gives no light for a frame its registration.json leaves out', async () => {
+    correct('TIRF_488');
+    shifted({ '1': [1, 1] });
+    const { rows } = await run(['TIRF_488']);
+    expect(rows[0].relativeIllumination).toBeNull();
+  });
+
+  it.each([
+    ['wider', { frame_width: 120 }],
+    ['higher', { frame_height: 120 }],
+  ])('gives no light, and says why, when the picture is %s than the profile', async (_what, answer) => {
+    correct('TIRF_488');
+    const { rows, skipped } = await run(['TIRF_488', 'added_561'], { answer });
+    expect(rows.map(r => r.meanIntensity)).toEqual([111, 111]);
+    expect(rows[0].flatFieldProfile).toBe(LABEL);
+    expect(rows[0].relativeIllumination).toBeNull();
+    expect(skipped).toEqual([
+      expect.stringMatching(/movie\.nd2.*of TIRF_488 is blank.*size/),
+    ]);
+  });
+
+  it('names a channel pair the same way in every video of the export', async () => {
+    const videos = [
+      ['v1', 'A', 'B'],
+      ['v2', 'B', 'A'],
+    ];
+    prismaMock.image.findMany.mockResolvedValueOnce(
+      videos.map(([id, ...names]) => ({
+        ...container,
+        id,
+        channels: names.map(name => ({ name, type: 'fluorescent' })),
+      }))
+    );
+    for (const [id, first, second] of videos) {
+      axiosPostMock.mockResolvedValueOnce({
+        data: {
+          rows: [first, second].map(c => ({ ...mlRow(c), image_id: id })),
+          // In the order of the video's own channels, as the ML answers.
+          competition: [
+            {
+              frame_index: 0,
+              image_id: id,
+              instance_id: 'inst-1',
+              channel_a: first,
+              channel_b: second,
+              competition: 0.5,
+              anticorrelation: -0.9,
+            },
+          ],
+          channel_summaries: [],
+          frames_processed: 1,
+          frame_height: 100,
+          frame_width: 100,
+        },
+      });
+    }
+    const { competition, fluorescentChannels } = await computeMTMetrics(
+      videos.map(([id]) =>
+        makeFrame({
+          id,
+          parentVideoId: id,
+          segmentation: { polygons: seg },
+        })
+      ),
+      'proj-1',
+      { ...BASE_OPTIONS, channels: [] }
+    );
+    expect(fluorescentChannels).toEqual(['A', 'B']);
+    const pair = { competition_A_B: 0.5, anticorrelation_A_B: -0.9 };
+    expect([...competition.values()].map(v => ({ ...v }))).toEqual([pair, pair]);
+  });
+
+  it('leaves a stored id alone when a made up one would take it', async () => {
+    const line = [
+      { x: 1, y: 1 },
+      { x: 3, y: 3 },
+    ];
+    const polylines = [undefined, 'mt_frame-0_2', 'foo', 'foo', 'foo_2'].map(
+      instanceId => ({ geometry: 'polyline', points: line, instanceId })
+    );
+    const { body } = await run(['IRM'], {}, [
+      makeFrame({
+        id: 'frame-0',
+        segmentation: { polygons: JSON.stringify(polylines) },
+      }),
+    ]);
+    expect(
+      body.frames[0].polylines.map(
+        (p: { instance_id: string }) => p.instance_id
+      )
+    ).toEqual(['mt_frame-0_2_2', 'mt_frame-0_2', 'foo', 'foo_3', 'foo_2']);
+  });
+
+  it('gives each of two polylines without an id its own light', async () => {
+    correct('TIRF_488');
+    // Drawn by hand: no instanceId, and as many points as each other.
+    const upright = (x: number) => ({
+      geometry: 'polyline',
+      points: [
+        { x, y: 40 },
+        { x, y: 60 },
+      ],
+    });
+    const { body, rows } = await run(
+      [],
+      {
+        answer: {
+          rows: ['mt_frame-0_2', 'mt_frame-0_2_2'].map(instance_id => ({
+            ...mlRow('TIRF_488'),
+            instance_id,
+          })),
+        },
+      },
+      [
+        makeFrame({
+          id: 'frame-0',
+          frameIndex: 0,
+          segmentation: {
+            polygons: JSON.stringify([upright(10), upright(90)]),
+          },
+        }),
+      ]
+    );
+    expect(
+      body.frames[0].polylines.map(
+        (p: { instance_id: string }) => p.instance_id
+      )
+    ).toEqual(['mt_frame-0_2', 'mt_frame-0_2_2']);
+    expect(rows.map(r => r.relativeIllumination)).toEqual([
+      expect.closeTo(lightAt(10, 50), 9),
+      expect.closeTo(lightAt(90, 50), 9),
+    ]);
+  });
+
+  // 0 is a frame without an exposure: a corrected picture has no other zeros.
+  it.each([null, 0])('gives no light where the mean is %s', async mean => {
+    correct('TIRF_488');
+    const { rows } = await run([], {
+      answer: { rows: [{ ...mlRow('TIRF_488'), mean_intensity: mean }] },
+    });
+    expect(rows[0].flatFieldProfile).toBe(LABEL);
+    expect(rows[0].relativeIllumination).toBeNull();
   });
 
   it('sends the field only for a corrected container', async () => {

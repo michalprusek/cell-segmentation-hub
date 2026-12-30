@@ -107,6 +107,7 @@ function makeRow(overrides: Partial<MTMetricsRow> = {}): MTMetricsRow {
     signalMinusBackground: 14.44,
     flatFieldProfile: null,
     pixelSizeUm: null,
+    relativeIllumination: null,
     lengthChangePx: null,
     framesSincePrevious: null,
     growthRatePxPerFrame: null,

@@ -73,6 +73,12 @@ describe.each(Object.entries(locales))('%s', (_code, tree) => {
     expect(missing).toEqual([]);
   });
 
+  it('names the column with the light of a microtubule, and its limit', () => {
+    const note = String(at(tree, 'docs.exportFeatures.flatFieldNoteText'));
+    expect(note).toContain('relativeIllumination');
+    expect(note).toMatch(/0[.,]85/);
+  });
+
   // The two strings that list the ways out of the video editor that ask to
   // save. The locale parity test only proves that a key exists, so a
   // translation still naming the breadcrumb alone would pass it; this one

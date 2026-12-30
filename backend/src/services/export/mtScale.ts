@@ -17,9 +17,10 @@
 export const MT_MAX_VIDEO_UM_PER_PX = 10;
 
 /**
- * The last column of both MT metrics sheets: the µm/px scale the row was
- * converted with (`MTMetricsRow.pixelSizeUm`). Appended after every column
- * that shipped before it, so no column a script reads by position moves.
+ * The column of both MT metrics sheets with the µm/px scale the row was
+ * converted with (`MTMetricsRow.pixelSizeUm`). Appended after every column of
+ * the long sheet that shipped before it, so no column a script reads by position
+ * moves.
  */
 export const MT_ROW_SCALE_COLUMN = 'pixelSizeUm' as const;
 

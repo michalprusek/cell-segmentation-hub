@@ -498,11 +498,14 @@ have no area.
 `meanBackground`, `signalMinusBackground`, `channelFrameSource`,
 `lengthChangePx`, `framesSincePrevious`, `growthRatePxPerFrame`,
 `growthRateUmPerMin`, `flatFieldProfile`, `secondsSincePrevious`, `frameTimeS`,
-`timeBasis`, `pixelSizeUm`.
+`timeBasis`, `pixelSizeUm`, `relativeIllumination`.
 
 `flatFieldProfile`, after the four growth-rate columns, is set when the channel's
 pictures were corrected for uneven illumination at upload, and names the profile;
-every intensity of the row is then of the corrected picture. See
+every intensity of the row is then of the corrected picture. `relativeIllumination`,
+the last column, says how much light the microtubule got (1 = the average of the
+frame); filter `>= 0.85` to leave out the dark edge, where corrected intensities
+stay too low. See
 [Flat-field correction](../videos-and-channels.md#flat-field-correction-uneven-illumination).
 
 **Growth between frames (videos).** The four columns before
@@ -539,9 +542,8 @@ segmentation channel, a microtubule propagated in the editor). `frameTimeS`
   always use the video's own (their `pixel_size_um` column) and pass over one
   above 10 µm/px the same way: such a video's kymographs are in px, their µm
   and µm/s columns blank. `lengthUm` and
-  `areaUm2` follow the same rule, and the last column, `pixelSizeUm`, is the
-  scale each row was converted with (blank when there was none). It is also the
-  last column of the wide sheet.
+  `areaUm2` follow the same rule, and the column `pixelSizeUm`, in both sheets,
+  is the scale each row was converted with (blank when there was none).
 
 Per-frame values are noisy because the detector re-traces the filament every
 frame: a single step's rate is the difference of two lengths and carries both

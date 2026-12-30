@@ -294,7 +294,7 @@ describe('generateMetricsGuide — microtubules', () => {
     expect(prefilled).not.toContain('overrides it');
     // A print resolution is passed over, and the row says its scale.
     expect(prefilled).toContain(`above ${MT_MAX_VIDEO_UM_PER_PX} µm/px`);
-    expect(prefilled).toContain('`pixelSizeUm`, is the scale that row');
+    expect(prefilled).toContain('`pixelSizeUm` of both metrics sheets is the scale that row');
 
     // Typed in the dialog, or sent by an API caller (no flag): explicit.
     for (const pixelScalePrefilled of [false, undefined]) {
@@ -366,8 +366,9 @@ describe('generateMetricsGuide — microtubules', () => {
     for (const column of MT_GROWTH_COLUMNS) {
       expect(guide).toContain(column);
     }
-    // …and the row's scale, the last column of both.
+    // …and the row's scale and light.
     expect(guide).toContain(`**${MT_ROW_SCALE_COLUMN}**`);
+    expect(guide).toContain('**relativeIllumination**');
     expect(guide).toContain('### Growth rate between frames');
     // Sign, unit, when blank, and why one frame is not enough.
     expect(guide).toContain('Positive = growth, negative = shrinkage');

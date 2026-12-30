@@ -79,6 +79,7 @@ const REAL_ROWS: MTMetricsRow[] = (
   ...blankGrowth(),
   flatFieldProfile: null,
   pixelSizeUm: null,
+  relativeIllumination: null,
 }));
 
 /** Fresh deep copy per test — the pivot must never mutate its input. */
@@ -220,9 +221,8 @@ describe('pivotMTMetricsWide — real two-channel rows', () => {
   });
 
   it('keeps colliding instance ids as separate microtubules', () => {
-    // Two polylines with no instanceId and the same point count synthesize the
-    // same `mt_<frameId>_<n>` fallback id (see computeMTMetrics). They must not
-    // merge into one wide row.
+    // computeMTMetrics sends unique ids; rows that repeat one all the same must
+    // not merge into one wide row.
     const base = REAL_ROWS.filter(r => r.frameIndex === 0).slice(0, 2);
     const collided: MTMetricsRow[] = [
       { ...base[0], instanceId: 'mt_dup', channel: 'IRM' },
@@ -384,7 +384,7 @@ describe('writeMTMetrics — wide files alongside the long ones', () => {
         'signalMinusBackground,channelFrameSource,lengthChangePx,' +
         'framesSincePrevious,growthRatePxPerFrame,growthRateUmPerMin,' +
         'flatFieldProfile,secondsSincePrevious,frameTimeS,timeBasis,' +
-        'pixelSizeUm'
+        'pixelSizeUm,relativeIllumination'
     );
     expect(lines).toHaveLength(93); // header + all 92 long rows
   });
@@ -582,10 +582,53 @@ describe('writeMTMetrics — wide files alongside the long ones', () => {
     expect(logger.warn).toHaveBeenCalledWith(
       expect.stringContaining('too large for an Excel sheet'),
       'mtMetricsExporter',
-      // 47 rows (header + 46 microtubule-frames) x 37 columns
-      // (11 shared + 9 measures x 2 channels + 7 growth and time + scale).
-      expect.objectContaining({ cells: 1739, budget: 100 })
+      // 47 rows (header + 46 microtubule-frames) x 39 columns
+      // (11 shared + 10 measures x 2 channels + 7 growth and time + scale).
+      expect.objectContaining({ cells: 1833, budget: 100 })
     );
+  });
+
+  it('counts the pair columns in the budget: a sheet of exactly that size is the largest', async () => {
+    // As above, plus competition and anticorrelation of the one pair: 41 columns.
+    const cells = 47 * 41;
+    const write = async (budget: number) => {
+      process.env.MT_WIDE_XLSX_MAX_CELLS = String(budget);
+      try {
+        await writeMTMetrics(rows(), dir, ['excel'], summaries, new Map(), [
+          'IRM',
+          'TIRF_488',
+        ]);
+      } finally {
+        delete process.env.MT_WIDE_XLSX_MAX_CELLS;
+      }
+      const workbook = await readWorkbook(path.join(dir, 'metrics.xlsx'));
+      return workbook.getWorksheet('Microtubule Metrics (wide)');
+    };
+    const sheet = await write(cells);
+    expect(sheet!.rowCount * sheet!.columnCount).toBe(cells);
+    expect(await write(cells - 1)).toBeUndefined();
+  });
+
+  it('writes the CSV instead of a sheet with more columns than Excel has', async () => {
+    // 11 shared + 10 x 136 channels + 2 x 7503 pairs of 123 + 8 = 16 385.
+    const names = Array.from({ length: 136 }, (_, i) => `C${i}`);
+    const wideRows = names.map(channel => ({ ...REAL_ROWS[0], channel }));
+    await writeMTMetrics(
+      wideRows,
+      dir,
+      ['excel'],
+      [],
+      new Map(),
+      names.slice(0, 123)
+    );
+    const workbook = await readWorkbook(path.join(dir, 'metrics.xlsx'));
+    expect(workbook.worksheets.map(w => w.name)).toEqual([
+      'Microtubule Metrics',
+    ]);
+    const [header] = (
+      await fsp.readFile(path.join(dir, 'metrics_wide.csv'), 'utf8')
+    ).split('\n');
+    expect(header.split(',')).toHaveLength(16_385);
   });
 
   it('adds a "(wide)" sheet to metrics.xlsx with real headers and values', async () => {
@@ -691,6 +734,7 @@ describe('pivotMTMetricsWide — flat-field provenance per channel', () => {
     rows().map(r => ({
       ...r,
       flatFieldProfile: r.channel === 'TIRF_488' ? PROFILE : null,
+      relativeIllumination: r.channel === 'TIRF_488' ? 0.8125 : null,
     }));
 
   it('keeps each channel\'s profile in its own column', () => {
@@ -699,10 +743,12 @@ describe('pivotMTMetricsWide — flat-field provenance per channel', () => {
     for (const w of wide.rows) {
       expect(w.channels.TIRF_488.flatFieldProfile).toBe(PROFILE);
       expect(w.channels.IRM.flatFieldProfile).toBeNull();
+      expect(w.channels.TIRF_488.relativeIllumination).toBe(0.8125);
+      expect(w.channels.IRM.relativeIllumination).toBeNull();
     }
   });
 
-  it('writes it last in each channel block of metrics_wide.csv', async () => {
+  it('writes it, then the light, last in each channel block of metrics_wide.csv', async () => {
     const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'mt-wide-flat-'));
     try {
       await writeMTMetrics(labelled(), dir, ['csv'], []);
@@ -714,10 +760,13 @@ describe('pivotMTMetricsWide — flat-field provenance per channel', () => {
       const header = lines[0].split(',');
       const tirf = header.indexOf('TIRF_488_flatFieldProfile');
       expect(header[tirf - 1]).toBe('TIRF_488_channelFrameSource');
+      expect(header[tirf + 1]).toBe('TIRF_488_relativeIllumination');
       const irm = header.indexOf('IRM_flatFieldProfile');
       const body = lines.slice(1).map(l => l.split(','));
       expect(body.every(c => c[tirf] === PROFILE)).toBe(true);
       expect(body.every(c => c[irm] === '')).toBe(true);
+      expect(body.every(c => c[tirf + 1] === '0.8125')).toBe(true);
+      expect(body.every(c => c[irm + 1] === '')).toBe(true);
     } finally {
       await fsp.rm(dir, { recursive: true, force: true });
     }

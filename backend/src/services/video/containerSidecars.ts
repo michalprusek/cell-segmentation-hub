@@ -18,6 +18,10 @@
 import * as path from 'path';
 import * as fs from 'fs/promises';
 import { logger } from '../../utils/logger';
+import {
+  parseIlluminationSurface,
+  type IlluminationSurface,
+} from './illumination';
 
 /** On-disk shape of the `registration.json` sidecar written by the extractors
  *  when channel registration ran. */
@@ -30,14 +34,16 @@ interface RegistrationSidecar {
  * Read the per-frame channel-registration offsets that sit next to the original
  * file (``registration.json``), written by the extractor when the user enabled
  * channel registration at upload. Returns the ``frameIndex -> [[dy, dx], ...]``
- * map (offsets indexed by C-axis channel index), or ``undefined`` when the
- * sidecar is absent/unreadable — in which case the ML endpoint samples the raw
- * file unchanged (legacy / unregistered uploads). The sidecar lives in the same
- * directory as the original (both the single- and per-position ND2 layouts).
+ * map (offsets indexed by C-axis channel index); ``undefined`` without the
+ * sidecar (nothing was shifted, legacy / unregistered uploads), ``null`` when it
+ * is there but cannot be read: the frames ARE shifted, by an unknown amount. The
+ * ML endpoint samples the raw file unchanged in both cases. The sidecar lives in
+ * the same directory as the original (both the single- and per-position ND2
+ * layouts).
  */
 export async function readRegistrationOffsets(
   originalAbsPath: string
-): Promise<Record<string, number[][]> | undefined> {
+): Promise<Record<string, number[][]> | undefined | null> {
   return readRegistrationOffsetsIn(path.dirname(originalAbsPath));
 }
 
@@ -45,13 +51,13 @@ export async function readRegistrationOffsets(
  *  directory rather than its original (the kymograph, which reads frames). */
 export async function readRegistrationOffsetsIn(
   containerDir: string
-): Promise<Record<string, number[][]> | undefined> {
+): Promise<Record<string, number[][]> | undefined | null> {
   const sidecarPath = path.join(containerDir, 'registration.json');
   try {
     const raw = await fs.readFile(sidecarPath, 'utf-8');
     const parsed = JSON.parse(raw) as RegistrationSidecar;
     if (!parsed?.frames || typeof parsed.frames !== 'object') {
-      return undefined;
+      throw new Error('no frames in it');
     }
     // Reconstruct as validated integer offsets rather than forwarding the raw
     // parsed file object into the outbound ML request. This (a) guards against a
@@ -69,24 +75,28 @@ export async function readRegistrationOffsetsIn(
         return [Number.isFinite(dy) ? dy : 0, Number.isFinite(dx) ? dx : 0];
       });
     }
-    return Object.keys(clean).length > 0 ? clean : undefined;
+    if (Object.keys(clean).length === 0) {
+      throw new Error('no frames in it');
+    }
+    return clean;
   } catch (err) {
     // "No sidecar" and "a sidecar that cannot be read" are different events and
     // must not share a silent return. The second means the container HAS
     // registered or de-drifted frames while this export samples the raw file
     // unshifted — every intensity off by exactly the offsets in the file we
-    // just failed to parse. Undefined is still returned (an export that works
-    // beats one that aborts), but it no longer happens in silence.
-    if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') {
-      logger.warn(
-        `${sidecarPath} present but unreadable; ` +
-          'sampling the raw file UNSHIFTED — intensities will be off by the ' +
-          'recorded offsets',
-        'MTMetricsExporter',
-        { error: err instanceof Error ? err.message : String(err) }
-      );
+    // just failed to parse. The export still runs (one that works beats one
+    // that aborts), and null lets it say so.
+    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+      return undefined;
     }
-    return undefined;
+    logger.warn(
+      `${sidecarPath} present but unreadable; ` +
+        'sampling the raw file UNSHIFTED — intensities will be off by the ' +
+        'recorded offsets',
+      'MTMetricsExporter',
+      { error: err instanceof Error ? err.message : String(err) }
+    );
+    return null;
   }
 }
 
@@ -104,19 +114,24 @@ export const FLAT_FIELD_SIDECAR_SCHEMA = 'spheroseg.flat_field_sidecar/2';
  *  one is cut at the front: the profile's id is its last part. */
 const MAX_LABEL = 600;
 
+/** What a channel's stored frames were corrected with. */
+export interface FlatFieldProfile extends IlluminationSurface {
+  /** `<reference file>:<reference channel>:<id>`. */
+  label: string;
+}
+
 /**
  * The corrected channels of a container, from the `flat_field.json` in its
- * directory: machine name -> what its stored frames were corrected with
- * (`FlatFieldProfile.label`, `<reference file>:<reference channel>:<id>`).
- * Empty when the upload was not corrected.
+ * directory: machine name -> the profile its stored frames were corrected
+ * with. Empty when the upload was not corrected.
  *
  * Null (and logged) when the file is there but cannot be used: some channels'
  * stored frames are corrected and nothing says which, so the caller must not
  * answer as if none were.
  */
-export async function readFlatFieldLabels(
+export async function readFlatFieldProfiles(
   containerDir: string
-): Promise<ReadonlyMap<string, string> | null> {
+): Promise<ReadonlyMap<string, FlatFieldProfile> | null> {
   const sidecarPath = path.join(containerDir, FLAT_FIELD_SIDECAR);
   const unusable = (why: string): null => {
     logger.error(
@@ -147,13 +162,18 @@ export async function readFlatFieldLabels(
   ) {
     return unusable(`not a ${FLAT_FIELD_SIDECAR_SCHEMA} sidecar`);
   }
-  const labels = new Map<string, string>();
+  const profiles = new Map<string, FlatFieldProfile>();
   for (const [name, profile] of Object.entries(channels)) {
     const label = (profile as { label?: unknown } | null)?.label;
     if (typeof label !== 'string' || !label) {
       return unusable('a channel has no label');
     }
-    labels.set(name, label.slice(-MAX_LABEL));
+    const surface = parseIlluminationSurface(profile);
+    if (!surface) {
+      return unusable('a channel has no illumination surface');
+    }
+    profiles.set(name, { ...surface, label: label.slice(-MAX_LABEL) });
   }
-  return labels;
+  // The file is written only when a channel was corrected.
+  return profiles.size > 0 ? profiles : unusable('it names no channel');
 }

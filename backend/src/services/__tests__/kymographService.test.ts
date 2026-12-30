@@ -744,6 +744,14 @@ describe('buildKymograph', () => {
     const profile = {
       schema: 'spheroseg.flat_field/1',
       label: 'insol.nd2:488:a1b2c3d4e5f6',
+      width: 64,
+      height: 64,
+      degree: 1,
+      terms: [
+        [0, 0],
+        [0, 1],
+        [1, 0],
+      ],
       coefficients: [1, 0.05, -0.05],
     };
 

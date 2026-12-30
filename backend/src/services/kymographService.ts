@@ -43,7 +43,7 @@ import { cacheService, CacheService } from './cacheService';
 import { isSafeChannelName } from './video/types';
 import { channelFrameShifts } from './video/frameShifts';
 import { standInFrame } from '../utils/channelPath';
-import { readFlatFieldLabels } from './video/containerSidecars';
+import { readFlatFieldProfiles } from './video/containerSidecars';
 import {
   contextFramePolylines,
   loadFrameMetadata,
@@ -712,8 +712,10 @@ export async function kymographFlatFieldProfile(
     return null;
   }
   const dir = containerDirPath(container.projectId, container.id);
-  const labels = await readFlatFieldLabels(dir);
-  return labels ? (labels.get(sourceChannel) ?? null) : FLAT_FIELD_UNREADABLE;
+  const profiles = await readFlatFieldProfiles(dir);
+  return profiles
+    ? (profiles.get(sourceChannel)?.label ?? null)
+    : FLAT_FIELD_UNREADABLE;
 }
 
 /** Raw ``Segmentation.polygons`` JSON for the named frames, keyed by frame

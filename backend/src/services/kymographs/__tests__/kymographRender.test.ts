@@ -1318,6 +1318,11 @@ describe('the kymograph store', () => {
       id: 'a1b2c3d4e5f6',
       label: LABEL,
       degree: 1,
+      terms: [
+        [0, 0],
+        [0, 1],
+        [1, 0],
+      ],
       coefficients: [1, 0.05, -0.05],
       width: 64,
       height: 64,
