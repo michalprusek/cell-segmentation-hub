@@ -72,13 +72,9 @@
  * too, because the channel metadata names its frames.
  *
  * Pure: no I/O, no logger. Both exporter paths (`computeMTMetrics` and the
- * geometry-only `computeMTGeometry`) use it, so they apply the same rule. They
- * key the polylines of a frame differently, though: the main path by the id it
- * sends the ML (the `instanceId`, else `mt_<frame>_<vertex count>`), the
- * geometry path by position. Two polylines on one frame with no `instanceId`
- * and the same vertex count therefore share a key on the main path, which
- * blanks both when their tracks or lengths differ, while the geometry path
- * measures each. Only polylines without an `instanceId` are affected.
+ * geometry-only `computeMTGeometry`) use it, so they apply the same rule. The
+ * main path keys the polylines of a frame by the id it sends the ML
+ * (`rowInstanceIds`, unique within the frame), the geometry path by position.
  */
 
 import {

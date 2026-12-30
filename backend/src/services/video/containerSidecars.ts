@@ -75,7 +75,10 @@ export async function readRegistrationOffsetsIn(
         return [Number.isFinite(dy) ? dy : 0, Number.isFinite(dx) ? dx : 0];
       });
     }
-    return Object.keys(clean).length > 0 ? clean : undefined;
+    if (Object.keys(clean).length === 0) {
+      throw new Error('no frames in it');
+    }
+    return clean;
   } catch (err) {
     // "No sidecar" and "a sidecar that cannot be read" are different events and
     // must not share a silent return. The second means the container HAS

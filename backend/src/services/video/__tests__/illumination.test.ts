@@ -23,14 +23,25 @@ describe('meanIllumination', () => {
   );
 
   it('counts every pixel of the line once, however the vertices are spread', () => {
-    const [a, b] = [at([100, 100]), at([1400, 1100])];
+    // On a small frame F bends within a few pixels.
+    const small = { ...surface, width: 64, height: 128 };
+    const [a, b] = [at([2, 3]), at([62, 123])];
     const early = Array.from({ length: 50 }, (_, i) =>
-      at([100 + 1.3 * i, 100 + i])
+      at([2 + 0.1 * i, 3 + 0.2 * i])
     );
-    expect(meanIllumination(surface, [...early, b])).toBeCloseTo(
-      meanIllumination(surface, [a, b])!,
-      5
+    expect(meanIllumination(small, [...early, b])).toBeCloseTo(
+      meanIllumination(small, [a, b])!,
+      12
     );
+  });
+
+  it('is null when the shifts left nothing of the picture', () => {
+    const line = [at([100, 600]), at([1400, 600])];
+    const steps: Steps = [
+      [0, 1600],
+      [0, -800],
+    ];
+    expect(meanIllumination(surface, line, steps)).toBeNull();
   });
 
   it('is null for a line without a length', () => {

@@ -611,16 +611,21 @@ function resolveChannelIndices(
 
 /**
  * The `instanceId` of each polyline of one frame: its own, or one made of the
- * frame and its number of points. Unique within the frame (a repeated one gets
- * `_2`, `_3`…), because a measured row is joined back to its polyline by it: two
- * polylines sharing one would share the label, the type and the centerline.
+ * frame and its number of points. Unique within the frame, because a measured
+ * row is joined back to its polyline by it: two polylines sharing one would
+ * share the label, the type and the centerline. The first polyline with a stored
+ * id keeps it as it is; a repeated or made up one gets `_2`, `_3`…
  */
 function rowInstanceIds(
   frameId: string,
   polylines: ReadonlyArray<{ instanceId?: string; points?: unknown[] }>
 ): string[] {
-  const taken = new Set<string>();
+  const stored = new Set(polylines.map(p => p.instanceId));
+  const taken = new Set<string | undefined>(stored);
   return polylines.map(p => {
+    if (typeof p.instanceId === 'string' && stored.delete(p.instanceId)) {
+      return p.instanceId;
+    }
     const id =
       p.instanceId ?? `mt_${frameId.slice(0, 8)}_${p.points?.length ?? 0}`;
     let unique = id;
@@ -999,21 +1004,15 @@ export async function computeMTMetrics(
     // channel's intensity would be read at the wrong pixels.
     const containerDir = path.dirname(absoluteOriginalPath);
     const channelOffsets = await readRegistrationOffsets(absoluteOriginalPath);
-    if (channelOffsets === null) {
-      skipped.push(
-        `Video ${container.name ?? videoId}: its record of the channel shifts ` +
-          '(registration.json) cannot be read. Channels measured in the original ' +
-          'file are read without their shift, so their intensities may belong to ' +
-          'the wrong pixels, and relativeIllumination is blank.'
-      );
-    }
 
     // Channels whose stored frames the upload corrected for uneven
     // illumination are measured from those frames, so the numbers are of the
     // picture the user sees; the others from the original. An added
     // (PNG-backed) channel is not one, whatever its name: the upload never saw
     // it.
-    const correctedWith = await readFlatFieldProfiles(containerDir);
+    const correctedWith = volumeNames.length
+      ? await readFlatFieldProfiles(containerDir)
+      : new Map<string, FlatFieldProfile>();
     if (correctedWith === null) {
       skipped.push(
         `Video ${container.name ?? videoId}: its record of the illumination correction ` +
@@ -1027,6 +1026,13 @@ export async function computeMTMetrics(
     const indices = volumeIndices.filter(
       (_, i) => !correctedWith.has(volumeNames[i])
     );
+    if (channelOffsets === null && indices.length > 0) {
+      skipped.push(
+        `Video ${container.name ?? videoId}: its record of the channel shifts ` +
+          `(registration.json) cannot be read. ${names.join(', ')} were measured ` +
+          'without their shift, so their intensities may belong to the wrong pixels.'
+      );
+    }
 
     // Channels this container only acquired every N-th frame. Sent so the gap
     // frames are measured on the plane that stands in for them and stamped with
@@ -1169,25 +1175,60 @@ export async function computeMTMetrics(
         profile?.height !== mlResponse.frame_height
       );
     });
-    if (foreign.length > 0) {
-      skipped.push(
-        `Video ${container.name ?? videoId}: the illumination profile of ${foreign.join(', ')} ` +
-          '(flat_field.json) does not have the size of its pictures ' +
-          `(${mlResponse.frame_width} x ${mlResponse.frame_height} px) — ` +
-          'relativeIllumination is blank.'
-      );
-    }
     const drift = corrected.length
       ? await readDriftAppliedIn(containerDir)
       : undefined;
-    /** The shifts of the stored picture a row was measured in, which on a
-     *  sparse channel's gap frame is another frame's. */
-    const shiftsOf = (
-      row: MLMTMetricsResponseRow
-    ): ReturnType<typeof storedFrameShifts> => {
+    const noLight = (channels: string[], why: string): void => {
+      if (channels.length > 0) {
+        skipped.push(
+          `Video ${container.name ?? videoId}: relativeIllumination of ` +
+            `${channels.join(', ')} is blank, because ${why}.`
+        );
+      }
+    };
+    noLight(
+      foreign,
+      'the illumination profile (flat_field.json) does not have the size of the ' +
+        `pictures (${mlResponse.frame_width} x ${mlResponse.frame_height} px)`
+    );
+    if (channelOffsets === null || drift === null) {
+      const file = channelOffsets === null ? 'registration.json' : 'drift.json';
+      noLight(
+        corrected.filter(name => !foreign.includes(name)),
+        `the record of the shifts of its pictures (${file}) cannot be read`
+      );
+    }
+    /** `relativeIllumination` of a row drawn along `points`. */
+    const lightOf = (
+      row: MLMTMetricsResponseRow,
+      points: ReadonlyArray<{ x: number; y: number }> | null
+    ): number | null => {
+      const profile = correctedProfile(row.channel);
+      // A corrected picture holds 0 only where the camera saw nothing, so a mean
+      // of 0 (a frame without an exposure) is no measurement either.
+      if (!profile || !points || !row.mean_intensity) {
+        return null;
+      }
+      if (
+        channelOffsets === null ||
+        drift === null ||
+        foreign.includes(row.channel)
+      ) {
+        return null;
+      }
+      // The picture the row was measured in, which on a sparse channel's gap
+      // frame is another frame's.
       const frame = String(row.source_frame_index);
       const channel = volumeIndices[volumeNames.indexOf(row.channel)];
-      return storedFrameShifts(channelOffsets?.[frame]?.[channel], drift?.[frame]);
+      const shift = channelOffsets?.[frame]?.[channel];
+      if (channelOffsets && !shift) {
+        return null;
+      }
+      return meanIllumination(
+        profile,
+        points,
+        storedFrameShifts(shift, drift?.[frame])
+      );
     };
     const videoRows: MTMetricsRow[] = [];
     // Parallel to videoRows until the growth fields are stamped (before the
@@ -1208,7 +1249,6 @@ export async function computeMTMetrics(
       }
       const key = `${row.image_id}\u0000${row.instance_id}`;
       const points = pointsBySentKey.get(key) ?? null;
-      const profile = correctedProfile(row.channel);
       videoRows.push({
         frameIndex: row.frame_index,
         imageName: frameNameById.get(row.image_id) ?? '',
@@ -1234,16 +1274,9 @@ export async function computeMTMetrics(
         signalMinusBackground: row.signal_minus_background,
         ...blankGrowth(),
         // After the growth fields, so metrics.json keys follow the CSV order.
-        flatFieldProfile: profile?.label ?? null,
+        flatFieldProfile: correctedProfile(row.channel)?.label ?? null,
         pixelSizeUm: scale,
-        relativeIllumination:
-          profile &&
-          points &&
-          row.mean_intensity !== null &&
-          channelOffsets !== null &&
-          !foreign.includes(row.channel)
-            ? meanIllumination(profile, points, shiftsOf(row))
-            : null,
+        relativeIllumination: lightOf(row, points),
       });
       rowKeys.push(key);
       observations.push({
@@ -1301,10 +1334,14 @@ export async function computeMTMetrics(
         bucket = Object.create(null) as Record<string, number | null>;
         allCompetition.set(key, bucket);
       }
-      bucket[competitionColumn('competition', cr.channel_a, cr.channel_b)] =
-        cr.competition;
-      bucket[competitionColumn('anticorrelation', cr.channel_a, cr.channel_b)] =
-        cr.anticorrelation;
+      // The columns name each pair once, in the order of the whole export; a
+      // video can hold the two channels the other way round. Both measures are
+      // symmetric.
+      const [a, b] = [cr.channel_a, cr.channel_b].sort(
+        (p, q) => allFluorescent.indexOf(p) - allFluorescent.indexOf(q)
+      );
+      bucket[competitionColumn('competition', a, b)] = cr.competition;
+      bucket[competitionColumn('anticorrelation', a, b)] = cr.anticorrelation;
     }
 
     const summaries = [...(mlResponse.channel_summaries ?? [])].sort((a, b) =>
@@ -1723,8 +1760,8 @@ function wideChannelColumn(channel: string, measure: MTChannelMeasure): string {
  * Full wide header row: the shared identity/geometry columns once, then ten
  * columns per channel, then (see `wideHeaders`) the pair and growth columns.
  * Column count is `11 + 10 * channels + 2 * pairs + 8` (each fluorescent pair
- * adds a competition and an anticorrelation column) — Excel's 16 384-column
- * ceiling is only reached past 123 fluorescent channels, so no cap is applied.
+ * adds a competition and an anticorrelation column). Past Excel's
+ * {@link XLSX_MAX_COLUMNS} only the CSV and JSON are written.
  */
 /** Unordered channel pairs, in the order their columns should appear. */
 export function competitionPairs(
@@ -1975,6 +2012,9 @@ const WIDE_SHEET_NAME = 'Microtubule Metrics (wide)';
  */
 const DEFAULT_MAX_WIDE_XLSX_CELLS = 2_000_000;
 
+/** The most columns a sheet can have; exceljs throws on the next one. */
+const XLSX_MAX_COLUMNS = 16_384;
+
 function maxWideXlsxCells(): number {
   const raw = Number.parseInt(process.env.MT_WIDE_XLSX_MAX_CELLS ?? '', 10);
   return Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_MAX_WIDE_XLSX_CELLS;
@@ -2107,7 +2147,9 @@ export async function writeMTMetrics(
   // Too big to hold as exceljs cells → keep the numbers, drop only the sheet.
   const budget = maxWideXlsxCells();
   const cells = writeWide ? wideCellCount(wide) : 0;
-  const wideSheetTooBig = writeWide && cells > budget;
+  const columns = cells / (wide.rows.length + 1);
+  const wideSheetTooBig =
+    writeWide && (cells > budget || columns > XLSX_MAX_COLUMNS);
   if (wideSheetTooBig) {
     logger.warn(
       'MT metrics (wide): too large for an Excel sheet; writing metrics_wide.csv instead',
@@ -2115,6 +2157,7 @@ export async function writeMTMetrics(
       {
         rows: wide.rows.length,
         channels: wide.channels.length,
+        columns,
         cells,
         budget,
       }

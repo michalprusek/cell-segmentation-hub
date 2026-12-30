@@ -118,6 +118,7 @@ describe('readRegistrationOffsetsIn', () => {
     expect(await read(null, 'EACCES')).toBeNull();
     expect(await read('{"channels": ["IRM"], "fra')).toBeNull();
     expect(await read('{"channels": ["IRM"]}')).toBeNull();
+    expect(await read('{"channels": ["IRM"], "frames": {}}')).toBeNull();
     expect(await read('{"frames": {"0": [[1, -2]]}}')).toEqual({
       '0': [[1, -2]],
     });

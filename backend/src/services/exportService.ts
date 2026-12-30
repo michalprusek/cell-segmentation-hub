@@ -2491,7 +2491,7 @@ export class ExportService {
       competition = mtResult.competition ?? new Map();
       fluorescentChannels = mtResult.fluorescentChannels ?? [];
       for (const reason of mtResult.skipped) {
-        addWarning(`MT intensity metrics skipped: ${reason}`);
+        addWarning(`MT intensity metrics: ${reason}`);
       }
       intensityIncluded = rows.length > 0;
       if (!intensityIncluded) {

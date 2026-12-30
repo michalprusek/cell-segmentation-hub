@@ -221,9 +221,8 @@ describe('pivotMTMetricsWide — real two-channel rows', () => {
   });
 
   it('keeps colliding instance ids as separate microtubules', () => {
-    // Two polylines with no instanceId and the same point count synthesize the
-    // same `mt_<frameId>_<n>` fallback id (see computeMTMetrics). They must not
-    // merge into one wide row.
+    // computeMTMetrics sends unique ids; rows that repeat one all the same must
+    // not merge into one wide row.
     const base = REAL_ROWS.filter(r => r.frameIndex === 0).slice(0, 2);
     const collided: MTMetricsRow[] = [
       { ...base[0], instanceId: 'mt_dup', channel: 'IRM' },
@@ -608,6 +607,28 @@ describe('writeMTMetrics — wide files alongside the long ones', () => {
     const sheet = await write(cells);
     expect(sheet!.rowCount * sheet!.columnCount).toBe(cells);
     expect(await write(cells - 1)).toBeUndefined();
+  });
+
+  it('writes the CSV instead of a sheet with more columns than Excel has', async () => {
+    // 11 shared + 10 x 136 channels + 2 x 7503 pairs of 123 + 8 = 16 385.
+    const names = Array.from({ length: 136 }, (_, i) => `C${i}`);
+    const wideRows = names.map(channel => ({ ...REAL_ROWS[0], channel }));
+    await writeMTMetrics(
+      wideRows,
+      dir,
+      ['excel'],
+      [],
+      new Map(),
+      names.slice(0, 123)
+    );
+    const workbook = await readWorkbook(path.join(dir, 'metrics.xlsx'));
+    expect(workbook.worksheets.map(w => w.name)).toEqual([
+      'Microtubule Metrics',
+    ]);
+    const [header] = (
+      await fsp.readFile(path.join(dir, 'metrics_wide.csv'), 'utf8')
+    ).split('\n');
+    expect(header.split(',')).toHaveLength(16_385);
   });
 
   it('adds a "(wide)" sheet to metrics.xlsx with real headers and values', async () => {

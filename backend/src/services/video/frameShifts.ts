@@ -48,13 +48,13 @@ function containerDirInsideUploads(dir: string): string | null {
 
 /**
  * `drift.json`'s `applied` map, `frameIndex -> [dy, dx]`, as validated
- * integers. Undefined without the sidecar (no drift correction ran). An
- * unreadable sidecar is logged: the frames are then sent as unshifted and
- * their border is not hidden.
+ * integers. Undefined without the sidecar (no drift correction ran), null for
+ * one that cannot be read, which is logged: the frames are then sent as
+ * unshifted and their border is not hidden.
  */
 export async function readDriftAppliedIn(
   containerDir: string
-): Promise<Record<string, FrameShift> | undefined> {
+): Promise<Record<string, FrameShift> | undefined | null> {
   const sidecarPath = path.join(containerDir, 'drift.json');
   try {
     const parsed = JSON.parse(await fs.readFile(sidecarPath, 'utf-8')) as {
@@ -62,7 +62,7 @@ export async function readDriftAppliedIn(
     };
     const applied = parsed?.applied;
     if (!applied || typeof applied !== 'object') {
-      return undefined;
+      throw new Error('no applied shifts in it');
     }
     const clean: Record<string, FrameShift> = {};
     for (const [frame, value] of Object.entries(
@@ -79,15 +79,16 @@ export async function readDriftAppliedIn(
     }
     return clean;
   } catch (err) {
-    if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') {
-      logger.warn(
-        `${sidecarPath} present but unreadable; the drift-corrected frames' ` +
-          'zero border is not hidden from the microtubule model',
-        'FrameShifts',
-        { error: err instanceof Error ? err.message : String(err) }
-      );
+    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+      return undefined;
     }
-    return undefined;
+    logger.warn(
+      `${sidecarPath} present but unreadable; the drift-corrected frames' ` +
+        'zero border is not hidden from the microtubule model',
+      'FrameShifts',
+      { error: err instanceof Error ? err.message : String(err) }
+    );
+    return null;
   }
 }
 

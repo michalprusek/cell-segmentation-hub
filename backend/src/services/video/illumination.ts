@@ -21,10 +21,22 @@ export interface IlluminationSurface {
   coefficients: readonly number[];
 }
 
-/** Longest stretch of a centerline one sample stands for, in px. F is smooth:
- *  on the profile of the fixture (corner 0.63, centre 1.12) the mean of 3000
- *  random lines moved by at most 3e-6 against a 0.1 px step. */
-const STEP_PX = 8;
+/** The highest degree `flat_field.profile_from_json` takes. */
+const MAX_DEGREE = 8;
+
+/** Gauss–Legendre nodes on -1..1 and their weights, which add up to 1. Along a
+ *  straight line F is a polynomial of its own degree, and five nodes give the
+ *  mean of one up to degree 9 exactly, however long the line is. */
+const NODES: ReadonlyArray<readonly [number, number]> = [
+  [0, 64 / 225],
+  ...[-1, 1].flatMap((side): Array<[number, number]> => {
+    const root = 2 * Math.sqrt(10 / 7);
+    return [
+      [(side * Math.sqrt(5 - root)) / 3, (322 + 13 * Math.sqrt(70)) / 1800],
+      [(side * Math.sqrt(5 + root)) / 3, (322 - 13 * Math.sqrt(70)) / 1800],
+    ];
+  }),
+];
 
 /** `[i, j]` of every term, in the order `flat_field.terms` writes them. */
 function exponents(degree: number): Array<[number, number]> {
@@ -38,10 +50,11 @@ function exponents(degree: number): Array<[number, number]> {
 }
 
 /**
- * F of a profile in `flat_field.json`, or null when it is not a whole one: what
- * `flat_field.profile_from_json` refuses, and a list of terms that is not the
- * one its degree has. A surface with a term missing would still give a
- * plausible number.
+ * F of a profile in `flat_field.json`, or null when it is not a whole one: the
+ * schema, sizes, degree and numbers `flat_field.profile_from_json` asks for, and
+ * the terms its degree has. A surface with a term missing would still give a
+ * plausible number. (Python also refuses a surface that falls below 0.2; the
+ * upload never writes one.)
  */
 export function parseIlluminationSurface(
   value: unknown
@@ -54,7 +67,7 @@ export function parseIlluminationSurface(
     schema !== PROFILE_SCHEMA ||
     !isInteger(width, Infinity) ||
     !isInteger(height, Infinity) ||
-    !isInteger(degree, 8) ||
+    !isInteger(degree, MAX_DEGREE) ||
     JSON.stringify(terms) !== JSON.stringify(exponents(degree)) ||
     !Array.isArray(coefficients) ||
     coefficients.length !== exponents(degree).length ||
@@ -92,6 +105,9 @@ export function meanIllumination(
     [y0, y1] = [Math.max(0, y0 + down), Math.min(height, y1 + down)];
     [x0, x1] = [Math.max(0, x0 + right), Math.min(width, x1 + right)];
   }
+  if (y0 >= y1 || x0 >= x1) {
+    return null;
+  }
   const xPowers = new Array<number>(degree + 1).fill(1);
   const yPowers = new Array<number>(degree + 1).fill(1);
   let sum = 0;
@@ -118,9 +134,8 @@ export function meanIllumination(
     if (!(length > 0)) {
       continue;
     }
-    const samples = Math.ceil(length / STEP_PX);
-    for (let s = 0; s < samples; s++) {
-      const t = start + ((s + 0.5) / samples) * (end - start);
+    for (const [node, weight] of NODES) {
+      const t = (start + end + node * (end - start)) / 2;
       const x = from.x + t * along.x - dx;
       const y = from.y + t * along.y - dy;
       const xn = (x - (width - 1) / 2) / (width / 2);
@@ -136,7 +151,7 @@ export function meanIllumination(
           f += coefficients[k++] * xPowers[i] * yPowers[j];
         }
       }
-      sum += f * (length / samples);
+      sum += f * weight * length;
     }
     measured += length;
   }
